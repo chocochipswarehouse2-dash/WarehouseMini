@@ -40,6 +40,7 @@ import {
   loadThermalBarcodeConfig,
 } from '../../../utils/thermalBarcodeEngine';
 import { getUserPersonName } from '../../../utils/userResolver';
+import { lookupProductBySku } from '../../../utils/productLookup';
 
 interface StoreBarcodeRequestSectionProps {
   session: UserSession | null;
@@ -123,6 +124,7 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
   const [scheduleModalRec, setScheduleModalRec] = useState<StoreBarcodeRequestRecord | null>(null);
   const [scheduleDateInput, setScheduleDateInput] = useState('');
   const [scheduleNoteInput, setScheduleNoteInput] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Filter states
   const [statusFilter, setStatusFilter] = useState<'all' | BarcodeRequestStatus>('all');
@@ -280,23 +282,40 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
 
   const handleAddManualItem = () => {
     const sku = manualItem.sku.trim().toUpperCase();
-    const name = manualItem.name.trim();
+    const matchedMaster = sku ? lookupProductBySku(sku, productCatalog) : undefined;
+    const resolvedName = matchedMaster
+      ? formatRetailProductName(String(matchedMaster.p || matchedMaster.n || sku))
+      : manualItem.name.trim();
+    const resolvedSize = matchedMaster
+      ? sanitizeLabelVariant(String(matchedMaster.s || extractSizeFromSku(sku) || '')) || String(matchedMaster.s || '-').trim()
+      : manualItem.size.trim() || sanitizeLabelVariant(extractSizeFromSku(sku) || '') || '-';
+    const resolvedPrice = matchedMaster
+      ? String(resolveItemPrice(matchedMaster) || 0)
+      : manualItem.price.replace(/[^\d]/g, '') || '0';
     const qty = Math.max(1, parseInt(manualItem.qty || '1', 10) || 1);
-    if (!sku || !name) {
+    if (!sku || !resolvedName) {
       onShowToast('Isi minimal SKU dan Nama Produk.', 'warning');
       return;
     }
-    setDraftItems((prev) => [
-      {
-        id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        sku,
-        nama_produk: name,
-        size: manualItem.size.trim() || '-',
-        price: manualItem.price.replace(/[^\d]/g, '') || '0',
-        qty,
-      },
-      ...prev,
-    ]);
+    setDraftItems((prev) => {
+      const idx = prev.findIndex((it) => it.sku.toUpperCase() === sku);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], qty: next[idx].qty + qty };
+        return next;
+      }
+      return [
+        {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          sku,
+          nama_produk: resolvedName,
+          size: resolvedSize || '-',
+          price: resolvedPrice,
+          qty,
+        },
+        ...prev,
+      ];
+    });
     setManualItem({ sku: '', name: '', size: '', price: '', qty: '1' });
     setShowManualRow(false);
   };
@@ -356,17 +375,21 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
           .map((it, idx) => `${idx + 1}. ${it.sku} · ${it.nama_produk} [${it.size}] × ${it.qty}`)
           .join('\n');
         const extraLine = rec.items.length > 6 ? `\n... +${rec.items.length - 6} SKU lainnya` : '';
-        await sendDirectChatToWarehouse({
-          session,
-          text:
-            `Permintaan Cetak Barcode Pengganti\n` +
-            `No: ${rec.request_no}\n` +
-            `Store: ${rec.store_name} (PIC: ${rec.pic_store || '-'})\n` +
-            `Total: ${rec.total_sku} SKU / ${rec.total_qty} stiker\n` +
-            `${previewLines}${extraLine}` +
-            (rec.notes ? `\nCatatan: ${rec.notes}` : ''),
-          contextTags: [{ type: 'ORDER', code: rec.request_no }],
-        });
+        try {
+          await sendDirectChatToWarehouse({
+            session,
+            text:
+              `Permintaan Cetak Barcode Pengganti\n` +
+              `No: ${rec.request_no}\n` +
+              `Store: ${rec.store_name} (PIC: ${rec.pic_store || '-'})\n` +
+              `Total: ${rec.total_sku} SKU / ${rec.total_qty} stiker\n` +
+              `${previewLines}${extraLine}` +
+              (rec.notes ? `\nCatatan: ${rec.notes}` : ''),
+            contextTags: [{ type: 'ORDER', code: rec.request_no }],
+          });
+        } catch {
+          // Non-blocking: request already persisted
+        }
       }
 
       onShowToast(`Permintaan barcode ${rec.request_no} berhasil dikirim ke Warehouse.`, 'success');
@@ -478,17 +501,21 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
 
       const storeUser = updated.created_by_username || resolveStoreUsernameHint(updated.store_code || updated.store_name);
       if (storeUser && session?.username?.toLowerCase() !== storeUser.toLowerCase()) {
-        await sendDirectChatToWarehouse({
-          session,
-          targetUsernameOverride: storeUser,
-          targetDisplayNameOverride: updated.store_name,
-          text:
-            `Update Permintaan Barcode ${updated.request_no}\n` +
-            `Status: Sudah dicetak & dijadwalkan kirim ke ${updated.store_name}\n` +
-            `Jadwal Kirim: ${updated.shipping_schedule_date}` +
-            (updated.shipping_note ? `\nCatatan WH: ${updated.shipping_note}` : ''),
-          contextTags: [{ type: 'ORDER', code: updated.request_no }],
-        });
+        try {
+          await sendDirectChatToWarehouse({
+            session,
+            targetUsernameOverride: storeUser,
+            targetDisplayNameOverride: updated.store_name,
+            text:
+              `Update Permintaan Barcode ${updated.request_no}\n` +
+              `Status: Sudah dicetak & dijadwalkan kirim ke ${updated.store_name}\n` +
+              `Jadwal Kirim: ${updated.shipping_schedule_date}` +
+              (updated.shipping_note ? `\nCatatan WH: ${updated.shipping_note}` : ''),
+            contextTags: [{ type: 'ORDER', code: updated.request_no }],
+          });
+        } catch {
+          // Non-blocking: schedule already saved
+        }
       }
 
       onShowToast(`Jadwal kirim barcode ${updated.request_no} ke ${updated.store_name} tersimpan.`, 'success');
@@ -519,10 +546,10 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
   };
 
   const handleDeleteRecord = async (rec: StoreBarcodeRequestRecord) => {
-    if (!window.confirm(`Hapus permintaan barcode ${rec.request_no} (${rec.store_name})?`)) return;
     try {
       await deleteStoreBarcodeRequest(rec.id);
       setRecords((prev) => prev.filter((x) => x.id !== rec.id));
+      setConfirmDeleteId(null);
       onShowToast(`Permintaan ${rec.request_no} dihapus.`, 'info');
     } catch {
       onShowToast('Gagal menghapus permintaan.', 'error');
@@ -731,48 +758,87 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
                     )}
 
                     {(userIsAdmin || rec.status === 'pending') && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteRecord(rec)}
-                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 hover:border-rose-200 dark:hover:border-rose-800 inline-flex items-center justify-center cursor-pointer"
-                        title="Hapus permintaan"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      confirmDeleteId === rec.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteRecord(rec)}
+                            className="h-8 px-2.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer whitespace-nowrap"
+                          >
+                            Hapus?
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="h-8 px-2 rounded-lg text-[11px] font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(rec.id)}
+                          className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 hover:border-rose-200 dark:hover:border-rose-800 inline-flex items-center justify-center cursor-pointer"
+                          title="Hapus permintaan"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
 
-                {/* Items Table */}
-                <div className="mt-3 overflow-x-auto border-t border-slate-100 dark:border-slate-800 pt-2.5">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
-                        <th className="py-1.5 pr-3">SKU</th>
-                        <th className="py-1.5 pr-3">Nama Produk</th>
-                        <th className="py-1.5 pr-3 text-center">Size</th>
-                        <th className="py-1.5 text-right">Qty Stiker</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                      {(rec.items || []).map((it) => (
-                        <tr key={it.id || it.sku}>
-                          <td className="py-1.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                            {it.sku}
-                          </td>
-                          <td className="py-1.5 pr-3 font-medium text-slate-800 dark:text-slate-100">
+                {/* Items: Native Mobile List (< md) + Desktop Table (>= md) */}
+                <div className="mt-3 border-t border-slate-100 dark:border-slate-800 pt-2.5">
+                  <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {(rec.items || []).map((it) => (
+                      <div key={it.id || it.sku} className="py-2 flex items-center justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                             {it.nama_produk}
-                          </td>
-                          <td className="py-1.5 pr-3 text-center text-slate-600 dark:text-slate-300">
-                            {it.size || '-'}
-                          </td>
-                          <td className="py-1.5 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                            {it.qty} pcs
-                          </td>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate mt-0.5">
+                            {it.sku} · Size {it.size || '-'}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
+                          {it.qty} pcs
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
+                          <th className="py-1.5 pr-3">SKU</th>
+                          <th className="py-1.5 pr-3">Nama Produk</th>
+                          <th className="py-1.5 pr-3 text-center">Size</th>
+                          <th className="py-1.5 text-right">Qty Stiker</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                        {(rec.items || []).map((it) => (
+                          <tr key={it.id || it.sku}>
+                            <td className="py-1.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                              {it.sku}
+                            </td>
+                            <td className="py-1.5 pr-3 font-medium text-slate-800 dark:text-slate-100">
+                              {it.nama_produk}
+                            </td>
+                            <td className="py-1.5 pr-3 text-center text-slate-600 dark:text-slate-300">
+                              {it.size || '-'}
+                            </td>
+                            <td className="py-1.5 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                              {it.qty} pcs
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             );

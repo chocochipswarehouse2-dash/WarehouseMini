@@ -1082,58 +1082,104 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
                 Belum ada riwayat scan serah terima paket.
               </div>
             ) : viewMode === 'table' ? (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto bg-white dark:bg-slate-900">
-                <table className="w-full min-w-[820px] text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
-                      <th className="p-2.5">Jam Scan</th>
-                      <th className="p-2.5">No. Dokumen SJ</th>
-                      <th className="p-2.5">Channel</th>
-                      <th className="p-2.5">No. Pesanan & Resi</th>
-                      <th className="p-2.5">Ekspedisi</th>
-                      <th className="p-2.5">Penerima</th>
-                      <th className="p-2.5 text-center">Pcs</th>
-                      <th className="p-2.5">Petugas</th>
-                      <th className="p-2.5 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {flattenedPackages.map(({ session: s, item: it }) => (
-                      <tr key={`${s.id}_${it.scan_id}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td className="p-2.5 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                          <div>{formatTimeId(it.scanned_at)}</div>
-                          <div className="text-[10px] font-normal text-slate-400">{s.handover_date}</div>
-                        </td>
-                        <td className="p-2.5 font-mono font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
-                          {s.handover_no}
-                        </td>
-                        <td className="p-2.5">
-                          <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${SOURCE_BADGE_CLASS[it.source_type]}`}>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
+                {/* MOBILE APP LIST (< md) */}
+                <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                  {flattenedPackages.map(({ session: s, item: it }) => (
+                    <div key={`m_${s.id}_${it.scan_id}`} className="px-3.5 py-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold shrink-0 ${SOURCE_BADGE_CLASS[it.source_type]}`}>
                             {it.source_label}
                           </span>
-                        </td>
-                        <td className="p-2.5">
-                          <div className="font-mono font-bold text-slate-900 dark:text-white">{it.order_no}</div>
-                          <div className="font-mono text-[11px] text-slate-500">{it.tracking_no || '-'}</div>
-                        </td>
-                        <td className="p-2.5">{it.courier_name || s.courier_name}</td>
-                        <td className="p-2.5 max-w-[160px] truncate">{it.recipient_name || '-'}</td>
-                        <td className="p-2.5 text-center font-bold tabular-nums">{it.total_pcs}</td>
-                        <td className="p-2.5">{s.operator_name}</td>
-                        <td className="p-2.5 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => printUniversalHandoverSJ(s)}
-                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Printer className="w-3 h-3" />
-                            SJ
-                          </button>
-                        </td>
+                          <span className="font-mono text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 truncate">
+                            {s.handover_no}
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                          {formatTimeId(it.scanned_at)} · {s.handover_date}
+                        </span>
+                      </div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono text-[13px] font-bold text-slate-900 dark:text-white truncate">{it.order_no}</div>
+                          <div className="font-mono text-[11px] text-slate-500 truncate">Resi: {it.tracking_no || '-'}</div>
+                        </div>
+                        <span className="font-mono text-xs font-extrabold text-slate-900 dark:text-white shrink-0 tabular-nums">
+                          {it.total_pcs} pcs
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {it.courier_name || s.courier_name} · {it.recipient_name || '-'} · {s.operator_name}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => printUniversalHandoverSJ(s)}
+                          className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          SJ
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* DESKTOP TABLE (>= md) */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full min-w-[820px] text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
+                        <th className="p-2.5">Jam Scan</th>
+                        <th className="p-2.5">No. Dokumen SJ</th>
+                        <th className="p-2.5">Channel</th>
+                        <th className="p-2.5">No. Pesanan & Resi</th>
+                        <th className="p-2.5">Ekspedisi</th>
+                        <th className="p-2.5">Penerima</th>
+                        <th className="p-2.5 text-center">Pcs</th>
+                        <th className="p-2.5">Petugas</th>
+                        <th className="p-2.5 text-right">Aksi</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {flattenedPackages.map(({ session: s, item: it }) => (
+                        <tr key={`${s.id}_${it.scan_id}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="p-2.5 font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                            <div>{formatTimeId(it.scanned_at)}</div>
+                            <div className="text-[10px] font-normal text-slate-400">{s.handover_date}</div>
+                          </td>
+                          <td className="p-2.5 font-mono font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                            {s.handover_no}
+                          </td>
+                          <td className="p-2.5">
+                            <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${SOURCE_BADGE_CLASS[it.source_type]}`}>
+                              {it.source_label}
+                            </span>
+                          </td>
+                          <td className="p-2.5">
+                            <div className="font-mono font-bold text-slate-900 dark:text-white">{it.order_no}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{it.tracking_no || '-'}</div>
+                          </td>
+                          <td className="p-2.5">{it.courier_name || s.courier_name}</td>
+                          <td className="p-2.5 max-w-[160px] truncate">{it.recipient_name || '-'}</td>
+                          <td className="p-2.5 text-center font-bold tabular-nums">{it.total_pcs}</td>
+                          <td className="p-2.5">{s.operator_name}</td>
+                          <td className="p-2.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => printUniversalHandoverSJ(s)}
+                              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Printer className="w-3 h-3" />
+                              SJ
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1175,85 +1221,164 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
               Belum ada dokumen Surat Jalan serah terima.
             </div>
           ) : viewMode === 'table' ? (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto bg-white dark:bg-slate-900">
-              <table className="w-full min-w-[780px] text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
-                    <th className="p-2.5">No. Dokumen SJ</th>
-                    <th className="p-2.5">Waktu Simpan</th>
-                    <th className="p-2.5">Ekspedisi & Driver</th>
-                    <th className="p-2.5">Ringkasan Channel</th>
-                    <th className="p-2.5 text-center">Paket / Pcs</th>
-                    <th className="p-2.5">Petugas</th>
-                    <th className="p-2.5 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredSessions.map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="p-2.5 font-mono font-bold text-indigo-600 dark:text-indigo-400">{s.handover_no}</td>
-                      <td className="p-2.5 font-mono text-[11px] whitespace-nowrap">{formatDateTimeId(s.created_at)}</td>
-                      <td className="p-2.5">
-                        <div className="font-bold">{s.courier_name || '-'}</div>
-                        {(s.driver_name || s.vehicle_no) && (
-                          <div className="text-[11px] text-slate-500">
-                            {[s.driver_name, s.vehicle_no].filter(Boolean).join(' · ')}
-                          </div>
-                        )}
-                      </td>
-                      <td className="p-2.5">
-                        <div className="flex flex-wrap gap-1">
-                          {Object.entries(s.channel_summary || {}).map(([lbl, cnt]) => (
-                            <span
-                              key={lbl}
-                              className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold"
-                            >
-                              {lbl}: {cnt}
-                            </span>
-                          ))}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
+              {/* MOBILE APP LIST (< md) */}
+              <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredSessions.map((s) => (
+                  <div key={`m_${s.id}`} className="px-3.5 py-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-mono text-[13px] font-bold text-indigo-600 dark:text-indigo-400 truncate">
+                          {s.handover_no}
                         </div>
-                      </td>
-                      <td className="p-2.5 text-center font-bold tabular-nums">
+                        <div className="font-mono text-[10.5px] text-slate-500 mt-0.5">
+                          {formatDateTimeId(s.created_at)}
+                        </div>
+                      </div>
+                      <div className="font-mono text-xs font-extrabold text-slate-900 dark:text-white shrink-0 tabular-nums text-right">
                         {s.total_packages} pkt · {s.total_pcs} pcs
-                      </td>
-                      <td className="p-2.5">{s.operator_name}</td>
-                      <td className="p-2.5 text-right whitespace-nowrap space-x-1">
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-slate-700 dark:text-slate-200">
+                      <span className="font-bold">{s.courier_name || '-'}</span>
+                      {(s.driver_name || s.vehicle_no) && (
+                        <span className="text-slate-500"> · {[s.driver_name, s.vehicle_no].filter(Boolean).join(' · ')}</span>
+                      )}
+                      <span className="text-slate-400"> · {s.operator_name}</span>
+                    </div>
+
+                    {Object.keys(s.channel_summary || {}).length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {Object.entries(s.channel_summary || {}).map(([lbl, cnt]) => (
+                          <span
+                            key={lbl}
+                            className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300"
+                          >
+                            {lbl}: {cnt}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSessionDetail(s)}
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Detail
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => printUniversalHandoverSJ(s)}
+                        className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        Cetak SJ
+                      </button>
+                      {userIsAdmin && (
                         <button
                           type="button"
-                          onClick={() => setSelectedSessionDetail(s)}
-                          className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          onClick={async () => {
+                            if (!window.confirm(`Hapus riwayat dokumen ${s.handover_no}?`)) return;
+                            await deleteUniversalHandoverSession(s.id, actorName);
+                            loadRekapSessions(false);
+                            onShowToast(`Dokumen ${s.handover_no} dihapus`, 'success');
+                          }}
+                          className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-rose-600 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                          title="Hapus Dokumen"
                         >
-                          <Eye className="w-3 h-3" />
-                          Detail
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => printUniversalHandoverSJ(s)}
-                          className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Printer className="w-3 h-3" />
-                          Cetak SJ
-                        </button>
-                        {userIsAdmin && (
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* DESKTOP TABLE (>= md) */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full min-w-[780px] text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
+                      <th className="p-2.5">No. Dokumen SJ</th>
+                      <th className="p-2.5">Waktu Simpan</th>
+                      <th className="p-2.5">Ekspedisi & Driver</th>
+                      <th className="p-2.5">Ringkasan Channel</th>
+                      <th className="p-2.5 text-center">Paket / Pcs</th>
+                      <th className="p-2.5">Petugas</th>
+                      <th className="p-2.5 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredSessions.map((s) => (
+                      <tr key={s.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="p-2.5 font-mono font-bold text-indigo-600 dark:text-indigo-400">{s.handover_no}</td>
+                        <td className="p-2.5 font-mono text-[11px] whitespace-nowrap">{formatDateTimeId(s.created_at)}</td>
+                        <td className="p-2.5">
+                          <div className="font-bold">{s.courier_name || '-'}</div>
+                          {(s.driver_name || s.vehicle_no) && (
+                            <div className="text-[11px] text-slate-500">
+                              {[s.driver_name, s.vehicle_no].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-2.5">
+                          <div className="flex flex-wrap gap-1">
+                            {Object.entries(s.channel_summary || {}).map(([lbl, cnt]) => (
+                              <span
+                                key={lbl}
+                                className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold"
+                              >
+                                {lbl}: {cnt}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="p-2.5 text-center font-bold tabular-nums">
+                          {s.total_packages} pkt · {s.total_pcs} pcs
+                        </td>
+                        <td className="p-2.5">{s.operator_name}</td>
+                        <td className="p-2.5 text-right whitespace-nowrap space-x-1">
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (!window.confirm(`Hapus riwayat dokumen ${s.handover_no}?`)) return;
-                              await deleteUniversalHandoverSession(s.id, actorName);
-                              loadRekapSessions(false);
-                              onShowToast(`Dokumen ${s.handover_no} dihapus`, 'success');
-                            }}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
-                            title="Hapus Dokumen"
+                            onClick={() => setSelectedSessionDetail(s)}
+                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Eye className="w-3 h-3" />
+                            Detail
                           </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                          <button
+                            type="button"
+                            onClick={() => printUniversalHandoverSJ(s)}
+                            className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Printer className="w-3 h-3" />
+                            Cetak SJ
+                          </button>
+                          {userIsAdmin && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!window.confirm(`Hapus riwayat dokumen ${s.handover_no}?`)) return;
+                                await deleteUniversalHandoverSession(s.id, actorName);
+                                loadRekapSessions(false);
+                                onShowToast(`Dokumen ${s.handover_no} dihapus`, 'success');
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
+                              title="Hapus Dokumen"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

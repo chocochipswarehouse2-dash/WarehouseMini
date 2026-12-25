@@ -1044,7 +1044,144 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
       ) : (
         /* TABLE VIEW */
         <div className="bg-white dark:bg-[#101726] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
+          {/* MOBILE APP LIST (< md) */}
+          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredList.map((k) => {
+              const isMe = session?.nik === k.nik || session?.username?.toLowerCase() === k.username?.toLowerCase();
+              const kpi = kpiMap[k.nik.toUpperCase()];
+
+              return (
+                <div key={`m_${k.nik}`} className="px-3.5 py-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                        <span className="truncate">{k.nama}</span>
+                        {isMe && (
+                          <span className="text-[9px] px-1.5 py-0.2 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded font-bold">
+                            Saya
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 mt-0.5">
+                        <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{k.nik}</span>
+                        <span>·</span>
+                        <span className="font-semibold uppercase text-[10px]">{k.divisi || 'Umum'}</span>
+                        {k.jabatan && (
+                          <>
+                            <span>·</span>
+                            <span>{k.jabatan}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {k.status_aktif !== false ? (
+                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
+                        Aktif
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shrink-0">
+                        Nonaktif
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                    {normalizeWarehouseIds(k.warehouse_ids, true).map((wid) => (
+                      <span
+                        key={wid}
+                        className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${getBuildingBadgeClass(wid)}`}
+                      >
+                        {getBuildingShortLabel(wid)}
+                      </span>
+                    ))}
+                    <span className="font-mono text-[10.5px]">
+                      {k.tgl_bergabung ? `Gabung ${k.tgl_bergabung}` : 'Tgl gabung belum diisi'}
+                    </span>
+                    {k.no_hp && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono">{k.no_hp}</span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+                      {kpi ? (
+                        <span className="inline-flex items-center gap-1">
+                          <span className="text-[10px] font-sans text-slate-400">KPI</span>
+                          <b className="text-amber-600 dark:text-amber-400">{kpi.nilaiKpiAbsensi}</b>
+                          <span className="px-1 py-0.2 rounded text-[9px] font-black bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                            {kpi.grade}
+                          </span>
+                          <span className="text-[10.5px] text-slate-500">· {kpi.persenOnTime}%</span>
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">KPI -</span>
+                      )}
+                      {canSeeSalary && (
+                        <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                          {showSalary ? `Rp ${(k.gaji_pokok || 0).toLocaleString('id-ID')}` : 'Rp •••'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedKaryawan(k);
+                          setDetailTab('profil');
+                          setIsDetailOpen(true);
+                        }}
+                        className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-teal-600 cursor-pointer"
+                        title="Lihat Profil & KPI"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(k)}
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-blue-500 cursor-pointer"
+                          title="Edit"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {canDeactivate && k.status_aktif !== false && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeactivateTarget(k);
+                            setDeactivateDate(formatLocalIsoDate(new Date()));
+                          }}
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-rose-500 cursor-pointer"
+                          title="Nonaktifkan Karyawan"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {canDeactivate && k.status_aktif === false && (
+                        <button
+                          type="button"
+                          onClick={() => { void handleReactivate(k); }}
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-emerald-600 cursor-pointer"
+                          title="Aktifkan Kembali"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* DESKTOP TABLE (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-extrabold uppercase text-[10px] tracking-wider">

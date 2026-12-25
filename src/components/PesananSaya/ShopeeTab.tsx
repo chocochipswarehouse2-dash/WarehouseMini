@@ -647,6 +647,11 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         forceStock: shouldFetchStock,
         forceRefreshStock: force,
       });
+      if (force) {
+        fetchOnlinePackingIndex(true, 'shopee')
+          .then((m) => setOnlinePackingIndex(m))
+          .catch(() => {});
+      }
     } catch (err: any) {
       console.error('[ShopeeTab] Gagal memuat data:', err);
       onShowToast(err?.message || 'Gagal memuat data pesanan Shopee', 'error');
@@ -658,12 +663,12 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
 
   useEffect(() => {
     loadAll(false);
-    fetchOnlinePackingIndex(false)
+    fetchOnlinePackingIndex(false, 'shopee')
       .then((m) => setOnlinePackingIndex(m))
       .catch(() => {});
 
     const onPackUpdated = () => {
-      fetchOnlinePackingIndex(false)
+      fetchOnlinePackingIndex(false, 'shopee')
         .then((m) => setOnlinePackingIndex(m))
         .catch(() => {});
     };

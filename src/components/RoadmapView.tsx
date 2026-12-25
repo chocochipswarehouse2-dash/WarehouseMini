@@ -6,6 +6,7 @@ import {
 import { RoadmapItem, RoadmapStatus, RoadmapPriority, RoadmapType } from '../types';
 import { getRoadmaps, saveRoadmap, deleteRoadmap } from '../services/supabase';
 import SystemWorkflow from './SystemWorkflow';
+import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 
 const STATUSES: { id: RoadmapStatus; label: string; bg: string; text: string; border: string }[] = [
   { id: 'ideation', label: 'Ide / Request', bg: 'bg-slate-100 dark:bg-slate-800/50', text: 'text-slate-700 dark:text-slate-300', border: 'border-slate-200 dark:border-slate-700' },
@@ -192,28 +193,28 @@ export default function RoadmapView({ session, onShowToast }: { session: any; on
           )}
         </div>
         
-        {/* TABS */}
-        <div className="flex items-center gap-3 px-2 sm:px-3 mt-2">
-          <button
-            onClick={() => setActiveTab('roadmap')}
-            className={`pb-3 text-sm font-bold border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'roadmap'
-                ? 'border-primary-500 text-primary-600 dark:text-primary-400'
-                : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300'
-            }`}
-          >
-            Papan Kanban (Roadmap)
-          </button>
-          <button
-            onClick={() => setActiveTab('workflow')}
-            className={`pb-3 text-sm font-bold border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'workflow'
-                ? 'border-primary-500 text-primary-600 dark:text-primary-400'
-                : 'border-transparent text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300'
-            }`}
-          >
-            Visualisasi Workflow
-          </button>
+        {/* TABS (Unified Capsule Bar) */}
+        <div className="px-3 pb-3 pt-1">
+          <MobileExpandingTabs<'roadmap' | 'workflow'>
+            ariaLabel="Tab Roadmap dan Workflow"
+            activeId={activeTab}
+            onChange={setActiveTab}
+            expandOnMobile={false}
+            items={[
+              {
+                id: 'roadmap',
+                label: 'Papan Kanban (Roadmap)',
+                shortLabel: 'Roadmap',
+                icon: Map,
+              },
+              {
+                id: 'workflow',
+                label: 'Visualisasi Workflow',
+                shortLabel: 'Workflow',
+                icon: Zap,
+              },
+            ]}
+          />
         </div>
       </div>
 

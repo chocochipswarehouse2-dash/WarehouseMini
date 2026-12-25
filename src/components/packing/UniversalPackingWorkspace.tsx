@@ -2327,104 +2327,197 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
               Belum ada data rekap scan packing.
             </div>
           ) : viewMode === 'table' ? (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto bg-white dark:bg-slate-900">
-              <table className="w-full min-w-[880px] text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
-                    <th className="p-2.5">Waktu Packing</th>
-                    <th className="p-2.5">No. Packing & Meja</th>
-                    <th className="p-2.5">Channel</th>
-                    <th className="p-2.5">No. Pesanan & Resi</th>
-                    <th className="p-2.5">Petugas</th>
-                    <th className="p-2.5 text-center">Item / Scan</th>
-                    <th className="p-2.5 text-center">Status</th>
-                    <th className="p-2.5">Serah Terima Kurir</th>
-                    <th className="p-2.5 text-right">Bukti Banding</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredRecords.map((r) => (
-                    <tr
-                      key={r.id}
-                      onClick={() => setSelectedDetail(r)}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer"
-                    >
-                      <td className="p-2.5 whitespace-nowrap">
-                        <div className="font-mono font-bold text-slate-900 dark:text-white">
-                          {formatTimeId(r.completed_at)}
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          {r.completed_at.slice(0, 10)} · {formatDurationSec(r.duration_sec)}
-                        </div>
-                      </td>
-                      <td className="p-2.5">
-                        <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
+              {/* MOBILE APP LIST (< md) */}
+              <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredRecords.map((r) => (
+                  <div
+                    key={`m_${r.id}`}
+                    onClick={() => setSelectedDetail(r)}
+                    className="px-3.5 py-3 space-y-2 cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/40"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-mono text-[13px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 flex-wrap">
                           <span>{r.packing_no}</span>
                           {(r as any).__queuedOffline && (
                             <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[9px] font-extrabold">
-                              Antrean Offline
+                              Offline
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500">{r.station_name || '-'}</div>
-                      </td>
-                      <td className="p-2.5 font-bold">{r.source_label}</td>
-                      <td className="p-2.5">
-                        <div className="font-mono font-bold text-slate-900 dark:text-white">{r.order_no}</div>
-                        <div className="font-mono text-[11px] text-slate-500">{r.tracking_no || '-'}</div>
-                      </td>
-                      <td className="p-2.5 font-semibold">{r.operator_name}</td>
-                      <td className="p-2.5 text-center font-mono font-bold">
-                        {r.scanned_qty}/{r.expected_qty}
+                        <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                          {formatTimeId(r.completed_at)} · {r.completed_at.slice(0, 10)} · {formatDurationSec(r.duration_sec)}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase shrink-0 ${
+                          r.status === 'sesuai'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : r.status === 'sebagian'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                        }`}
+                      >
+                        {r.status}
+                      </span>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs font-bold text-slate-900 dark:text-white truncate">{r.order_no}</div>
+                        <div className="font-mono text-[11px] text-slate-500 truncate">Resi: {r.tracking_no || '-'}</div>
+                      </div>
+                      <div className="text-right font-mono shrink-0">
+                        <div className="text-xs font-black text-slate-900 dark:text-white tabular-nums">
+                          {r.scanned_qty}/{r.expected_qty}
+                        </div>
                         {r.wrong_scan_count > 0 && (
-                          <div className="text-[10px] text-rose-600">({r.wrong_scan_count}x salah)</div>
+                          <div className="text-[10px] text-rose-600 font-bold">{r.wrong_scan_count}x salah</div>
                         )}
-                      </td>
-                      <td className="p-2.5 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                            r.status === 'sesuai'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : r.status === 'sebagian'
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                                : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                          }`}
-                        >
-                          {r.status}
-                        </span>
-                      </td>
-                      <td className="p-2.5 font-mono text-[11px]">
-                        {r.handover_no ? (
-                          <div>
-                            <div className="font-bold text-emerald-700 dark:text-emerald-400">{r.handover_no}</div>
-                            <div className="text-[10px] text-slate-500">{formatTimeId(r.handed_over_at)}</div>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">-</span>
-                        )}
-                      </td>
-                      <td className="p-2.5 text-right whitespace-nowrap space-x-1" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedDetail(r)}
-                          className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Eye className="w-3 h-3" />
-                          Detail
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => printUniversalPackingAppealReport(r)}
-                          className="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <Printer className="w-3 h-3" />
-                          Banding
-                        </button>
-                      </td>
+                      </div>
+                    </div>
+
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">{r.source_label}</span>
+                      <span>·</span>
+                      <span>{r.operator_name}</span>
+                      {r.station_name && (
+                        <>
+                          <span>·</span>
+                          <span>{r.station_name}</span>
+                        </>
+                      )}
+                      {r.handover_no && (
+                        <>
+                          <span>·</span>
+                          <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">{r.handover_no}</span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-1.5 pt-0.5" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDetail(r)}
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Detail
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => printUniversalPackingAppealReport(r)}
+                        className="h-8 px-2.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        Banding
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* DESKTOP TABLE (>= md) */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full min-w-[880px] text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
+                      <th className="p-2.5">Waktu Packing</th>
+                      <th className="p-2.5">No. Packing & Meja</th>
+                      <th className="p-2.5">Channel</th>
+                      <th className="p-2.5">No. Pesanan & Resi</th>
+                      <th className="p-2.5">Petugas</th>
+                      <th className="p-2.5 text-center">Item / Scan</th>
+                      <th className="p-2.5 text-center">Status</th>
+                      <th className="p-2.5">Serah Terima Kurir</th>
+                      <th className="p-2.5 text-right">Bukti Banding</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredRecords.map((r) => (
+                      <tr
+                        key={r.id}
+                        onClick={() => setSelectedDetail(r)}
+                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer"
+                      >
+                        <td className="p-2.5 whitespace-nowrap">
+                          <div className="font-mono font-bold text-slate-900 dark:text-white">
+                            {formatTimeId(r.completed_at)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {r.completed_at.slice(0, 10)} · {formatDurationSec(r.duration_sec)}
+                          </div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                            <span>{r.packing_no}</span>
+                            {(r as any).__queuedOffline && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[9px] font-extrabold">
+                                Antrean Offline
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500">{r.station_name || '-'}</div>
+                        </td>
+                        <td className="p-2.5 font-bold">{r.source_label}</td>
+                        <td className="p-2.5">
+                          <div className="font-mono font-bold text-slate-900 dark:text-white">{r.order_no}</div>
+                          <div className="font-mono text-[11px] text-slate-500">{r.tracking_no || '-'}</div>
+                        </td>
+                        <td className="p-2.5 font-semibold">{r.operator_name}</td>
+                        <td className="p-2.5 text-center font-mono font-bold">
+                          {r.scanned_qty}/{r.expected_qty}
+                          {r.wrong_scan_count > 0 && (
+                            <div className="text-[10px] text-rose-600">({r.wrong_scan_count}x salah)</div>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                              r.status === 'sesuai'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : r.status === 'sebagian'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                            }`}
+                          >
+                            {r.status}
+                          </span>
+                        </td>
+                        <td className="p-2.5 font-mono text-[11px]">
+                          {r.handover_no ? (
+                            <div>
+                              <div className="font-bold text-emerald-700 dark:text-emerald-400">{r.handover_no}</div>
+                              <div className="text-[10px] text-slate-500">{formatTimeId(r.handed_over_at)}</div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-right whitespace-nowrap space-x-1" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDetail(r)}
+                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            Detail
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => printUniversalPackingAppealReport(r)}
+                            className="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Printer className="w-3 h-3" />
+                            Banding
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2539,32 +2632,59 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
               <div>
                 <div className="font-extrabold mb-1.5">Komparasi Item Pesanan vs Scan Aktual</div>
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800">
-                        <th className="p-2">SKU</th>
-                        <th className="p-2">Produk</th>
-                        <th className="p-2 text-center">Size</th>
-                        <th className="p-2 text-center">Scan / Pesan</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {selectedDetail.expected_items.map((it) => (
-                        <tr key={it.sku}>
-                          <td className="p-2 font-mono font-bold">{it.sku}</td>
-                          <td className="p-2">{it.nama_produk}</td>
-                          <td className="p-2 text-center">{it.size}</td>
-                          <td className="p-2 text-center font-mono font-bold">
-                            {it.check_mode === 'manual_check'
-                              ? it.checked_manual
-                                ? `${it.expected_qty}/${it.expected_qty} (Manual)`
-                                : `0/${it.expected_qty}`
-                              : `${it.scanned_qty}/${it.expected_qty}`}
-                          </td>
+                  {/* MOBILE APP LIST (< sm) */}
+                  <div className="block sm:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                    {selectedDetail.expected_items.map((it) => (
+                      <div key={`m_${it.sku}`} className="px-3 py-2.5 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-white leading-snug break-words">
+                            {it.nama_produk}
+                            {it.size && it.size !== '-' && it.size !== 'Default' && (
+                              <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded font-mono text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                                {it.size}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 mt-0.5">{it.sku}</div>
+                        </div>
+                        <span className="font-mono font-bold text-slate-900 dark:text-white shrink-0 tabular-nums">
+                          {it.check_mode === 'manual_check'
+                            ? it.checked_manual
+                              ? `${it.expected_qty}/${it.expected_qty} (Manual)`
+                              : `0/${it.expected_qty}`
+                            : `${it.scanned_qty}/${it.expected_qty}`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden sm:block">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800">
+                          <th className="p-2">SKU</th>
+                          <th className="p-2">Produk</th>
+                          <th className="p-2 text-center">Size</th>
+                          <th className="p-2 text-center">Scan / Pesan</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {selectedDetail.expected_items.map((it) => (
+                          <tr key={it.sku}>
+                            <td className="p-2 font-mono font-bold">{it.sku}</td>
+                            <td className="p-2">{it.nama_produk}</td>
+                            <td className="p-2 text-center">{it.size}</td>
+                            <td className="p-2 text-center font-mono font-bold">
+                              {it.check_mode === 'manual_check'
+                                ? it.checked_manual
+                                  ? `${it.expected_qty}/${it.expected_qty} (Manual)`
+                                  : `0/${it.expected_qty}`
+                                : `${it.scanned_qty}/${it.expected_qty}`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
 

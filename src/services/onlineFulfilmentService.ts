@@ -741,7 +741,12 @@ export function isFulfilmentMissingTableError(err: unknown): boolean {
         msg.includes('online_import_jobs') ||
         msg.includes('online_fulfilment_setup') ||
         msg.includes('universal_handover_sessions') ||
-        msg.includes('universal_packing_records')))
+        msg.includes('universal_packing_records') ||
+        msg.includes('store_barcode_requests') ||
+        msg.includes('store_sj_checks') ||
+        msg.includes('store_buying_staff_requests') ||
+        msg.includes('store_product_requests') ||
+        msg.includes('store_services_settings')))
   );
 }
 
@@ -7264,6 +7269,13 @@ export async function restoreOrderFromPending(
   );
 }
 
+const WOO_NON_AUTO_FINISH_STATUSES = new Set<OnlineOrder['wms_status']>([
+  'handed_over',
+  'cancelled',
+  'returned',
+  'hold',
+]);
+
 export async function updateOnlineOrderTrackingNo(
   orderId: string,
   newTrackingNo: string,
@@ -7275,34 +7287,55 @@ export async function updateOnlineOrderTrackingNo(
 
   const prevResi = String(target.tracking_no || '').trim();
   const nextResi = String(newTrackingNo || '').trim();
-  if (prevResi === nextResi) return allOrders;
+  const shouldAutoMoveWooToSelesai =
+    target.marketplace === 'woocommerce' &&
+    Boolean(nextResi) &&
+    !WOO_NON_AUTO_FINISH_STATUSES.has(target.wms_status);
+
+  if (prevResi === nextResi && !shouldAutoMoveWooToSelesai) return allOrders;
 
   const nowIso = new Date().toISOString();
   const prevLogs = Array.isArray(target.manual_edit_logs) ? target.manual_edit_logs : [];
-  const nextLogs: ManualEditLog[] = [
-    ...prevLogs,
-    {
+  const nextLogs: ManualEditLog[] = [...prevLogs];
+  if (prevResi !== nextResi) {
+    nextLogs.push({
       timestamp: nowIso,
       actor: actor || 'Admin',
       reason: prevResi ? 'Ubah No. Resi manual' : 'Input No. Resi manual',
       field: 'tracking_no',
       old_value: prevResi,
       new_value: nextResi,
-    },
-  ];
+    });
+  }
+  if (shouldAutoMoveWooToSelesai) {
+    nextLogs.push({
+      timestamp: nowIso,
+      actor: actor || 'Admin',
+      reason: 'Otomatis pindah ke Selesai saat isi No. Resi WooCommerce',
+      field: 'wms_status',
+      old_value: target.wms_status,
+      new_value: 'handed_over',
+    });
+  }
 
-  // Input/ubah resi tidak boleh melompatkan status dari Sedang Diproses -> Menunggu Pickup/Drop;
-  // perpindahan ke Menunggu Pickup/Drop hanya melalui Scan Packing CCTV.
-  return patchOnlineOrderFields(
-    orderId,
-    {
-      tracking_no: nextResi,
-      is_manual_edited: true,
-      manual_edit_logs: nextLogs,
-    },
-    allOrders,
-    actor
-  );
+  const patch: Partial<OnlineOrder> = {
+    tracking_no: nextResi,
+    is_manual_edited: true,
+    manual_edit_logs: nextLogs,
+  };
+  if (shouldAutoMoveWooToSelesai) {
+    patch.wms_status = 'handed_over';
+  }
+
+  // Untuk WooCommerce, input resi langsung menandai pesanan selesai/dikirim (tab Selesai).
+  // Kanal lain (Website/Shopee/TikTok) tetap mengikuti alur baku Scan Packing -> Scan Serah Terima Kurir.
+  const nextOrders = await patchOnlineOrderFields(orderId, patch, allOrders, actor);
+
+  if (shouldAutoMoveWooToSelesai && target.batch_id) {
+    autoClosePickingTasksForBatches([target.batch_id], 'packed_or_shipped').catch(() => {});
+  }
+
+  return nextOrders;
 }
 
 export async function bulkUpdateOnlineOrderTrackingNos(
@@ -7313,6 +7346,7 @@ export async function bulkUpdateOnlineOrderTrackingNos(
 ): Promise<{
   updatedOrders: OnlineOrder[];
   matchedCount: number;
+  movedToSelesaiCount: number;
   unchangedCount: number;
   notFoundOrderNos: string[];
 }> {
@@ -7325,8 +7359,10 @@ export async function bulkUpdateOnlineOrderTrackingNos(
 
   const nowIso = new Date().toISOString();
   const changedById = new Map<string, OnlineOrder>();
+  const movedBatchIds = new Set<string>();
   const notFoundOrderNos: string[] = [];
   let matchedCount = 0;
+  let movedToSelesaiCount = 0;
   let unchangedCount = 0;
 
   for (const entry of entries) {
@@ -7342,27 +7378,47 @@ export async function bulkUpdateOnlineOrderTrackingNos(
 
     const base = changedById.get(target.id) || target;
     const prevResi = String(base.tracking_no || '').trim();
-    if (prevResi === cleanResi) {
+    const shouldAutoMoveWooToSelesai =
+      marketplace === 'woocommerce' &&
+      Boolean(cleanResi) &&
+      !WOO_NON_AUTO_FINISH_STATUSES.has(base.wms_status);
+
+    if (prevResi === cleanResi && !shouldAutoMoveWooToSelesai) {
       unchangedCount += 1;
       continue;
     }
 
     const prevLogs = Array.isArray(base.manual_edit_logs) ? base.manual_edit_logs : [];
+    const nextLogs: ManualEditLog[] = [...prevLogs];
+    if (prevResi !== cleanResi) {
+      nextLogs.push({
+        timestamp: nowIso,
+        actor: actor || 'Admin',
+        reason: prevResi ? 'Ubah No. Resi massal' : 'Input No. Resi massal',
+        field: 'tracking_no',
+        old_value: prevResi,
+        new_value: cleanResi,
+      });
+    }
+    if (shouldAutoMoveWooToSelesai) {
+      nextLogs.push({
+        timestamp: nowIso,
+        actor: actor || 'Admin',
+        reason: 'Otomatis pindah ke Selesai saat isi No. Resi massal WooCommerce',
+        field: 'wms_status',
+        old_value: base.wms_status,
+        new_value: 'handed_over',
+      });
+      movedToSelesaiCount += 1;
+      if (base.batch_id) movedBatchIds.add(base.batch_id);
+    }
+
     const updated: OnlineOrder = {
       ...base,
       tracking_no: cleanResi,
+      ...(shouldAutoMoveWooToSelesai ? { wms_status: 'handed_over' as const } : {}),
       is_manual_edited: true,
-      manual_edit_logs: [
-        ...prevLogs,
-        {
-          timestamp: nowIso,
-          actor: actor || 'Admin',
-          reason: prevResi ? 'Ubah No. Resi massal' : 'Input No. Resi massal',
-          field: 'tracking_no',
-          old_value: prevResi,
-          new_value: cleanResi,
-        },
-      ],
+      manual_edit_logs: nextLogs,
       updated_at: nowIso,
     };
     changedById.set(target.id, updated);
@@ -7371,13 +7427,17 @@ export async function bulkUpdateOnlineOrderTrackingNos(
 
   const changedList = Array.from(changedById.values());
   if (changedList.length === 0) {
-    return { updatedOrders: allOrders, matchedCount: 0, unchangedCount, notFoundOrderNos };
+    return { updatedOrders: allOrders, matchedCount: 0, movedToSelesaiCount: 0, unchangedCount, notFoundOrderNos };
   }
 
   const updatedOrders = allOrders.map((o) => changedById.get(o.id) || o);
   await persistOrdersBatch(changedList, updatedOrders, marketplace);
 
-  return { updatedOrders, matchedCount, unchangedCount, notFoundOrderNos };
+  if (movedBatchIds.size > 0) {
+    autoClosePickingTasksForBatches(Array.from(movedBatchIds), 'packed_or_shipped').catch(() => {});
+  }
+
+  return { updatedOrders, matchedCount, movedToSelesaiCount, unchangedCount, notFoundOrderNos };
 }
 
 export type ForceMoveTargetStatus = 'new' | 'pending' | 'ready_pickup' | 'hold' | 'handed_over' | 'cancelled';

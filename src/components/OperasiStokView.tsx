@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ScanBarcode, ArrowRightLeft, FileSpreadsheet, Columns2, Table2, LayoutList } from 'lucide-react';
 
 import { hasPermission, isSuperadmin } from '../services/permissions';
+import { MobileExpandingTabs, ExpandingTabItem } from './common/MobileExpandingTabs';
 
 export type ScannerLayoutMode = 'split' | 'table' | 'compact';
 
@@ -51,52 +52,39 @@ export function OperasiStokView({
     <div className="w-full min-h-full space-y-3">
       {/* COMPACT UNIFIED HEADER & TOOLBAR */}
       <div className="bg-white dark:bg-slate-900 px-3 sm:px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: Module Navigation Segmented Tabs (Compact, Proportional) */}
-        <div className="flex items-center gap-2.5 min-w-0 overflow-x-auto no-scrollbar">
-          <div className="inline-flex items-center bg-slate-100 dark:bg-slate-800/90 p-1 rounded-lg border border-slate-200/80 dark:border-slate-700/70 shrink-0">
-            {tabs.some((t) => t.id === 'scanner') && (
-              <button
-                type="button"
-                id="tab-operasi-scanner"
-                onClick={() => setActiveTab('scanner')}
-                className={`py-1.5 px-3 text-xs font-bold flex items-center gap-1.5 rounded-md transition-all cursor-pointer select-none whitespace-nowrap ${
-                  activeTab === 'scanner'
-                    ? 'bg-indigo-600 text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <ScanBarcode className="w-3.5 h-3.5 shrink-0" />
-                <span>Scanner Barcode</span>
-                {scannedCount > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold font-mono ${
-                      activeTab === 'scanner'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'
-                    }`}
-                  >
-                    {scannedCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {tabs.some((t) => t.id === 'mutasi') && (
-              <button
-                type="button"
-                id="tab-operasi-mutasi"
-                onClick={() => setActiveTab('mutasi')}
-                className={`py-1.5 px-3 text-xs font-bold flex items-center gap-1.5 rounded-md transition-all cursor-pointer select-none whitespace-nowrap ${
-                  activeTab === 'mutasi'
-                    ? 'bg-indigo-600 text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
-                <span>Log Produk</span>
-              </button>
-            )}
-          </div>
+        {/* Left: Module Navigation Unified Capsule Tabs */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <MobileExpandingTabs<'scanner' | 'mutasi'>
+            ariaLabel="Tab Operasi Stok"
+            activeId={activeTab}
+            onChange={setActiveTab}
+            expandOnMobile={false}
+            items={[
+              ...(tabs.some((t) => t.id === 'scanner')
+                ? [
+                    {
+                      id: 'scanner' as const,
+                      label: 'Scanner Barcode',
+                      shortLabel: 'Scanner',
+                      icon: ScanBarcode,
+                      badge: scannedCount > 0 ? scannedCount : undefined,
+                      buttonId: 'tab-operasi-scanner',
+                    },
+                  ]
+                : []),
+              ...(tabs.some((t) => t.id === 'mutasi')
+                ? [
+                    {
+                      id: 'mutasi' as const,
+                      label: 'Log Produk',
+                      shortLabel: 'Log Produk',
+                      icon: ArrowRightLeft,
+                      buttonId: 'tab-operasi-mutasi',
+                    },
+                  ]
+                : []),
+            ] as ExpandingTabItem<'scanner' | 'mutasi'>[]}
+          />
 
           <span className="hidden xl:inline-block text-[11px] text-slate-400 dark:text-slate-500 truncate">
             {activeTab === 'scanner'

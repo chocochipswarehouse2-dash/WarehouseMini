@@ -12,6 +12,7 @@ import { resetAllPengirimanStore } from '../services/pengirimanStore';
 import { resetAllPengirimanPaket } from '../services/pengirimanPaket';
 import { UserSession, ProductItem } from '../types';
 import { getSavedModuleSubTab, saveModuleSubTab } from '../utils/workspaceState';
+import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 
 export type LoadingDockTab = 'penerimaan' | 'pengiriman' | 'transfer_order' | 'picking_tasks';
 
@@ -29,8 +30,8 @@ interface TabItem {
   permissionKey: string;
   legacyKey?: string;
   label: string;
+  shortLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
-  color: string;
 }
 
 export function LoadingDockView({
@@ -49,30 +50,28 @@ export function LoadingDockView({
       permissionKey: 'tab_ops_loading_penerimaan',
       label: 'Penerimaan',
       icon: Package,
-      color: 'bg-blue-600 text-white shadow-xs',
     },
     {
       id: 'pengiriman',
       permissionKey: 'tab_ops_loading_pengiriman',
       label: 'Pengiriman',
       icon: Send,
-      color: 'bg-indigo-600 text-white shadow-xs',
     },
     {
       id: 'transfer_order',
       permissionKey: 'tab_ops_loading_transfer_order',
       legacyKey: 'tab_ops_pesanan_transfer_order',
       label: 'Transfer Order',
+      shortLabel: 'Transfer',
       icon: Truck,
-      color: 'bg-emerald-600 text-white shadow-xs',
     },
     {
       id: 'picking_tasks',
       permissionKey: 'menu_ops_picking',
       legacyKey: 'menu_ops_loading_dock',
       label: 'Tugas Picking',
+      shortLabel: 'Picking',
       icon: ClipboardList,
-      color: 'bg-amber-500 text-black shadow-xs',
     },
   ];
 
@@ -164,34 +163,22 @@ export function LoadingDockView({
     <div className="w-full max-w-full space-y-3">
       {/* HEADER & 4 TABS: PENERIMAAN | PENGIRIMAN | TRANSFER ORDER | TUGAS PICKING */}
       <div className="bg-white dark:bg-[#161F30] border border-slate-200 dark:border-slate-800 rounded-2xl p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap py-0.5 px-0.5 w-full sm:w-auto">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            const isPickingTab = tab.id === 'picking_tasks';
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                id={`tab-loading-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
-                className={`py-2 px-3.5 text-xs font-extrabold flex items-center justify-center gap-2 rounded-xl transition-all cursor-pointer select-none whitespace-nowrap shrink-0 relative ${
-                  isActive
-                    ? tab.color
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{tab.label}</span>
-                {isPickingTab && hasNewPickingAlert && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black bg-rose-500 text-white animate-pulse">
-                    BARU
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <MobileExpandingTabs<LoadingDockTab>
+          ariaLabel="Tab Loading Dock"
+          activeId={activeTab}
+          onChange={setActiveTab}
+          expandOnMobile={false}
+          containerClassName="w-full sm:w-auto min-w-0"
+          items={tabs.map((tab) => ({
+            id: tab.id,
+            label: tab.label,
+            shortLabel: tab.shortLabel,
+            icon: tab.icon,
+            buttonId: `tab-loading-${tab.id}`,
+            badge: tab.id === 'picking_tasks' && hasNewPickingAlert ? 'BARU' : undefined,
+            badgeDot: tab.id === 'picking_tasks' && hasNewPickingAlert,
+          }))}
+        />
 
         {userIsAdmin && (activeTab === 'penerimaan' || activeTab === 'pengiriman') && (
           <div className="flex items-center gap-2 px-1 self-end sm:self-auto shrink-0">

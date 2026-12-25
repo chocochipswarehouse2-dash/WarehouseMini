@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PageInfoButton } from './common/PageInfoButton';
+import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 import * as XLSX from 'xlsx';
 import {
   Check,
@@ -489,40 +490,29 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* LEFT COLUMN */}
         <div className="lg:col-span-7 flex flex-col gap-5">
-          {/* Sub-Tab Selector */}
-          <div className="bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 flex gap-1 shadow-xs">
-            <button
-              type="button"
-              onClick={() => setActiveTab('queue')}
-              className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                activeTab === 'queue'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <ListChecks className="w-4 h-4 shrink-0" />
-              <span>Antrean Cetak</span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
-                  activeTab === 'queue' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {queue.length} SKU ({expandedPrintList.length})
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
-              className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                activeTab === 'settings'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Settings className="w-4 h-4 shrink-0" />
-              <span>Atur Layout &amp; Font 50×20</span>
-            </button>
-          </div>
+          {/* Sub-Tab Selector (Unified Capsule Bar) */}
+          <MobileExpandingTabs<'queue' | 'settings'>
+            ariaLabel="Tab Cetak Barcode Produk"
+            activeId={activeTab}
+            onChange={setActiveTab}
+            expandOnMobile={false}
+            fullWidth
+            items={[
+              {
+                id: 'queue',
+                label: 'Antrean Cetak',
+                shortLabel: 'Antrean',
+                icon: ListChecks,
+                badge: `${queue.length} SKU (${expandedPrintList.length})`,
+              },
+              {
+                id: 'settings',
+                label: 'Atur Layout & Font 50×20',
+                shortLabel: 'Layout 50×20',
+                icon: Settings,
+              },
+            ]}
+          />
 
           {activeTab === 'queue' && (
             <div className="flex flex-col gap-5">

@@ -2132,147 +2132,96 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         ) : (
           <>
-            {/* MOBILE TABLE (< md): Identik dengan Log Produk (4 Kolom Proporsional, Zero Horizontal Scroll) */}
-            <div className="block md:hidden w-full">
-              <table className="w-full table-fixed border-collapse text-left">
-                <thead className="bg-slate-100/95 dark:bg-[#121824]/95 text-slate-600 dark:text-slate-300 text-[10px] font-extrabold uppercase border-b border-slate-300 dark:border-slate-700">
-                  <tr>
-                    <th className="py-2 pl-2.5 pr-1.5 w-[48%] border-r border-slate-200/90 dark:border-slate-700/80">
-                      Produk
-                    </th>
-                    <th className="py-2 px-1 w-[13%] text-center border-r border-slate-200/90 dark:border-slate-700/80">
-                      Qty
-                    </th>
-                    <th className="py-2 px-1 w-[13%] text-center bg-slate-200/40 dark:bg-slate-800/60 border-r border-slate-200/90 dark:border-slate-700/80">
-                      Stok
-                    </th>
-                    <th className="py-2 pl-1.5 pr-2.5 w-[26%]">
-                      Lokasi
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/90 dark:divide-slate-800">
-                  {recentDisplayLogs.map((item, idx) => {
-                    const style = renderLogTypeStyle(item.type);
-                    const skuKey = (item.sku || '').toUpperCase().trim();
-                    const locKey = (item.lokasi || 'Warehouse').toUpperCase().trim();
-                    const itemCat = dashboardCatalogMap.get(skuKey);
-                    const displayName = resolveProductName(item.sku, item.nama_produk, itemCat);
-                    const displaySize = resolveProductDisplaySize(item.sku, item.size, itemCat?.s);
-                    const resolvedArea = getAreaFromLokasi(item.lokasi || '', item.area);
-                    const isLocAnomaly = resolvedArea === 'Anomali';
-                    const stokRak = stockBySkuLocMap.get(`${skuKey}__${locKey}`);
+            {/* MOBILE APP LIST (< md): Log Mutasi Terbaru Native Seluler */}
+            <div className="block md:hidden w-full divide-y divide-slate-100 dark:divide-slate-800/80 bg-white dark:bg-[#0E1420]">
+              {recentDisplayLogs.map((item, idx) => {
+                const style = renderLogTypeStyle(item.type);
+                const skuKey = (item.sku || '').toUpperCase().trim();
+                const locKey = (item.lokasi || 'Warehouse').toUpperCase().trim();
+                const itemCat = dashboardCatalogMap.get(skuKey);
+                const displayName = resolveProductName(item.sku, item.nama_produk, itemCat);
+                const displaySize = resolveProductDisplaySize(item.sku, item.size, itemCat?.s);
+                const resolvedArea = getAreaFromLokasi(item.lokasi || '', item.area);
+                const isLocAnomaly = resolvedArea === 'Anomali';
+                const stokRak = stockBySkuLocMap.get(`${skuKey}__${locKey}`);
 
-                    return (
-                      <tr
-                        key={`dm_${item.id || `${item.invoice}_${item.sku}_${idx}`}`}
-                        onClick={() => handleAction('mutasi_log')}
-                        className="bg-white dark:bg-[#0E1420] active:bg-slate-50 dark:active:bg-slate-800/60 transition-colors cursor-pointer"
-                      >
-                        {/* Col 1: Produk + Size | SKU | Tipe & Waktu | Operator */}
-                        <td className="py-2 pl-2.5 pr-1.5 align-top border-r border-slate-200/80 dark:border-slate-800">
-                          <div className="min-w-0">
-                            <div className="text-[12px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
-                              <span>{displayName}</span>
-                              {displaySize && (
-                                <span className="ml-1 inline-block px-1 py-0.2 rounded font-mono text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700 align-middle leading-tight">
-                                  {displaySize}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="font-mono text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                              {item.sku}
-                            </div>
-
-                            <div className="flex items-center gap-1 mt-1 flex-wrap">
-                              <span
-                                className={`px-1 py-0.2 rounded text-[8.5px] font-extrabold uppercase leading-tight ${style.badge}`}
-                              >
-                                {item.type}
-                              </span>
-                              <span className="font-mono text-[9.5px] text-slate-400 tabular-nums">
-                                {formatLogShortTime(item.created_at)}
-                              </span>
-                            </div>
-
-                            {item.operator && (
-                              <div className="flex items-center gap-1 mt-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 min-w-0">
-                                <User className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                                <span className="truncate" title={formatOperatorWithPersonName(item.operator)}>
-                                  {formatOperatorWithPersonName(item.operator)}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Col 2: Qty */}
-                        <td
-                          className={`py-2 px-1 align-middle text-center font-mono tabular-nums border-r border-slate-200/80 dark:border-slate-800 ${style.cellBg}`}
-                        >
-                          <span className={`text-[12.5px] font-black ${style.qty}`}>
-                            {style.prefix}
-                            {item.qty}
+                return (
+                  <div
+                    key={`dm_${item.id || `${item.invoice}_${item.sku}_${idx}`}`}
+                    onClick={() => handleAction('mutasi_log')}
+                    className="px-3.5 py-3 space-y-1.5 active:bg-slate-50 dark:active:bg-slate-800/40 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline gap-1.5 flex-wrap">
+                          <span className="text-[12.5px] font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                            {displayName}
                           </span>
-                        </td>
-
-                        {/* Col 3: Stok Rak Terkini */}
-                        <td className="py-2 px-1 align-middle text-center font-mono tabular-nums bg-slate-50/60 dark:bg-slate-800/30 border-r border-slate-200/80 dark:border-slate-800">
-                          {stokRak !== undefined ? (
-                            <span
-                              className={`text-[12.5px] font-black ${
-                                stokRak < 0
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : stokRak === 0
-                                  ? 'text-amber-600 dark:text-amber-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }`}
-                            >
-                              {stokRak}
+                          {displaySize && displaySize !== 'Default' && (
+                            <span className="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 leading-none">
+                              {displaySize}
                             </span>
-                          ) : (
-                            <span className="text-[11px] font-bold text-slate-400">-</span>
                           )}
-                        </td>
+                        </div>
+                        <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[10.5px] text-slate-500 dark:text-slate-400">
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase leading-none ${style.badge}`}>
+                            {item.type}
+                          </span>
+                          <span className="font-mono text-slate-600 dark:text-slate-300">{item.sku}</span>
+                          <span>·</span>
+                          <span className="font-mono tabular-nums">{formatLogShortTime(item.created_at)}</span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 font-mono tabular-nums">
+                        <div className={`text-[14px] font-black leading-none ${style.qty}`}>
+                          {style.prefix}{item.qty}
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-1">
+                          Stok{' '}
+                          <span
+                            className={`font-bold ${
+                              stokRak === undefined
+                                ? 'text-slate-400'
+                                : stokRak < 0
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : stokRak === 0
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {stokRak !== undefined ? stokRak : '-'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
 
-                        {/* Col 4: Area + Rak + Invoice */}
-                        <td className="py-2 pl-1.5 pr-2.5 align-middle">
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex items-center gap-1">
-                              {isLocAnomaly ? (
-                                <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800">
-                                  Anomali
-                                </span>
-                              ) : (
-                                <AreaBadge area={resolvedArea} compact />
-                              )}
-                            </div>
-
-                            <div>
-                              <span
-                                className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border leading-none max-w-full truncate ${
-                                  isLocAnomaly
-                                    ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200/90 dark:border-slate-700'
-                                }`}
-                              >
-                                {item.lokasi || '-'}
-                              </span>
-                            </div>
-
-                            {item.invoice && item.invoice !== '-' && (
-                              <div className="font-mono text-[9.5px] text-slate-400 truncate" title={item.invoice}>
-                                {item.invoice}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-slate-500 dark:text-slate-400 flex-wrap">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        {isLocAnomaly ? (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[9.5px] font-bold">
+                            Anomali
+                          </span>
+                        ) : (
+                          <AreaBadge area={resolvedArea} compact />
+                        )}
+                        <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                          {item.lokasi || '-'}
+                        </span>
+                        {item.invoice && item.invoice !== '-' && (
+                          <span className="font-mono text-slate-400 truncate max-w-[140px]" title={item.invoice}>
+                            · {item.invoice}
+                          </span>
+                        )}
+                      </div>
+                      {item.operator && (
+                        <span className="text-slate-500 dark:text-slate-400 truncate max-w-[110px]">
+                          {formatOperatorWithPersonName(item.operator)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {/* DESKTOP STRUCTURED TABLE (>= md): Identik dengan Tabel Log Produk */}

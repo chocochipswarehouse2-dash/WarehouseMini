@@ -101,6 +101,8 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
   const [scheduleRec, setScheduleRec] = useState<StoreProductRequestRecord | null>(null);
   const [scheduleDate, setScheduleDate] = useState('');
   const [scheduleNote, setScheduleNote] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmSoldId, setConfirmSoldId] = useState<string | null>(null);
 
   // Filters
   const [deliveryFilter, setDeliveryFilter] = useState<'all' | StoreProductDeliveryOption>('all');
@@ -260,17 +262,21 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
         const itemsText = rec.items
           .map((it, i) => `${i + 1}. ${it.sku} · ${it.nama_produk} [${it.size}] × ${it.qty}`)
           .join('\n');
-        await sendDirectChatToWarehouse({
-          session,
-          text:
-            `KOORDINASI STOK — REQUEST PRODUK STORE (INSTAN / SAME DAY)\n` +
-            `No: ${rec.request_no}\n` +
-            `Store: ${rec.store_name} (PIC: ${rec.pic_store || '-'})\n` +
-            `Keperluan: ${rec.purpose || '-'}\n` +
-            `Daftar Produk:\n${itemsText}\n\n` +
-            `Mohon konfirmasi ketersediaan stok sebelum Store memesan kurir Instan/Same Day.`,
-          contextTags: [{ type: 'ORDER', code: rec.request_no }],
-        });
+        try {
+          await sendDirectChatToWarehouse({
+            session,
+            text:
+              `KOORDINASI STOK — REQUEST PRODUK STORE (INSTAN / SAME DAY)\n` +
+              `No: ${rec.request_no}\n` +
+              `Store: ${rec.store_name} (PIC: ${rec.pic_store || '-'})\n` +
+              `Keperluan: ${rec.purpose || '-'}\n` +
+              `Daftar Produk:\n${itemsText}\n\n` +
+              `Mohon konfirmasi ketersediaan stok sebelum Store memesan kurir Instan/Same Day.`,
+            contextTags: [{ type: 'ORDER', code: rec.request_no }],
+          });
+        } catch {
+          // Non-blocking: request already persisted
+        }
       }
 
       onShowToast(
@@ -347,16 +353,20 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
 
       const storeUser = updated.created_by_username || resolveStoreUsernameHint(updated.store_code || updated.store_name);
       if (storeUser && session?.username?.toLowerCase() !== storeUser.toLowerCase()) {
-        await sendDirectChatToWarehouse({
-          session,
-          targetUsernameOverride: storeUser,
-          targetDisplayNameOverride: updated.store_name,
-          contextTags: [{ type: 'ORDER', code: updated.request_no }],
-          text:
-            `KONFIRMASI STOK AMAN — ${updated.request_no}\n` +
-            `Stok untuk request produk ${updated.store_name} (${updated.total_qty} pcs) sudah dikonfirmasi tersedia oleh ${actor}.\n` +
-            `Silakan lanjutkan pemesanan kurir Instan / Same Day.`,
-        });
+        try {
+          await sendDirectChatToWarehouse({
+            session,
+            targetUsernameOverride: storeUser,
+            targetDisplayNameOverride: updated.store_name,
+            contextTags: [{ type: 'ORDER', code: updated.request_no }],
+            text:
+              `KONFIRMASI STOK AMAN — ${updated.request_no}\n` +
+              `Stok untuk request produk ${updated.store_name} (${updated.total_qty} pcs) sudah dikonfirmasi tersedia oleh ${actor}.\n` +
+              `Silakan lanjutkan pemesanan kurir Instan / Same Day.`,
+          });
+        } catch {
+          // Non-blocking
+        }
       }
 
       onShowToast(`Stok ${rec.request_no} dikonfirmasi aman & notifikasi dikirim ke ${rec.store_name}.`, 'success');
@@ -366,7 +376,6 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
   };
 
   const handleMarkStockSold = async (rec: StoreProductRequestRecord) => {
-    if (!window.confirm(`Tandai request ${rec.request_no} sebagai Stok Sold / Dibatalkan?`)) return;
     try {
       const actor = session?.name || getUserPersonName(session?.username || '') || session?.username || 'Warehouse';
       const nowIso = new Date().toISOString();
@@ -381,18 +390,23 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
       };
       await saveStoreProductRequest(updated);
       setRecords((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      setConfirmSoldId(null);
 
       const storeUser = updated.created_by_username || resolveStoreUsernameHint(updated.store_code || updated.store_name);
       if (storeUser && session?.username?.toLowerCase() !== storeUser.toLowerCase()) {
-        await sendDirectChatToWarehouse({
-          session,
-          targetUsernameOverride: storeUser,
-          targetDisplayNameOverride: updated.store_name,
-          contextTags: [{ type: 'ORDER', code: updated.request_no }],
-          text:
-            `INFO STOK SOLD — ${updated.request_no}\n` +
-            `Mohon maaf, stok untuk request ${updated.store_name} sedang kosong/sold di Warehouse. Mohon TIDAK memesan kurir Instan/Same Day.`,
-        });
+        try {
+          await sendDirectChatToWarehouse({
+            session,
+            targetUsernameOverride: storeUser,
+            targetDisplayNameOverride: updated.store_name,
+            contextTags: [{ type: 'ORDER', code: updated.request_no }],
+            text:
+              `INFO STOK SOLD — ${updated.request_no}\n` +
+              `Mohon maaf, stok untuk request ${updated.store_name} sedang kosong/sold di Warehouse. Mohon TIDAK memesan kurir Instan/Same Day.`,
+          });
+        } catch {
+          // Non-blocking
+        }
       }
 
       onShowToast(`Request ${rec.request_no} ditandai Stok Sold / Dibatalkan.`, 'info');
@@ -447,10 +461,10 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
   };
 
   const handleDelete = async (rec: StoreProductRequestRecord) => {
-    if (!window.confirm(`Hapus request produk ${rec.request_no}?`)) return;
     try {
       await deleteStoreProductRequest(rec.id);
       setRecords((prev) => prev.filter((x) => x.id !== rec.id));
+      setConfirmDeleteId(null);
       onShowToast(`Request ${rec.request_no} dihapus.`, 'info');
     } catch {
       onShowToast('Gagal menghapus request.', 'error');
@@ -696,13 +710,32 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
                             <span>Tandai Dikirim</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void handleMarkStockSold(rec)}
-                          className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 cursor-pointer whitespace-nowrap"
-                        >
-                          Stok Sold
-                        </button>
+                        {confirmSoldId === rec.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleMarkStockSold(rec)}
+                              className="h-8 px-2.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer whitespace-nowrap"
+                            >
+                              Yakin Sold?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmSoldId(null)}
+                              className="h-8 px-2 rounded-lg text-[11px] font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmSoldId(rec.id)}
+                            className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 cursor-pointer whitespace-nowrap"
+                          >
+                            Stok Sold
+                          </button>
+                        )}
                       </>
                     )}
 
@@ -718,48 +751,87 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
                     )}
 
                     {(userIsAdmin || rec.status === 'submitted') && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(rec)}
-                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
-                        title="Hapus request"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      confirmDeleteId === rec.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(rec)}
+                            className="h-8 px-2.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer whitespace-nowrap"
+                          >
+                            Hapus?
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="h-8 px-2 rounded-lg text-[11px] font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(rec.id)}
+                          className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                          title="Hapus request"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
 
-                {/* Items */}
-                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
-                        <th className="py-1.5 pr-3">SKU</th>
-                        <th className="py-1.5 pr-3">Nama Produk</th>
-                        <th className="py-1.5 pr-3 text-center">Size</th>
-                        <th className="py-1.5 text-right">Qty Diminta</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                      {(rec.items || []).map((it) => (
-                        <tr key={it.id || it.sku}>
-                          <td className="py-1.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                            {it.sku}
-                          </td>
-                          <td className="py-1.5 pr-3 font-medium text-slate-800 dark:text-slate-100">
+                {/* Items: Native Mobile List (< md) + Desktop Table (>= md) */}
+                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                  <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {(rec.items || []).map((it) => (
+                      <div key={it.id || it.sku} className="py-2 flex items-center justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                             {it.nama_produk}
-                          </td>
-                          <td className="py-1.5 pr-3 text-center text-slate-600 dark:text-slate-300">
-                            {it.size || '-'}
-                          </td>
-                          <td className="py-1.5 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                            {it.qty} pcs
-                          </td>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {it.sku} · Size {it.size || '-'}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
+                          {it.qty} pcs
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
+                          <th className="py-1.5 pr-3">SKU</th>
+                          <th className="py-1.5 pr-3">Nama Produk</th>
+                          <th className="py-1.5 pr-3 text-center">Size</th>
+                          <th className="py-1.5 text-right">Qty Diminta</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                        {(rec.items || []).map((it) => (
+                          <tr key={it.id || it.sku}>
+                            <td className="py-1.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                              {it.sku}
+                            </td>
+                            <td className="py-1.5 pr-3 font-medium text-slate-800 dark:text-slate-100">
+                              {it.nama_produk}
+                            </td>
+                            <td className="py-1.5 pr-3 text-center text-slate-600 dark:text-slate-300">
+                              {it.size || '-'}
+                            </td>
+                            <td className="py-1.5 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                              {it.qty} pcs
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             );

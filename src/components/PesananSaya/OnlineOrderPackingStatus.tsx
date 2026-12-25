@@ -17,13 +17,14 @@ export const OnlineOrderPackingStatus: React.FC<OnlineOrderPackingStatusProps> =
   compact = false,
 }) => {
   const isCancelled = order.wms_status === 'cancelled' || order.wms_status === 'returned';
-  const isPackedStatus =
-    Boolean(packInfo) ||
+  const hasPackRecord = Boolean(packInfo);
+  const isPostPackingStatus =
     order.wms_status === 'packed' ||
     order.wms_status === 'ready_pickup' ||
     order.wms_status === 'handed_over';
   const isPicked =
-    isPackedStatus ||
+    hasPackRecord ||
+    isPostPackingStatus ||
     Boolean(pickSummaryLabel && /lengkap|picked|selesai/i.test(pickSummaryLabel));
   const hasLabel =
     Boolean((order as any).label_printed_at) ||
@@ -33,21 +34,35 @@ export const OnlineOrderPackingStatus: React.FC<OnlineOrderPackingStatusProps> =
 
   if (isCancelled) return null;
 
-  const packTime = packInfo?.completed_at
-    ? (() => {
-        const d = new Date(packInfo.completed_at);
-        return isNaN(d.getTime())
-          ? ''
-          : d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-      })()
+  const parsedPackDate = packInfo?.completed_at ? new Date(packInfo.completed_at) : null;
+  const hasValidPackDate = Boolean(parsedPackDate && !isNaN(parsedPackDate.getTime()));
+  const packTime = hasValidPackDate
+    ? parsedPackDate!.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
     : '';
+  const packFullDateTime = hasValidPackDate
+    ? parsedPackDate!.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '';
+
+  const packTooltip = packInfo
+    ? `Sudah Packing${packInfo.packing_no ? ` (${packInfo.packing_no})` : ''}${packFullDateTime ? ` · ${packFullDateTime}` : ''}${packInfo.operator_name ? ` oleh ${packInfo.operator_name}` : ''}${packInfo.source_type === 'manual_packing' ? ' [Scan Manual]' : ''}`
+    : isPostPackingStatus
+      ? order.tracking_no
+        ? 'Belum ada catatan waktu Scan Packing CCTV yang cocok dengan Order ID / No. Resi ini'
+        : 'Belum ada catatan waktu Scan Packing CCTV terhubung (input No. Resi bila di-scan lewat Scan Manual)'
+      : '';
 
   return (
     <div className={compact ? 'flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]' : 'space-y-1'}>
-      {isPackedStatus && (
+      {hasPackRecord && (
         <div
           className="text-[10px] text-amber-700 dark:text-amber-300 space-y-0.5 min-w-0"
-          title={`Sudah Packing${packInfo?.packing_no ? ` (${packInfo.packing_no})` : ''}${packInfo?.operator_name ? ` oleh ${packInfo.operator_name}` : ''}`}
+          title={packTooltip}
         >
           <div className="flex items-center gap-1 font-semibold">
             <PackageCheck className="w-3 h-3 shrink-0" />
@@ -63,7 +78,7 @@ export const OnlineOrderPackingStatus: React.FC<OnlineOrderPackingStatusProps> =
         </div>
       )}
 
-      {(isPicked || hasLabel || isPackedStatus) && (
+      {(isPicked || hasLabel || hasPackRecord || isPostPackingStatus) && (
         <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[9.5px] font-bold leading-tight">
           <span className={isPicked ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}>
             Pick {isPicked ? '✓' : '·'}
@@ -73,8 +88,11 @@ export const OnlineOrderPackingStatus: React.FC<OnlineOrderPackingStatusProps> =
             Label {hasLabel ? '✓' : '·'}
           </span>
           <span className="text-slate-300 dark:text-slate-600">·</span>
-          <span className={isPackedStatus ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}>
-            Pack {isPackedStatus ? '✓' : '·'}
+          <span
+            className={hasPackRecord ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}
+            title={packTooltip || undefined}
+          >
+            Pack {hasPackRecord ? '✓' : isPostPackingStatus ? '—' : '·'}
           </span>
         </div>
       )}

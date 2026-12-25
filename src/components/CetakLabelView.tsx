@@ -5,6 +5,7 @@ import { ProductItem, UserSession } from '../types';
 import { LabelPaketTab, LabelItem, generatePackageId, createQrDataUrl, QrCodeImage } from './CetakLabel/LabelPaketTab';
 import { CetakLokasiRakTab } from './CetakLabel/CetakLokasiRakTab';
 import { CetakBarcodeProdukView } from './CetakBarcodeProdukView';
+import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 
 // Re-export shared types & helpers for backward compatibility
 export type { LabelItem };
@@ -85,50 +86,35 @@ export const CetakLabelView: React.FC<CetakLabelViewProps> = ({
           </div>
         </div>
 
-        {/* 3-Tab Switcher (Swipe Horizontal on Mobile) */}
-        <div className="bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700/60 flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap w-full lg:w-auto">
-          <button
-            type="button"
-            id="tab-label-qr-prefix"
-            onClick={() => handleSelectTab('qr_prefix')}
-            className={`flex-1 lg:flex-none py-2 px-3.5 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer select-none ${
-              activeTab === 'qr_prefix'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-900/60'
-            }`}
-          >
-            <QrCode className="w-3.5 h-3.5 shrink-0" />
-            <span>QR Prefix</span>
-          </button>
-
-          <button
-            type="button"
-            id="tab-label-paket"
-            onClick={() => handleSelectTab('paket')}
-            className={`flex-1 lg:flex-none py-2 px-3.5 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer select-none ${
-              activeTab === 'paket'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-900/60'
-            }`}
-          >
-            <Package className="w-3.5 h-3.5 shrink-0" />
-            <span>Label Paket</span>
-          </button>
-
-          <button
-            type="button"
-            id="tab-label-barcode"
-            onClick={() => handleSelectTab('barcode')}
-            className={`flex-1 lg:flex-none py-2 px-3.5 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer select-none ${
-              activeTab === 'barcode'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-900/60'
-            }`}
-          >
-            <Barcode className="w-3.5 h-3.5 shrink-0" />
-            <span>Cetak Barcode</span>
-          </button>
-        </div>
+        {/* 3-Tab Switcher (Unified Capsule Bar) */}
+        <MobileExpandingTabs<CetakLabelTabType>
+          ariaLabel="Tab Cetak Label dan Barcode"
+          activeId={activeTab}
+          onChange={handleSelectTab}
+          expandOnMobile={false}
+          containerClassName="w-full lg:w-auto"
+          items={[
+            {
+              id: 'qr_prefix',
+              label: 'QR Prefix',
+              icon: QrCode,
+              buttonId: 'tab-label-qr-prefix',
+            },
+            {
+              id: 'paket',
+              label: 'Label Paket',
+              icon: Package,
+              buttonId: 'tab-label-paket',
+            },
+            {
+              id: 'barcode',
+              label: 'Cetak Barcode',
+              shortLabel: 'Barcode',
+              icon: Barcode,
+              buttonId: 'tab-label-barcode',
+            },
+          ]}
+        />
       </div>
 
       {/* 

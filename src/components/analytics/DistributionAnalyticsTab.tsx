@@ -357,7 +357,44 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                   Menunjukkan kategori mana yang paling banyak disupply, mana yang paling sering diretur, serta serapannya di toko.
                 </p>
               </div>
-              <div className="overflow-x-auto">
+              {/* MOBILE APP LIST (< md) */}
+              <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                {data.category_distribution.map((c) => (
+                  <div key={`m_cat_${c.category}`} className="px-3.5 py-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-extrabold text-slate-900 dark:text-white">{c.category}</span>
+                      <span className={`font-mono text-xs font-bold ${c.return_rate_pct >= 35 ? 'text-rose-600' : 'text-slate-600 dark:text-slate-300'}`}>
+                        Retur {c.return_rate_pct}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-center font-mono text-[10.5px] tabular-nums">
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Supply</div>
+                        <div className="font-bold text-indigo-600 dark:text-indigo-400">{formatNum(c.supply_qty)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Retur</div>
+                        <div className="text-amber-600">{formatNum(c.return_qty)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Net</div>
+                        <div className="font-bold text-slate-800 dark:text-slate-100">{formatNum(c.net_supply_qty)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Jual</div>
+                        <div className="text-emerald-600 dark:text-emerald-400">{formatNum(c.store_sales_ytd)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Stok</div>
+                        <div className="text-slate-600 dark:text-slate-300">{formatNum(c.store_stock)}</div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* DESKTOP TABLE (>= md) */}
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500">
                     <tr>
@@ -584,7 +621,72 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
           {/* 2-Mode Store Ranking Table vs Cards */}
           {viewMode === 'table' ? (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-              <table className="w-full text-xs">
+              {/* MOBILE APP LIST (< md) */}
+              <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredRanking.map((r, idx) => (
+                  <div key={`m_rk_${r.outlet}`} className="px-3.5 py-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-extrabold text-slate-900 dark:text-white truncate">
+                          <span className="font-mono text-xs text-slate-400 mr-1.5">#{idx + 1}</span>
+                          {r.outlet}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {r.cluster}
+                          {r.in_transit_qty > 0 ? ` · OTW ${formatNum(r.in_transit_qty)} pcs` : ''}
+                        </div>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${statusBadgeClass(r.allocation_status)}`}>
+                        {r.allocation_status}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-center font-mono text-[10.5px] tabular-nums">
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Supply</div>
+                        <div className="font-bold text-indigo-600 dark:text-indigo-400">{formatNum(r.supply_ytd)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Jual</div>
+                        <div className="font-bold text-emerald-600 dark:text-emerald-400">{formatNum(r.sales_ytd)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Stok</div>
+                        <div className="font-bold text-slate-800 dark:text-slate-100">{formatNum(r.current_stock)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">WOC</div>
+                        <div className={`font-bold ${r.woc_weeks < 5 ? 'text-rose-600' : 'text-slate-700 dark:text-slate-200'}`}>
+                          {r.woc_weeks >= 99 ? '∞' : `${r.woc_weeks}m`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
+                      <span>
+                        Butuh 7/14/30h:{' '}
+                        <b className="text-indigo-600 dark:text-indigo-400">
+                          {formatNum(r.forecast_supply_7d)}/{formatNum(r.forecast_supply_14d)}/{formatNum(r.forecast_supply_30d)}
+                        </b>
+                      </span>
+                      <span>
+                        Retur <b className="text-amber-600">{formatNum(r.return_ytd)}</b> ({r.return_rate_pct}%)
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                {filteredRanking.length > 0 && (
+                  <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-bold flex flex-wrap items-center justify-between gap-2">
+                    <span>Total ({filteredRanking.length} toko)</span>
+                    <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                      Sup {formatNum(rankingTotals.supply)} · Jual {formatNum(rankingTotals.sales)} · Stok {formatNum(rankingTotals.stock)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* DESKTOP TABLE (>= md) */}
+              <table className="hidden md:table w-full text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500">
                   <tr>
                     <th className="p-2.5 text-left font-bold">#</th>
@@ -825,7 +927,55 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* MOBILE APP LIST (< md) */}
+            <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {topReturnStores.map((r, idx) => {
+                const tot = Math.max(1, r.return_ytd);
+                const slowPct = Math.round(((r.return_causes.winwin + r.return_causes.slow_only) / tot) * 100);
+                const onlinePct = Math.round(((r.return_causes.winwin + r.return_causes.online_only) / tot) * 100);
+                const rejPct = Math.round((r.return_causes.reject_defect / tot) * 100);
+                return (
+                  <div key={`m_retst_${r.outlet}`} className="px-3.5 py-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
+                          <span className="font-mono text-xs text-slate-400 mr-1.5">#{idx + 1}</span>
+                          {r.outlet}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {r.cluster} {r.status === 'CLOSED' ? '· TUTUP' : ''} · {r.top_return_category}
+                        </div>
+                      </div>
+                      <div className="text-right font-mono shrink-0">
+                        <div className="text-xs font-extrabold text-amber-600">{formatNum(r.return_ytd)} pcs</div>
+                        <div className="text-[10px] text-slate-400">Rate {r.return_rate_pct}%</div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-center font-mono text-[10.5px] tabular-nums">
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Avg/Mgg</div>
+                        <div className="font-bold text-slate-700 dark:text-slate-200">{formatNum(r.avg_weekly_return)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Slow</div>
+                        <div className="font-bold">{slowPct}%</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-indigo-500">Online</div>
+                        <div className="font-bold text-indigo-600 dark:text-indigo-400">{onlinePct}%</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-rose-500">Reject</div>
+                        <div className="font-bold text-rose-600">{rejPct}%</div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* DESKTOP TABLE (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500">
                   <tr>
@@ -906,7 +1056,55 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            {/* MOBILE APP LIST (< md) */}
+            <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredReturnSkus.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">Tidak ada SKU retur yang cocok dengan filter.</div>
+              ) : (
+                filteredReturnSkus.map((skuRow) => (
+                  <div key={`m_retsku_${skuRow.sku}`} className="px-3.5 py-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-bold text-slate-900 dark:text-white leading-snug break-words">
+                          {skuRow.product_name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                          <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{skuRow.sku}</span>
+                          <span>·</span>
+                          <span>{skuRow.macro_category}</span>
+                        </div>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${causeColorClass(skuRow.primary_cause).badge}`}>
+                        {skuRow.primary_cause_label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-center font-mono text-[10.5px] tabular-nums">
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-amber-600">Retur</div>
+                        <div className="font-bold text-amber-600">{formatNum(skuRow.return_qty)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Toko</div>
+                        <div className="font-bold text-slate-700 dark:text-slate-200">{skuRow.stores_count}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-emerald-600">Online 60h</div>
+                        <div className="font-bold text-emerald-600">{formatNum(skuRow.online_sales_60d)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[8.5px] font-sans font-bold text-slate-400">Toko/Hub</div>
+                        <div className="font-bold text-slate-700 dark:text-slate-200">
+                          {formatNum(skuRow.store_stock)}/{formatNum(skuRow.hub_stock)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* DESKTOP TABLE (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500">
                   <tr>

@@ -1043,7 +1043,58 @@ export const TrelloView: React.FC<TrelloViewProps> = ({
       ) : (
         /* Versi Tabel Rapi */
         <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xs">
-          <div className="overflow-x-auto">
+          {/* MOBILE APP LIST (< md) */}
+          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredItems.map((item) => (
+              <div key={`m_${item.id}`} className="px-3.5 py-3 flex items-center gap-3 active:bg-slate-50 dark:active:bg-slate-800/40">
+                <div
+                  onClick={() => setActivePhotoModal(item)}
+                  className="relative w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 cursor-pointer"
+                >
+                  <TrelloImage
+                    src={item.gdrive_image_url || item.trello_image_url}
+                    fallbackSrc={item.trello_image_url}
+                    alt={item.card_name}
+                    className="w-full h-full object-cover"
+                    fallbackText="-"
+                  />
+                  <span className="absolute top-0.5 left-0.5 px-1 py-0.2 rounded bg-slate-900/85 text-white font-mono font-black text-[9px] leading-tight">
+                    #{item.sequence_order}
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5" onClick={() => setActivePhotoModal(item)}>
+                  <div className="text-[13px] font-bold text-slate-900 dark:text-white leading-snug break-words">
+                    {item.item_name}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{item.item_code}</span>
+                    <span>·</span>
+                    <span className="font-semibold">{item.up_code}</span>
+                    {item.qty_note && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono">{item.qty_note}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {(item.gdrive_image_url || item.trello_image_url) && (
+                  <a
+                    href={item.gdrive_image_url || getProxiedTrelloImageUrl(item.trello_image_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-9 h-9 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-xl inline-flex items-center justify-center shrink-0"
+                    title="Buka Foto Asli"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* DESKTOP TABLE (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-850 border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 font-black">
                 <tr>

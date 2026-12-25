@@ -2615,39 +2615,35 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
               </button>
             </div>
 
-            {/* Sub-Tabs */}
-            <div className="px-4 sm:px-5 pt-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-              {[
-                {
-                  id: 'import' as AddModalTab,
-                  label: `Upload File / Screenshot${stagingRecords.length > 0 ? ` (${stagingRecords.length})` : ''}`,
-                  icon: <Upload className="w-3.5 h-3.5" />,
-                },
-                {
-                  id: 'manual' as AddModalTab,
-                  label: 'Input Satuan',
-                  icon: <Plus className="w-3.5 h-3.5" />,
-                },
-                {
-                  id: 'paste' as AddModalTab,
-                  label: 'Tempel Teks',
-                  icon: <ClipboardPaste className="w-3.5 h-3.5" />,
-                },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setAddModalTab(t.id)}
-                  className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-2 border-b-2 text-xs font-bold transition-colors cursor-pointer ${
-                    addModalTab === t.id
-                      ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 dark:border-indigo-400'
-                      : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                </button>
-              ))}
+            {/* Sub-Tabs (Unified Capsule Bar) */}
+            <div className="px-4 sm:px-5 py-2.5 border-b border-slate-100 dark:border-slate-800 shrink-0">
+              <MobileExpandingTabs<AddModalTab>
+                ariaLabel="Tab Tambah Data Tagihan JNE"
+                activeId={addModalTab}
+                onChange={setAddModalTab}
+                expandOnMobile={false}
+                items={[
+                  {
+                    id: 'import',
+                    label: 'Upload File / Screenshot',
+                    shortLabel: 'Upload File',
+                    icon: Upload,
+                    badge: stagingRecords.length > 0 ? stagingRecords.length : undefined,
+                  },
+                  {
+                    id: 'manual',
+                    label: 'Input Satuan',
+                    shortLabel: 'Satuan',
+                    icon: Plus,
+                  },
+                  {
+                    id: 'paste',
+                    label: 'Tempel Teks',
+                    shortLabel: 'Tempel',
+                    icon: ClipboardPaste,
+                  },
+                ]}
+              />
             </div>
 
             {/* Modal Body */}

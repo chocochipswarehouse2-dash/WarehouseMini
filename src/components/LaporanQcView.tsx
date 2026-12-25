@@ -2724,9 +2724,197 @@ export const LaporanQcView: React.FC<LaporanQcViewProps> = ({
             )}
           </div>
         ) : (
-          /* Reports Table */
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[880px] text-left border-collapse text-xs">
+          <>
+            {/* MOBILE APP LIST (< md) */}
+            <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredReports.length === 0 ? (
+                <div className="py-12 text-center text-slate-400">
+                  <div className="flex flex-col items-center justify-center gap-2">
+                    <ClipboardCheck className="w-8 h-8 opacity-40 text-slate-400" />
+                    <span className="text-xs">Tidak ada data laporan QC yang cocok dengan filter.</span>
+                  </div>
+                </div>
+              ) : (
+                paginatedReports.map((r, rIdx) => {
+                  const isReject = r.status === 'REJECT';
+                  const isKode = r.tipe_identifikasi === 'kode_produksi' || !!r.kode_produksi;
+
+                  return (
+                    <div
+                      key={r.id ? `m-qc-rep-id-${r.id}` : (r.report_no ? `m-qc-rep-no-${r.report_no}-${rIdx}` : `m-qc-rep-idx-${rIdx}`)}
+                      className="px-3.5 py-3 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {r.report_no}
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            <span>
+                              {r.tanggal
+                                ? new Date(r.tanggal).toLocaleDateString('id-ID', {
+                                    day: '2-digit',
+                                    month: 'short',
+                                    year: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : '-'}
+                            </span>
+                            {r.sumber_batch && (
+                              <>
+                                <span>·</span>
+                                <span className="font-medium text-slate-600 dark:text-slate-300">{r.sumber_batch}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        {isReject ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800 shrink-0">
+                            <AlertTriangle className="w-3 h-3" />
+                            REJECT
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 shrink-0">
+                            <CheckCircle2 className="w-3 h-3" />
+                            OKE Lolos
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-start gap-2.5">
+                        {r.foto_urls && r.foto_urls.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImages(r.foto_urls)}
+                            className="relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 w-12 h-12 shrink-0 cursor-pointer"
+                            title="Klik untuk memperbesar foto"
+                          >
+                            <img
+                              src={r.foto_urls[0]}
+                              alt="Foto"
+                              referrerPolicy="no-referrer"
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover"
+                            />
+                            {r.foto_urls.length > 1 && (
+                              <span className="absolute inset-0 bg-black/50 text-white font-bold text-[10px] flex items-center justify-center">
+                                +{r.foto_urls.length - 1}
+                              </span>
+                            )}
+                          </button>
+                        )}
+
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="text-[13px] font-bold text-slate-900 dark:text-white leading-snug break-words">
+                            {r.nama_produk}
+                            {r.size && r.size !== '-' && r.size !== 'Default' && (
+                              <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded font-mono text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 leading-none">
+                                {r.size}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold uppercase ${
+                                isKode
+                                  ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300'
+                                  : 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300'
+                              }`}
+                            >
+                              {isKode ? 'Kode Produksi' : 'SKU'}
+                            </span>
+                            <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{r.sku}</span>
+                            {r.warna && (
+                              <>
+                                <span>·</span>
+                                <span>{r.warna}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-right font-mono tabular-nums shrink-0">
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white">{r.qty_diperiksa} pcs</div>
+                          <div className="text-[10px] mt-0.5">
+                            <span className="text-emerald-600 font-semibold">OK {r.qty_oke}</span>
+                            {r.qty_reject > 0 && (
+                              <span className="text-rose-600 font-bold ml-1">RJC {r.qty_reject}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isReject ? (
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-rose-50/60 dark:bg-rose-950/25 rounded-lg px-2.5 py-1.5">
+                          <span className="font-bold text-rose-700 dark:text-rose-300 mr-1.5">
+                            {r.kategori_rusak || 'Defect'}:
+                          </span>
+                          <span>{r.detail_kerusakan || '-'}</span>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-emerald-700 dark:text-emerald-400 italic">
+                          {r.catatan || 'Kualitas lolos Grade A tanpa cacat'}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-2 text-[11px] text-slate-500 min-w-0">
+                          <span className="inline-flex items-center gap-1 truncate">
+                            <User className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                              {formatOperatorWithPersonName(r.pic_qc)}
+                            </span>
+                          </span>
+                          {r.gdrive_link && (
+                            <a
+                              href={r.gdrive_link}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-blue-600 dark:text-blue-400 shrink-0"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              GDrive
+                            </a>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(r)}
+                            className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer ${
+                              canEditData
+                                ? 'text-slate-600 dark:text-slate-300 hover:text-blue-600'
+                                : 'text-slate-300 dark:text-slate-600'
+                            }`}
+                            title="Edit Laporan QC"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRequestDelete(r)}
+                            className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer ${
+                              canDeleteData
+                                ? 'text-slate-600 dark:text-slate-300 hover:text-rose-600'
+                                : 'text-slate-300 dark:text-slate-600'
+                            }`}
+                            title="Hapus Laporan QC"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* DESKTOP TABLE (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full min-w-[880px] text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-100/75 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 font-semibold">
                   <th className="py-3 px-2">No. Laporan &amp; Tanggal</th>
@@ -2981,6 +3169,7 @@ export const LaporanQcView: React.FC<LaporanQcViewProps> = ({
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {/* PAGINATION TOOLBAR (High-Performance & Mobile-Friendly) */}

@@ -723,6 +723,11 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         forceStock: shouldFetchStock,
         forceRefreshStock: force,
       });
+      if (force) {
+        fetchOnlinePackingIndex(true, marketplace)
+          .then((m) => setOnlinePackingIndex(m))
+          .catch(() => {});
+      }
     } catch (err: any) {
       console.error('[OnlineMarketplaceTab] Gagal memuat data:', err);
       onShowToast(err?.message || `Gagal memuat data pesanan ${meta.label}`, 'error');
@@ -734,12 +739,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
 
   useEffect(() => {
     loadAll(false);
-    fetchOnlinePackingIndex(false)
+    fetchOnlinePackingIndex(false, marketplace)
       .then((m) => setOnlinePackingIndex(m))
       .catch(() => {});
 
     const onPackUpdated = () => {
-      fetchOnlinePackingIndex(false)
+      fetchOnlinePackingIndex(false, marketplace)
         .then((m) => setOnlinePackingIndex(m))
         .catch(() => {});
     };
@@ -747,7 +752,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     return () => {
       window.removeEventListener('wms_universal_packing_updated', onPackUpdated);
     };
-  }, []);
+  }, [marketplace]);
 
   const loadAllRef = useRef(loadAll);
   loadAllRef.current = loadAll;
@@ -1689,6 +1694,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     if (!resiEditOrder) return;
     setSavingResi(true);
     try {
+      const prevStatus = resiEditOrder.wms_status;
       const next = await updateOnlineOrderTrackingNo(
         resiEditOrder.id,
         resiInputDraft,
@@ -1697,13 +1703,24 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       );
       setOrders(next);
       const updated = next.find((o) => o.id === resiEditOrder.id) || null;
+      const movedToSelesai = Boolean(
+        updated && prevStatus !== 'handed_over' && updated.wms_status === 'handed_over'
+      );
+      if (movedToSelesai) {
+        setArchiveCounts((prev) => ({ ...prev, selesai: prev.selesai + 1 }));
+      }
+      if (updated) {
+        setArchiveRows((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+      }
       if (detailOrder && detailOrder.id === resiEditOrder.id) {
         setDetailOrder(updated);
       }
       playSuccessBeep();
       onShowToast(
         resiInputDraft.trim()
-          ? `No. Resi ${resiEditOrder.order_no} tersimpan`
+          ? movedToSelesai
+            ? `No. Resi ${resiEditOrder.order_no} tersimpan · otomatis pindah ke Selesai`
+            : `No. Resi ${resiEditOrder.order_no} tersimpan`
           : `No. Resi ${resiEditOrder.order_no} dikosongkan`,
         'success'
       );
@@ -1736,13 +1753,18 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     try {
       const res = await bulkUpdateOnlineOrderTrackingNos(entries, orders, marketplace, actorName);
       setOrders(res.updatedOrders);
+      if (res.movedToSelesaiCount > 0) {
+        setArchiveCounts((prev) => ({ ...prev, selesai: prev.selesai + res.movedToSelesaiCount }));
+      }
       playSuccessBeep();
+      const movedNote =
+        res.movedToSelesaiCount > 0 ? ` · ${res.movedToSelesaiCount} pindah ke Selesai` : '';
       const notFoundNote =
         res.notFoundOrderNos.length > 0
           ? ` (${res.notFoundOrderNos.length} tidak ditemukan: ${res.notFoundOrderNos.slice(0, 3).join(', ')})`
           : '';
       onShowToast(
-        `${res.matchedCount} resi diperbarui${notFoundNote}`,
+        `${res.matchedCount} resi diperbarui${movedNote}${notFoundNote}`,
         res.matchedCount > 0 ? 'success' : 'warning'
       );
       if (res.matchedCount > 0) {
@@ -5331,6 +5353,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 placeholder="Scan barcode atau ketik No. Resi..."
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
+              {marketplace === 'woocommerce' &&
+                !['handed_over', 'cancelled', 'returned', 'hold'].includes(resiEditOrder.wms_status) && (
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                    Menyimpan No. Resi akan memindahkan pesanan WooCommerce ini otomatis ke tab Selesai.
+                  </p>
+                )}
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button

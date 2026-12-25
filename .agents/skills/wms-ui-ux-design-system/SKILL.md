@@ -134,6 +134,23 @@ Gunakan helper terpusat di `src/services/permissions.ts` (`isSuperadmin`, `isSto
 
 ---
 
+## 5B. Unified Capsule Tab Bar Standard (`MobileExpandingTabs` — WAJIB Desktop & Mobile)
+
+Seluruh navigasi tab halaman utama, sub-halaman, mode switcher, dan segmen filter lintas-modul **WAJIB** menggunakan gaya **Tab Kapsul (`rounded-full`)** berbasis komponen terpusat **`src/components/common/MobileExpandingTabs.tsx`** (seperti acuan `Scan Packing | Serah Terima Kurir` pada `PackingView.tsx`):
+
+1. **Anatomi Visual Baku**:
+   - **Track Kapsul**: `wms-liquid-glass-track rounded-full p-1` (surface netral lembut berbingkai tipis, `overflow-x-auto no-scrollbar` untuk swipe 1 baris di HP).
+   - **Active Pill**: `wms-liquid-glass-pill rounded-full` — kontras tinggi (`bg-slate-900` teks putih di Light Mode, pearl terang teks gelap di Dark Mode) dengan animasi geser compositor-only (`180ms cubic-bezier`) + drag-to-scrub.
+   - **Inactive Tab**: Teks netral terbaca (`text-slate-600 dark:text-slate-300/85 hover:text-slate-950 dark:hover:text-white`) + ikon `w-4 h-4` sejajar di kiri label.
+2. **Aturan Mobile (`< 640px`) vs Desktop (`>= 640px`)**:
+   - **2–4 Tab**: Pakai `expandOnMobile={false}` (seluruh label tetap terbaca rapi dengan `shortLabel` ringkas di HP, tanpa terpotong 2 baris).
+   - **≥ 5 Tab**: Boleh pakai `expandOnMobile={false}` dengan horizontal swipe (`overflow-x-auto no-scrollbar`) atau `expandOnMobile={true}` bila label panjang, namun **DILARANG** memakai `grid-cols-2` / `flex-wrap` menumpuk 2 baris di HP.
+   - **Sub-filter / Chip Status Inline** (mis. Filter Role atau Status di dalam toolbar): Wajib memakai track kapsul `rounded-full p-1 bg-slate-100/90 dark:bg-slate-800/80 border` + tombol aktif `bg-slate-900 dark:bg-white text-white dark:text-slate-950 rounded-full` agar senada dengan Tab Kapsul utama.
+3. **DILARANG (Legacy Tab Patterns)**:
+   - **DILARANG** membuat tab baru bergaya underline (`border-b-2`), tab kotak (`rounded-lg` / `rounded-xl` di dalam kotak abu-abu), atau tombol tab berwarna-warni solid pelangi di halaman/sub-halaman utama.
+
+---
+
 ## 6. Global Layout Container & Zoom In/Out Elasticity
 
 1. **Fluid Workspace Width (`w-full max-w-full`) & Anti-Dead-Zone**:

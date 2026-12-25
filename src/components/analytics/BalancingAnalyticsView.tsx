@@ -1246,7 +1246,46 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     <div className="p-8 text-center text-slate-500">Memuat katalog analisa...</div>
                   ) : (
                     <>
-                      <div className="overflow-x-auto">
+                      {/* NATIVE MOBILE APP LIST (< md) */}
+                      <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                        {catSlice.map((c) => (
+                          <div key={`m-cat-${c.sku}`} className="px-3.5 py-3 space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-semibold text-xs text-slate-900 dark:text-white leading-snug">
+                                  {c.product_name}{' '}
+                                  {c.variant && c.variant !== 'Default' && (
+                                    <span className="font-mono text-[11px] text-slate-500">({c.variant})</span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                  <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{c.sku}</span>
+                                  <span> · {c.macro_category} · {c.color_group}</span>
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="text-[10px] text-slate-400">Stok</div>
+                                <div className="font-mono tabular-nums font-extrabold text-xs text-slate-900 dark:text-white">
+                                  {formatNum(c.tot_stock)}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+                              <div className="flex items-center justify-between">
+                                <span className="text-slate-400">Jual 30 Hr</span>
+                                <span className="font-mono tabular-nums font-bold text-slate-700 dark:text-slate-200">{formatNum(c.tot_sales_l30)}</span>
+                              </div>
+                              <div className="flex items-center justify-between">
+                                <span className="text-slate-400">Jual YTD</span>
+                                <span className="font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400">{formatNum(c.tot_sales_ytd)}</span>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {/* DESKTOP TABLE (>= md) */}
+                      <div className="hidden md:block overflow-x-auto">
                         <table className="w-full min-w-[720px] text-left border-collapse text-xs">
                           <thead>
                             <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
@@ -1385,8 +1424,52 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
-                  <table className="w-full min-w-[820px] text-left border-collapse text-xs">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden md:overflow-x-auto">
+                  {/* NATIVE MOBILE APP LIST (< md) */}
+                  <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                    {pbRowsSorted.map((row: any) => (
+                      <div key={`m-pb-${row.outlet}`} className="px-3.5 py-3 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-xs text-slate-900 dark:text-white truncate">{row.outlet}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {row.cluster} · LT {row.lead_time} hr · Pakai {row.daily_usage}/hr
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">{row.status}</div>
+                            <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                              Cov: <strong className="text-slate-900 dark:text-white">{row.days_of_coverage >= 999 ? '∞' : `${row.days_of_coverage} hr`}</strong>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+                          <div>
+                            <div className="text-[10px] text-slate-400">Kecil</div>
+                            <div className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">{formatNum(row.stock_kecil)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-400">Besar</div>
+                            <div className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">{formatNum(row.stock_besar)}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-[10px] text-slate-400">Total Stok</div>
+                            <div className="font-mono tabular-nums font-extrabold text-slate-900 dark:text-white">{formatNum(row.total_stock)}</div>
+                          </div>
+                        </div>
+                        {row.recommended_allocation > 0 && (
+                          <div className="flex items-center justify-between text-[11px] pt-0.5">
+                            <span className="text-slate-500 font-semibold">Rekomendasi Kirim</span>
+                            <span className="font-mono tabular-nums font-bold text-indigo-600 dark:text-indigo-400">
+                              {formatNum(row.recommended_allocation)} (K:{row.recommended_kecil} / B:{row.recommended_besar})
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <table className="hidden md:table w-full min-w-[820px] text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px]">
                         <SortableTh label="Outlet & Cluster" colKey="outlet" sortState={pbSort} defaultDir="asc" onSort={(k, d) => setPbSort(toggleSort(pbSort.key, pbSort.dir, k, d))} />
@@ -1488,7 +1571,57 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                       </select>
                     </div>
                   </div>
-                  <div className="overflow-x-auto">
+                  {/* NATIVE MOBILE APP LIST (< md) */}
+                  <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                    {perfSorted.map((o: any) => {
+                      const growthVal = Number(o.growth_qty) || 0;
+                      return (
+                        <div key={`m-perf-${o.outlet}`} className="px-3.5 py-3 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-xs text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                                <span className="truncate">{o.outlet}</span>
+                                {effectiveStoreConfig[o.outlet]?.isAutoDetected && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 text-[9px] font-extrabold shrink-0">BARU</span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">{o.cluster}</div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className={`font-mono tabular-nums font-extrabold text-xs ${growthVal >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                {growthVal > 0 ? `+${growthVal}%` : `${growthVal}%`}
+                              </div>
+                              <div className="text-[10px] text-slate-400">Growth Qty</div>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+                            <div className="flex items-center justify-between">
+                              <span className="text-slate-400">2025</span>
+                              <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">{formatNum(o.qty_2025)}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-slate-400">2026 YTD</span>
+                              <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">{formatNum(o.qty_2026)}</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums pt-0.5">
+                            <span className="text-emerald-700 dark:text-emerald-400">
+                              OK/Fresh: <strong>{o.health?.healthy || 0}/{o.health?.fresh || 0}</strong>
+                            </span>
+                            <span className="text-amber-700 dark:text-amber-400">
+                              Over/Dead: <strong>{o.health?.overstock || 0}/{o.health?.dead || 0}</strong>
+                            </span>
+                            <span className="text-rose-600 font-bold">
+                              SO: {o.health?.stockout || 0}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* DESKTOP TABLE (>= md) */}
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full min-w-[780px] text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
@@ -1725,8 +1858,50 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                       Tidak ada paket bulanan yang cocok dengan filter.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto max-h-96">
-                      <table className="w-full min-w-[780px] text-left border-collapse text-xs">
+                    <div className="max-h-96 overflow-y-auto md:overflow-x-auto">
+                      {/* NATIVE MOBILE APP LIST (< md) */}
+                      <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                        {packSorted.map((p) => {
+                          const s = p.summary_json || {};
+                          const rangeStr =
+                            p.pack_type === 'inventory'
+                              ? 'Snapshot Stok Saat Ini'
+                              : s.minDate && s.maxDate
+                                ? `${formatIsoDateShort(s.minDate)} – ${formatIsoDateShort(s.maxDate)}`
+                                : '-';
+                          return (
+                            <div key={`m-pack-${p.id}`} className="px-3.5 py-3 space-y-1.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-mono font-bold text-xs text-slate-900 dark:text-white truncate">{p.id}</div>
+                                  <div className="text-[11px] text-slate-500 mt-0.5">
+                                    <span className="uppercase font-bold text-slate-700 dark:text-slate-300">{p.pack_type}</span>
+                                    <span> · </span>
+                                    <span className="font-mono">{p.period_key}</span>
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <div className="font-mono tabular-nums font-bold text-xs text-emerald-600">
+                                    {(p.compressed_bytes / 1024).toFixed(1)} KB
+                                  </div>
+                                  <div className="text-[10px] font-mono text-slate-400">
+                                    {(p.raw_bytes / 1024 / 1024).toFixed(2)} MB
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                                <span className="font-mono truncate">{rangeStr}</span>
+                                <span className="font-mono tabular-nums shrink-0">{formatNum(p.row_count)} baris</span>
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                Update: {formatIsoDateTime(p.updated_at)}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <table className="hidden md:table w-full min-w-[780px] text-left border-collapse text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
                             <SortableTh label="ID Paket" colKey="id" sortState={packSort} defaultDir="asc" onSort={(k, d) => setPackSort(toggleSort(packSort.key, packSort.dir, k, d))} />
@@ -1894,11 +2069,39 @@ const RatioTable: React.FC<{ title: string; rows: any[] }> = ({ title, rows }) =
     [rows, sortState]
   );
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden md:overflow-x-auto">
       <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 font-extrabold border-b border-slate-200 dark:border-slate-800">
         {title}
       </div>
-      <table className="w-full text-left border-collapse text-xs">
+      {/* NATIVE MOBILE APP LIST (< md) */}
+      <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+        {sortedRows.map((r) => (
+          <div key={`m-ratio-${r.name}`} className="px-3.5 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-xs text-slate-900 dark:text-white truncate">{r.name}</span>
+              <span className={`font-mono tabular-nums font-extrabold text-xs shrink-0 ${r.ratio > 1.3 ? 'text-rose-600' : r.ratio < 0.7 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                {r.ratio}x
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Stok</span>
+                <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                  {formatNum(r.stock_qty)} <span className="text-slate-400">({r.stock_pct}%)</span>
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Jual</span>
+                <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                  {formatNum(r.sales_qty)} <span className="text-slate-400">({r.sales_pct}%)</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <table className="hidden md:table w-full text-left border-collapse text-xs">
         <thead>
           <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
             <SortableTh label="Grup" colKey="name" sortState={sortState} defaultDir="asc" onSort={(k, d) => setSortState(toggleSort(sortState.key, sortState.dir, k, d))} />
@@ -2029,63 +2232,123 @@ const RecommendationSection: React.FC<{
         {slice.length === 0 ? (
           <div className="py-10 text-center text-slate-400">Tidak ada rekomendasi untuk filter saat ini.</div>
         ) : viewMode === 'table' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
-                  <SortableTh label="SKU & Produk" colKey="sku" sortState={sortState} defaultDir="asc" onSort={(k) => onSortChange(k as RecSortKey)} />
-                  <SortableTh label="Sumber (Donor)" colKey="donor" sortState={sortState} defaultDir="asc" onSort={(k) => onSortChange(k as RecSortKey)} />
-                  <SortableTh label="Tujuan (Receiver)" colKey="receiver" sortState={sortState} defaultDir="asc" onSort={(k) => onSortChange(k as RecSortKey)} />
-                  <SortableTh label="Qty" colKey="qty" align="center" sortState={sortState} onSort={(k) => onSortChange(k as RecSortKey)} />
-                  <SortableTh label="Prioritas & Umur Stok" colKey="days" sortState={sortState} onSort={(k) => onSortChange(k as RecSortKey)} />
-                  <th className="p-2.5 text-right">Analisa</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {slice.map((r, idx) => (
-                  <tr
-                    key={`${r.sku}_${r.donor_outlet}_${r.receiver_outlet}_${idx}`}
-                    onClick={() => onInspect(r)}
-                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer"
-                  >
-                    <td className="p-2.5">
-                      <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.sku}</div>
-                      <div className="font-semibold text-slate-900 dark:text-white">{r.product_name} ({r.variant})</div>
-                      <div className="text-[10px] text-slate-500">
-                        {r.macro_category}
+          <div>
+            {/* NATIVE MOBILE APP LIST (< md) */}
+            <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {slice.map((r, idx) => (
+                <div
+                  key={`m-rec-${r.sku}_${r.donor_outlet}_${r.receiver_outlet}_${idx}`}
+                  onClick={() => onInspect(r)}
+                  className="px-3.5 py-3 space-y-2 active:bg-slate-50 dark:active:bg-slate-800/50 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-xs text-slate-900 dark:text-white leading-snug">
+                        {r.product_name}{' '}
+                        {r.variant && r.variant !== 'Default' && (
+                          <span className="font-mono text-[11px] text-slate-500">({r.variant})</span>
+                        )}
                       </div>
-                    </td>
-                    <td className="p-2.5">
-                      <div className="font-bold">{r.donor_outlet}</div>
-                      <div className="text-[10px] text-slate-500">{r.donor_cluster} · {r.donor_days_on_shelf} hr</div>
-                    </td>
-                    <td className="p-2.5">
-                      <div className="font-bold">{r.receiver_outlet}</div>
-                      <div className="text-[10px] text-slate-500">{r.receiver_cluster}</div>
-                    </td>
-                    <td className="p-2.5 text-center">
-                      <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono font-black">
-                        {r.quantity}
-                      </span>
-                    </td>
-                    <td className="p-2.5 max-w-xs">
-                      <div className="font-bold text-[11px]">{r.priority}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                        <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.sku}</span>
+                        {r.macro_category && <span> · {r.macro_category}</span>}
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono tabular-nums font-black text-xs shrink-0">
+                      {r.quantity} pcs
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-400">Sumber (Donor)</div>
+                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{r.donor_outlet}</div>
+                      <div className="text-[10px] text-slate-500 truncate">{r.donor_cluster} · {r.donor_days_on_shelf} hr</div>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <div className="text-[10px] text-slate-400">Tujuan (Receiver)</div>
+                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{r.receiver_outlet}</div>
+                      <div className="text-[10px] text-slate-500 truncate">{r.receiver_cluster}</div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-2 pt-0.5">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">{r.priority}</div>
                       <div className="text-[11px] text-slate-500 line-clamp-2">{r.reason}</div>
-                    </td>
-                    <td className="p-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); onInspect(r); }}
-                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Eye className="w-3 h-3" />
-                        Basis
-                      </button>
-                    </td>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onInspect(r); }}
+                      className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Basis</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* DESKTOP TABLE (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full min-w-[860px] text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
+                    <SortableTh label="SKU & Produk" colKey="sku" sortState={sortState} defaultDir="asc" onSort={(k) => onSortChange(k as RecSortKey)} />
+                    <SortableTh label="Sumber (Donor)" colKey="donor" sortState={sortState} defaultDir="asc" onSort={(k) => onSortChange(k as RecSortKey)} />
+                    <SortableTh label="Tujuan (Receiver)" colKey="receiver" sortState={sortState} defaultDir="asc" onSort={(k) => onSortChange(k as RecSortKey)} />
+                    <SortableTh label="Qty" colKey="qty" align="center" sortState={sortState} onSort={(k) => onSortChange(k as RecSortKey)} />
+                    <SortableTh label="Prioritas & Umur Stok" colKey="days" sortState={sortState} onSort={(k) => onSortChange(k as RecSortKey)} />
+                    <th className="p-2.5 text-right">Analisa</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {slice.map((r, idx) => (
+                    <tr
+                      key={`${r.sku}_${r.donor_outlet}_${r.receiver_outlet}_${idx}`}
+                      onClick={() => onInspect(r)}
+                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer"
+                    >
+                      <td className="p-2.5">
+                        <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.sku}</div>
+                        <div className="font-semibold text-slate-900 dark:text-white">{r.product_name} ({r.variant})</div>
+                        <div className="text-[10px] text-slate-500">
+                          {r.macro_category}
+                        </div>
+                      </td>
+                      <td className="p-2.5">
+                        <div className="font-bold">{r.donor_outlet}</div>
+                        <div className="text-[10px] text-slate-500">{r.donor_cluster} · {r.donor_days_on_shelf} hr</div>
+                      </td>
+                      <td className="p-2.5">
+                        <div className="font-bold">{r.receiver_outlet}</div>
+                        <div className="text-[10px] text-slate-500">{r.receiver_cluster}</div>
+                      </td>
+                      <td className="p-2.5 text-center">
+                        <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono font-black">
+                          {r.quantity}
+                        </span>
+                      </td>
+                      <td className="p-2.5 max-w-xs">
+                        <div className="font-bold text-[11px]">{r.priority}</div>
+                        <div className="text-[11px] text-slate-500 line-clamp-2">{r.reason}</div>
+                      </td>
+                      <td className="p-2.5 text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); onInspect(r); }}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" />
+                          Basis
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : (
           <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">

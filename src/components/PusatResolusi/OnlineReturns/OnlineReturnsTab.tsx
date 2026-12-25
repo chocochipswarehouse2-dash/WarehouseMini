@@ -966,8 +966,8 @@ export const OnlineReturnsTab: React.FC<OnlineReturnsTabProps> = ({
           </div>
         )}
 
-        {/* Sub-Tabs */}
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+        {/* Sub-Tabs (Unified Capsule Status Pills) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {subTabs.map((t) => {
             const active = activeSubTab === t.key;
             return (
@@ -978,16 +978,18 @@ export const OnlineReturnsTab: React.FC<OnlineReturnsTabProps> = ({
                   setActiveSubTab(t.key);
                   setAlertFilter('ALL');
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-all ${
+                className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                    ? t.urgent
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                     : t.urgent
                       ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                      : 'bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/70'
                 }`}
               >
                 <span>{t.label}</span>
-                <span className="tabular-nums opacity-85">({t.count})</span>
+                <span className="tabular-nums opacity-80">({t.count})</span>
               </button>
             );
           })}

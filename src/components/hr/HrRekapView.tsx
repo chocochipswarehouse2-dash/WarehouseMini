@@ -2244,7 +2244,86 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               </div>
               <span className="text-xs text-slate-400 font-bold">{kpiSummaryList.length} Karyawan</span>
             </div>
-            <div className="overflow-x-auto">
+            {/* MOBILE APP LIST (< md) */}
+            <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {kpiSummaryList.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">Tidak ada data KPI karyawan pada periode ini.</div>
+              ) : (
+                kpiSummaryList.map((k, idx) => (
+                  <div key={`m_kpi_${k.nik}`} className="px-3.5 py-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="font-mono text-xs font-black text-slate-500 shrink-0 mt-0.5">
+                          {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{k.nama}</div>
+                          <div className="text-[11px] text-slate-400 font-mono">
+                            {k.nik} · <span className="font-sans text-slate-500">{k.divisi}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono text-sm font-black text-primary-500">{k.nilaiKpiAbsensi}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                            k.grade === 'A+'
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : k.grade === 'A'
+                              ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                              : k.grade === 'B'
+                              ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300'
+                              : k.grade === 'C'
+                              ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                              : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                          }`}
+                        >
+                          {k.grade}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-center font-mono text-[11px] tabular-nums">
+                      <div>
+                        <div className="text-[9px] font-sans font-bold text-slate-400">On-Time</div>
+                        <div className="font-bold text-slate-800 dark:text-slate-100">{k.persenOnTime}%</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] font-sans font-bold text-emerald-600">Datang</div>
+                        <div className="font-bold text-emerald-600 dark:text-emerald-400">{k.skorBerangkat}</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] font-sans font-bold text-blue-600">Pulang</div>
+                        <div className="font-bold text-blue-600 dark:text-blue-400">{k.skorPulang}</div>
+                      </div>
+                      <div>
+                        <div className="text-[9px] font-sans font-bold text-rose-500">Alpha</div>
+                        <div className={k.totalAlpha > 0 ? 'font-bold text-rose-600' : 'text-slate-400'}>
+                          {k.totalAlpha > 0 ? `${k.totalAlpha}h` : '-'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(k.totalTerlambat > 0 || k.totalPulangAwalIzin > 0 || k.totalPulangAwalTanpaIzin > 0) && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                        {k.totalTerlambat > 0 && (
+                          <span className="text-primary-600 font-semibold">
+                            Telat: {k.totalTerlambat}x ({k.totalMenitTerlambat}m)
+                          </span>
+                        )}
+                        {k.totalPulangAwalIzin > 0 && <span>Pulang Izin: {k.totalPulangAwalIzin}x</span>}
+                        {k.totalPulangAwalTanpaIzin > 0 && (
+                          <span className="text-rose-600 font-semibold">Pulang Tanpa Izin: {k.totalPulangAwalTanpaIzin}x</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* DESKTOP TABLE (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 text-slate-400 font-extrabold uppercase tracking-wider text-[11px]">
@@ -2386,7 +2465,73 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               </button>
             </div>
           </div>
-          <div className="overflow-x-auto">
+          {/* MOBILE APP LIST (< md) */}
+          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {summaryPerKaryawan.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">Tidak ada data karyawan yang cocok dengan filter.</div>
+            ) : (
+              summaryPerKaryawan.map((s) => (
+                <div key={`m_sum_${s.nik}`} className="px-3.5 py-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{s.nama}</div>
+                      <div className="text-[11px] text-slate-400 font-mono">
+                        {s.nik} · <span className="font-sans text-slate-500">{s.divisi}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEmployeeDetail(s)}
+                      className="h-8 px-2.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-primary-500" />
+                      Rincian
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-5 gap-1 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-center font-mono text-[11px] tabular-nums">
+                    <div>
+                      <div className="text-[9px] font-sans font-bold text-slate-400">Jadwal</div>
+                      <div className="font-bold text-slate-700 dark:text-slate-200">{s.totalJadwalKerja || '-'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] font-sans font-bold text-emerald-600">Masuk</div>
+                      <div className="font-black text-emerald-600 dark:text-emerald-400">{s.totalHadir}</div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] font-sans font-bold text-primary-600">Telat</div>
+                      <div className={s.totalTerlambat > 0 ? 'font-bold text-primary-600' : 'text-slate-400'}>{s.totalTerlambat}</div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] font-sans font-bold text-teal-600">Cuti</div>
+                      <div className={s.totalHariCuti > 0 ? 'font-bold text-teal-600' : 'text-slate-400'}>{s.totalHariCuti || '-'}</div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] font-sans font-bold text-rose-600">Bolos</div>
+                      <div className={s.totalHariBolos > 0 ? 'font-bold text-rose-600' : 'text-slate-400'}>{s.totalHariBolos || '-'}</div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span>
+                      Tidak Masuk: <b className="font-mono text-amber-600">{s.totalTidakMasuk > 0 ? `${s.totalTidakMasuk}h` : '-'}</b>
+                    </span>
+                    <span className="font-mono">
+                      Lembur: <b className="text-primary-500">{s.totalJamLembur > 0 ? `${s.totalJamLembur}j` : '-'}</b>
+                      {s.totalUangLembur > 0 && (
+                        <span className="ml-1.5 font-bold text-slate-800 dark:text-slate-200">
+                          (Rp {s.totalUangLembur.toLocaleString('id-ID')})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* DESKTOP TABLE (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 text-slate-400 font-extrabold uppercase tracking-wider text-[11px]">
@@ -2562,7 +2707,50 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               </button>
             </div>
           </div>
-          <div className="overflow-x-auto">
+          {/* MOBILE APP LIST (< md) */}
+          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredLembur.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">Tidak ada catatan lembur yang sesuai filter.</div>
+            ) : (
+              filteredLembur.map((l) => (
+                <div key={`m_lmb_${l.id}`} className="px-3.5 py-3 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{l.nama}</div>
+                      <div className="text-[11px] text-slate-500 font-mono">
+                        {l.tanggal} · {l.jam_mulai}–{l.jam_selesai} ({l.durasi_jam} Jam)
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                        l.status === 'Disetujui'
+                          ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400'
+                          : l.status === 'Ditolak'
+                          ? 'bg-primary-50 text-primary-600 dark:bg-primary-950/40 dark:text-primary-400'
+                          : 'bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-400'
+                      }`}
+                    >
+                      {l.status}
+                    </span>
+                  </div>
+                  {l.deskripsi && (
+                    <div className="text-xs text-slate-600 dark:text-slate-300 leading-snug">{l.deskripsi}</div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 text-[11px] pt-0.5">
+                    <span className="text-slate-400 truncate">
+                      {l.approved_by ? `ACC: ${l.approved_by}` : `NIK: ${l.nik}`}
+                    </span>
+                    <span className="font-mono font-extrabold text-slate-900 dark:text-white shrink-0">
+                      Rp {(l.total_lembur || 0).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* DESKTOP TABLE (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 text-slate-400 font-extrabold uppercase tracking-wider text-[11px]">
@@ -2666,7 +2854,47 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               </button>
             </div>
           </div>
-          <div className="overflow-x-auto">
+          {/* MOBILE APP LIST (< md) */}
+          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredCuti.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">Tidak ada catatan cuti/ijin yang sesuai filter.</div>
+            ) : (
+              filteredCuti.map((c) => (
+                <div key={`m_cuti_${c.id}`} className="px-3.5 py-3 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{c.nama}</div>
+                      <div className="text-[11px] text-slate-500">
+                        <b className="text-slate-700 dark:text-slate-200">{c.jenis}</b> ·{' '}
+                        <span className="font-mono">{c.tgl_mulai} s/d {c.tgl_selesai}</span>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                        c.status === 'Disetujui'
+                          ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400'
+                          : c.status === 'Ditolak'
+                          ? 'bg-primary-50 text-primary-600 dark:bg-primary-950/40 dark:text-primary-400'
+                          : 'bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-400'
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                  </div>
+                  {c.alasan && (
+                    <div className="text-xs text-slate-600 dark:text-slate-300 leading-snug">{c.alasan}</div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 text-[11px] pt-0.5">
+                    <span className="text-slate-400 truncate">{c.approved_by ? `ACC: ${c.approved_by}` : `NIK: ${c.nik}`}</span>
+                    <span className="font-mono font-extrabold text-teal-600 dark:text-teal-400 shrink-0">{c.jumlah_hari} Hari</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* DESKTOP TABLE (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 text-slate-400 font-extrabold uppercase tracking-wider text-[11px]">
@@ -2803,7 +3031,114 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               </button>
             </div>
           </div>
-          <div className="overflow-x-auto">
+          {/* MOBILE APP LIST (< md) */}
+          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredPresensi.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">Tidak ada rekaman presensi yang sesuai filter.</div>
+            ) : (
+              filteredPresensi.map((p, idx) => {
+                const evalRes = evaluatePresensiForAudit(p);
+                const isBolosAudit = evalRes.isBolosTidakAbsenPulang || evalRes.isBolosTidakAbsenDatang;
+                const displayName =
+                  p.nama && p.nama.trim().toLowerCase() !== p.nik.trim().toLowerCase()
+                    ? p.nama
+                    : getUserPersonName(p.nik, p.nama || p.nik);
+
+                return (
+                  <div
+                    key={`m_abs_${p.id || idx}`}
+                    className={`px-3.5 py-3 space-y-2 ${isBolosAudit ? 'bg-rose-50/35 dark:bg-rose-950/15' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{displayName}</div>
+                        <div className="text-[11px] text-slate-500 font-mono">
+                          {p.tanggal} · {p.nik} · <span className="font-sans">{p.shift || '-'}</span>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                          isBolosAudit
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : evalRes.isValidHadir && (p.status === 'Tepat Waktu' || p.status === 'Hadir')
+                            ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400'
+                            : evalRes.isValidHadir && p.status === 'Terlambat'
+                            ? 'bg-primary-50 text-primary-600 dark:bg-primary-950/40 dark:text-primary-400'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {evalRes.auditStatusLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-xs font-mono tabular-nums">
+                      <div>
+                        <div className="text-[9.5px] font-sans font-bold uppercase text-slate-400">Masuk</div>
+                        <div className="font-bold mt-0.5">
+                          {evalRes.hasMasuk ? (
+                            <span className="text-emerald-600 dark:text-emerald-400">{p.jam_masuk}</span>
+                          ) : evalRes.isBolosTidakAbsenDatang ? (
+                            <span className="text-[10.5px] font-sans text-rose-600">Tidak Absen Datang</span>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="border-l border-slate-200/80 dark:border-slate-700/70 pl-2">
+                        <div className="text-[9.5px] font-sans font-bold uppercase text-slate-400">Pulang</div>
+                        <div className="font-bold mt-0.5">
+                          {evalRes.hasPulang ? (
+                            <span className="text-slate-800 dark:text-slate-100">{p.jam_pulang}</span>
+                          ) : evalRes.isBolosTidakAbsenPulang ? (
+                            <span className="text-[10.5px] font-sans text-rose-600">Tidak Absen Pulang</span>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(p.catatan || isAdmin) && (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] text-slate-500 truncate">{p.catatan || ''}</div>
+                        {isAdmin && (
+                          <div className="inline-flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingPresensi({
+                                  ...p,
+                                  jam_masuk: p.jam_masuk ? String(p.jam_masuk).trim().replace(/\./g, ':') : '',
+                                  jam_pulang: p.jam_pulang ? String(p.jam_pulang).trim().replace(/\./g, ':') : '',
+                                  catatan: p.catatan || '',
+                                })
+                              }
+                              className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-blue-600 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                              title="Edit Log Presensi"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePresensi(p)}
+                              disabled={actionLoadingId === p.id}
+                              className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-rose-600 border border-slate-200 dark:border-slate-700 cursor-pointer disabled:opacity-50"
+                              title="Hapus Log Presensi"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* DESKTOP TABLE (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 text-slate-400 font-extrabold uppercase tracking-wider text-[11px]">

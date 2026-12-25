@@ -1080,180 +1080,173 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
       </div>
 
       {/* ========================================================
-          2A. MOBILE TABLE VIEW (< md, DEFAULT): TABEL RINGKAS SELULER
-          4 Kolom Proporsional (Tanpa Scroll Horizontal):
-          Produk & SKU | DP | Fisik | Area & Rak
+          2A. MOBILE APP LIST (< md, DEFAULT): DAFTAR STOK NATIVE SELULER
+          Zero vertical gridlines, zero rowSpan voids, hairline dividers,
+          3-line product hierarchy + wrapped clickable location chips
           ======================================================== */}
       {mobileViewMode === 'table' && (
-        <div className="block md:hidden w-full">
-          <table className="w-full table-fixed border-collapse text-left">
-            <thead className="sticky top-0 z-20 bg-slate-100/95 dark:bg-[#121824]/95 text-slate-600 dark:text-slate-300 text-[10px] border-b border-slate-300 dark:border-slate-700 backdrop-blur-xs">
-              <tr>
-                <th className="py-2 pl-2.5 pr-1.5 w-[44%] border-r border-slate-200/80 dark:border-slate-700/80">
-                  <SortHead label="Produk" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} compact />
-                </th>
-                <th className="py-2 px-1 w-[13%] text-center bg-blue-50/60 dark:bg-blue-950/25 border-r border-slate-200/80 dark:border-slate-700/80">
-                  <SortHead
-                    label="DP"
-                    asc="DP_ASC"
-                    desc="DP_DESC"
-                    sort={sort}
-                    onSort={onSort}
-                    compact
-                    className="justify-center text-blue-700 dark:text-blue-300"
-                  />
-                </th>
-                <th className="py-2 px-1 w-[13%] text-center border-r border-slate-200/80 dark:border-slate-700/80">
-                  <SortHead
-                    label="Fisik"
-                    asc="FISIK_ASC"
-                    desc="FISIK_DESC"
-                    sort={sort}
-                    onSort={onSort}
-                    compact
-                    className="justify-center"
-                  />
-                </th>
-                <th className="py-2 pl-1.5 pr-2 w-[30%]">
-                  <SortHead label="Area & Rak" asc="AREA_ASC" desc="AREA_DESC" sort={sort} onSort={onSort} compact />
-                </th>
-              </tr>
-            </thead>
+        <div className="block md:hidden w-full bg-white dark:bg-[#0E1420]">
+          {/* Sticky Native Sort Strip */}
+          <div className="sticky top-0 z-20 flex items-center justify-between gap-2 px-3.5 py-2 bg-slate-50/95 dark:bg-[#121824]/95 border-b border-slate-200/80 dark:border-slate-800 backdrop-blur-xs text-[10.5px] text-slate-500 dark:text-slate-400">
+            <SortHead label="Produk & SKU" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} compact />
+            <div className="flex items-center gap-3 shrink-0">
+              <SortHead
+                label="DP"
+                asc="DP_ASC"
+                desc="DP_DESC"
+                sort={sort}
+                onSort={onSort}
+                compact
+                className="text-blue-600 dark:text-blue-400"
+              />
+              <span className="text-slate-300 dark:text-slate-700">·</span>
+              <SortHead label="Fisik" asc="FISIK_ASC" desc="FISIK_DESC" sort={sort} onSort={onSort} compact />
+            </div>
+          </div>
 
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
             {displayedGroups.map((group) => {
-              const totalSkuRows = group.comparisonBlocks.reduce((acc, b) => acc + b.rows.length, 0);
               const { positiveStock, positiveLocations } = computeCartEligibleForGroup(group);
-              const cleanSize = group.size && group.size !== '-' && !isCorruptedColorCodeSize(group.size) ? group.size : '';
-              let emittedRows = 0;
+              const cleanSize =
+                group.size && group.size !== '-' && group.size !== 'Default' && !isCorruptedColorCodeSize(group.size)
+                  ? group.size
+                  : '';
 
-              const renderProductCell = (rowSpanCount: number) => (
-                <td
-                  rowSpan={rowSpanCount}
-                  className="py-2 pl-2.5 pr-1.5 align-top border-r border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#0E1420]"
+              return (
+                <div
+                  key={`m-${group.sku}`}
+                  className="px-3.5 py-3 space-y-2.5 active:bg-slate-50/70 dark:active:bg-slate-800/30 transition-colors"
                 >
-                  <div className="flex flex-col gap-1 min-w-0">
+                  {/* Row Header: Product + Size + SKU + Cart Action */}
+                  <div className="flex items-start justify-between gap-2.5">
                     <button
                       type="button"
                       onClick={() => onOpen(group.sku)}
-                      className="text-left w-full min-w-0 active:opacity-70 cursor-pointer"
+                      className="text-left min-w-0 flex-1 cursor-pointer active:opacity-75"
                     >
-                      <div className="text-[11.5px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
-                        <span>{group.produk}</span>
+                      <div className="flex items-baseline gap-1.5 flex-wrap">
+                        <span className="text-[13px] font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                          {group.produk}
+                        </span>
                         {cleanSize && (
-                          <span className="ml-1 inline-block px-1 py-0.2 rounded font-mono text-[9.5px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 align-middle leading-tight">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded font-mono text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 leading-none">
                             {cleanSize}
                           </span>
                         )}
                       </div>
-                      {(group.isCorruptedSkuFlag || group.isMissingMaster) && (
-                        <span
-                          className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[9px] font-extrabold"
-                          title="SKU tidak terdaftar di Master Produk (kemungkinan salah scan barcode)"
-                        >
-                          {group.isCorruptedSkuFlag ? 'SKU Rusak' : 'Tanpa Master'}
+                      <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap">
+                        <span className="font-mono font-semibold text-slate-600 dark:text-slate-300">
+                          {group.sku}
                         </span>
-                      )}
+                        {group.kategori && (
+                          <>
+                            <span className="text-slate-300 dark:text-slate-700">·</span>
+                            <span className="truncate">{group.kategori}</span>
+                          </>
+                        )}
+                        {(group.isCorruptedSkuFlag || group.isMissingMaster) && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[9.5px] font-bold">
+                            {group.isCorruptedSkuFlag ? 'SKU Rusak' : 'Tanpa Master'}
+                          </span>
+                        )}
+                      </div>
                     </button>
 
-                    <div className="flex items-center justify-between gap-1 min-w-0">
+                    {onAddToCart && (
                       <button
                         type="button"
-                        onClick={() => onOpen(group.sku)}
-                        className="font-mono text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate text-left cursor-pointer"
-                        title={group.sku}
-                      >
-                        {group.sku}
-                      </button>
-
-                      {onAddToCart && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (positiveStock <= 0) {
-                              if (onNotify) {
-                                onNotify(
-                                  `Belum ada stok fisik positif untuk ${group.produk} di area yang ditampilkan`,
-                                  'warning'
-                                );
-                              }
-                              return;
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (positiveStock <= 0) {
+                            if (onNotify) {
+                              onNotify(
+                                `Belum ada stok fisik positif untuk ${group.produk} di area yang ditampilkan`,
+                                'warning'
+                              );
                             }
-                            onAddToCart(
-                              {
-                                sku: group.sku,
-                                nama_produk: group.produk,
-                                size: group.size,
-                                available_stock: positiveStock,
-                                locations: positiveLocations,
-                              },
-                              1
-                            );
-                          }}
-                          title={
-                            positiveStock > 0
-                              ? `Tambah ke Keranjang Order Picking (${positiveStock} pcs tersedia)`
-                              : 'Belum ada stok fisik positif di rak'
+                            return;
                           }
-                          aria-label={`Tambah ${group.produk} ke keranjang`}
-                          className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                            positiveStock > 0
-                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 active:scale-95 cursor-pointer'
-                              : 'text-slate-300 dark:text-slate-700 opacity-35 cursor-not-allowed'
-                          }`}
-                        >
-                          <ShoppingCart className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
+                          onAddToCart(
+                            {
+                              sku: group.sku,
+                              nama_produk: group.produk,
+                              size: group.size,
+                              available_stock: positiveStock,
+                              locations: positiveLocations,
+                            },
+                            1
+                          );
+                        }}
+                        title={
+                          positiveStock > 0
+                            ? `Tambah ke Keranjang Order Picking (${positiveStock} pcs tersedia)`
+                            : 'Belum ada stok fisik positif di rak'
+                        }
+                        aria-label={`Tambah ${group.produk} ke keranjang`}
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-transform ${
+                          positiveStock > 0
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 active:scale-95 cursor-pointer'
+                            : 'bg-slate-50 dark:bg-slate-800/40 text-slate-300 dark:text-slate-700 cursor-not-allowed'
+                        }`}
+                      >
+                        <ShoppingCart className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
-                </td>
-              );
 
-              return (
-                <tbody
-                  key={`m-${group.sku}`}
-                  className="border-b-2 border-slate-200/90 dark:border-slate-700/80"
-                >
-                  {group.comparisonBlocks.map((block) => {
-                    const style = COMPARISON_BLOCK_STYLES[block.color] || COMPARISON_BLOCK_STYLES.blue;
-                    const isFisikOnlyBlock = block.channelsText === 'Fisik Saja' && block.dp === 0;
-
-                    return block.rows.map((row, idx) => {
-                      const isFirstInSku = emittedRows === 0;
-                      emittedRows++;
+                  {/* Comparison Blocks: Clean Grouped Rows with DP / Fisik Metrics & Location Chips */}
+                  <div className="space-y-1.5">
+                    {group.comparisonBlocks.map((block, bIdx) => {
+                      const style = COMPARISON_BLOCK_STYLES[block.color] || COMPARISON_BLOCK_STYLES.blue;
+                      const isFisikOnlyBlock = block.channelsText === 'Fisik Saja' && block.dp === 0;
+                      const blockFisikTotal = block.rows.reduce((sum, r) => sum + (Number(r.qty) || 0), 0);
 
                       return (
-                        <tr
-                          key={`mb-${row.id}`}
-                          className={`border-b last:border-b-0 ${style.mobileRowBorder}`}
+                        <div
+                          key={`mb-${group.sku}-${bIdx}`}
+                          className="rounded-xl bg-slate-50/80 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-800/80 px-2.5 py-2 space-y-1.5"
                         >
-                          {isFirstInSku && renderProductCell(totalSkuRows)}
+                          {/* Block Summary Strip: Channel Label vs DP & Fisik */}
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-semibold text-slate-500 dark:text-slate-400 truncate">
+                              {block.label}
+                            </span>
+                            <div className="flex items-center gap-2.5 font-mono tabular-nums shrink-0">
+                              <span className="text-slate-400">
+                                DP{' '}
+                                <strong className={isFisikOnlyBlock ? 'text-slate-400 font-semibold' : 'text-blue-600 dark:text-blue-400 font-bold'}>
+                                  {isFisikOnlyBlock ? '—' : block.dp.toLocaleString('id-ID')}
+                                </strong>
+                              </span>
+                              <span className="text-slate-300 dark:text-slate-700">·</span>
+                              <span className="text-slate-400">
+                                Fisik{' '}
+                                <strong
+                                  className={
+                                    blockFisikTotal > 0
+                                      ? 'text-slate-900 dark:text-white font-bold'
+                                      : blockFisikTotal < 0
+                                      ? 'text-rose-600 dark:text-rose-400 font-bold'
+                                      : 'text-slate-400 font-semibold'
+                                  }
+                                >
+                                  {blockFisikTotal.toLocaleString('id-ID')}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
 
-                          {idx === 0 && (
-                            <td
-                              rowSpan={block.rows.length}
-                              className={`py-2 px-1 align-middle text-center font-mono tabular-nums text-[12px] font-black ${style.dpCellMobile}`}
-                              title={`${block.label} (${block.channelsText})`}
-                            >
-                              {isFisikOnlyBlock ? '—' : block.dp.toLocaleString('id-ID')}
-                            </td>
-                          )}
-
-                          <td className="py-2 px-1 align-middle text-center font-mono tabular-nums border-r border-slate-200/80 dark:border-slate-800">
-                            <QtyCell v={row.qty} isBold />
-                          </td>
-
-                          <td className="py-1.5 pl-1.5 pr-2 align-middle">
-                            <div className="space-y-1">
-                              <div>
+                          {/* Area & Location Chips */}
+                          <div className="space-y-1.5">
+                            {block.rows.map((row) => (
+                              <div key={`mr-${row.id}`} className="flex flex-wrap items-center gap-1.5">
                                 <AreaBadge area={row.area} compact />
-                              </div>
-                              {row.locations.length === 0 ? (
-                                <span className="text-[10px] text-slate-300 dark:text-slate-600">-</span>
-                              ) : (
-                                <div className="flex flex-col gap-1">
-                                  {row.locations.map((loc) => {
+                                {row.locations.length === 0 ? (
+                                  <span className="text-[10.5px] font-mono text-slate-400">
+                                    Tanpa rak ({row.qty})
+                                  </span>
+                                ) : (
+                                  row.locations.map((loc) => {
                                     const locCode = String(loc.lokasi || '-').trim().toUpperCase();
                                     const areaUp = (row.area || '').trim().toUpperCase();
                                     const isDoNotPick =
@@ -1272,35 +1265,35 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                                         key={loc.lokasi}
                                         type="button"
                                         onClick={() => onLoc(loc.lokasi)}
-                                        className={`inline-flex items-center justify-between gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border active:scale-95 cursor-pointer leading-tight ${style.locBtn}`}
+                                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10.5px] font-mono font-bold border active:scale-95 cursor-pointer leading-none ${style.locBtn}`}
                                       >
-                                        <span className="truncate">{loc.lokasi}</span>
-                                        <span className={`font-extrabold whitespace-nowrap ${style.locQty}`}>
+                                        <span>{loc.lokasi}</span>
+                                        <span className={`font-extrabold ${style.locQty}`}>
                                           {areaUp === 'STAGING'
-                                            ? `F:${loc.qty} · Staging`
+                                            ? `${loc.qty}·Stg`
                                             : isDoNotPick
                                               ? resQty > 0
-                                                ? `F:${loc.qty} · P:${resQty}`
-                                                : `F:${loc.qty}`
+                                                ? `${loc.qty}·P:${resQty}`
+                                                : `${loc.qty}`
                                               : resQty > 0
-                                                ? `F:${loc.qty} · P:${resQty} · T:${availQty}`
-                                                : `(${loc.qty})`}
+                                                ? `${loc.qty} (T:${availQty})`
+                                                : `${loc.qty}`}
                                         </span>
                                       </button>
                                     );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
+                                  })
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
                       );
-                    });
-                  })}
-                </tbody>
+                    })}
+                  </div>
+                </div>
               );
             })}
-          </table>
+          </div>
         </div>
       )}
 

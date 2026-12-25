@@ -1941,159 +1941,152 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
               /* MODE TABEL: True Inventory-Style Table (Mobile & Desk)  */
               /* ======================================================= */
               <>
-                {/* MOBILE TABLE (< md): Identical Structure to Inventory Table (4 Proportional Columns, Zero Horizontal Scroll) */}
-                <div className="block md:hidden w-full">
-                  <table className="w-full table-fixed border-collapse text-left">
-                    <thead className="sticky top-0 z-20 bg-slate-100/95 dark:bg-[#121824]/95 text-slate-600 dark:text-slate-300 text-[10px] font-extrabold uppercase border-b border-slate-300 dark:border-slate-700 backdrop-blur-xs">
-                      <tr>
-                        <th className="py-2 pl-2 pr-1.5 w-[47%] border-r border-slate-200/90 dark:border-slate-700/80">
-                          Produk
-                        </th>
-                        <th className="py-2 px-1 w-[13%] text-center border-r border-slate-200/90 dark:border-slate-700/80">
-                          Qty
-                        </th>
-                        <th className="py-2 px-1 w-[13%] text-center bg-slate-200/40 dark:bg-slate-800/60 border-r border-slate-200/90 dark:border-slate-700/80">
-                          Stok
-                        </th>
-                        <th className="py-2 pl-1.5 pr-2 w-[27%]">
-                          Lokasi
-                        </th>
-                      </tr>
-                    </thead>
+                {/* MOBILE APP LIST (< md): Native App Ledger List (Zero Vertical Borders, Full-Width Metadata) */}
+                <div className="block md:hidden w-full bg-white dark:bg-[#0E1420]">
+                  {/* Sticky Header Bar */}
+                  <div className="sticky top-0 z-20 flex items-center justify-between px-3 py-2 bg-slate-50/95 dark:bg-[#121824]/95 border-b border-slate-200 dark:border-slate-800 backdrop-blur-xs">
+                    <label className="inline-flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer"
+                        checked={allCurrentIds.size > 0 && selectedIds.size >= allCurrentIds.size}
+                        onChange={toggleSelectAll}
+                      />
+                      <span>Aktivitas & Produk</span>
+                    </label>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Qty · Stok
+                    </span>
+                  </div>
 
-                    <tbody className="divide-y divide-slate-200/90 dark:divide-slate-800">
-                      {displayLogs.slice(0, displayLimit).map((item) => {
-                        const style = renderTypeStyle(item.type);
-                        const isSelected =
-                          item.merged_ids && item.merged_ids.length > 0
-                            ? item.merged_ids.every((id) => selectedIds.has(id))
-                            : selectedIds.has(item.id!);
-                        const itemCat = catalogMap.get((item.sku || '').toUpperCase().trim());
-                        const displayName = resolveProductName(item.sku, item.nama_produk, itemCat);
-                        const displaySize = resolveProductDisplaySize(item.sku, item.size, itemCat?.s);
-                        const resolvedArea = getAreaFromLokasi(item.lokasi || '', item.area);
-                        const isLocAnomaly = resolvedArea === 'Anomali';
-                        const stokSaatItu = item.stok_saat_itu ?? 0;
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {displayLogs.slice(0, displayLimit).map((item) => {
+                      const style = renderTypeStyle(item.type);
+                      const isSelected =
+                        item.merged_ids && item.merged_ids.length > 0
+                          ? item.merged_ids.every((id) => selectedIds.has(id))
+                          : selectedIds.has(item.id!);
+                      const itemCat = catalogMap.get((item.sku || '').toUpperCase().trim());
+                      const displayName = resolveProductName(item.sku, item.nama_produk, itemCat);
+                      const displaySize = resolveProductDisplaySize(item.sku, item.size, itemCat?.s);
+                      const resolvedArea = getAreaFromLokasi(item.lokasi || '', item.area);
+                      const isLocAnomaly = resolvedArea === 'Anomali';
+                      const stokSaatItu = item.stok_saat_itu ?? 0;
 
-                        return (
-                          <tr
-                            key={`m_${item.id || `${item.invoice}_${item.sku}_${item.created_at}`}`}
-                            onClick={() => setActionSheetLog(item)}
-                            className={`transition-colors cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/60 ${
-                              isSelected ? 'bg-indigo-50/45 dark:bg-indigo-950/20' : 'bg-white dark:bg-[#0E1420]'
-                            }`}
-                          >
-                            {/* Col 1: Produk + Size (Prominent) | SKU (Secondary) | Tipe & Waktu */}
-                            <td className="py-2 pl-2 pr-1.5 align-top border-r border-slate-200/80 dark:border-slate-800">
-                              <div className="flex items-start gap-1.5 min-w-0">
-                                <input
-                                  type="checkbox"
-                                  className="mt-0.5 w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer shrink-0"
-                                  checked={isSelected}
-                                  onClick={(e) => e.stopPropagation()}
-                                  onChange={() =>
-                                    toggleSelection(item.merged_ids && item.merged_ids.length > 0 ? item.merged_ids : item.id!)
-                                  }
-                                />
+                      return (
+                        <div
+                          key={`m_${item.id || `${item.invoice}_${item.sku}_${item.created_at}`}`}
+                          onClick={() => setActionSheetLog(item)}
+                          className={`px-3 py-3 transition-colors cursor-pointer active:bg-slate-50 dark:active:bg-slate-800/40 ${
+                            isSelected ? 'bg-indigo-50/50 dark:bg-indigo-950/20' : ''
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              className="mt-1 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer shrink-0"
+                              checked={isSelected}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() =>
+                                toggleSelection(item.merged_ids && item.merged_ids.length > 0 ? item.merged_ids : item.id!)
+                              }
+                            />
+
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              {/* Row 1: Product + Inline Size | Right-Aligned Qty & Stok */}
+                              <div className="flex items-start justify-between gap-2.5">
                                 <div className="min-w-0 flex-1">
-                                  <div className="text-[12px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
+                                  <div className="text-[13px] font-bold text-slate-900 dark:text-slate-100 leading-snug break-words">
                                     <span>{displayName}</span>
-                                    {displaySize && (
-                                      <span className="ml-1 inline-block px-1 py-0.2 rounded font-mono text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200/90 dark:border-slate-700 align-middle leading-tight">
+                                    {displaySize && displaySize !== 'Default' && (
+                                      <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded font-mono text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 align-middle leading-none">
                                         {displaySize}
                                       </span>
                                     )}
                                   </div>
 
-                                  <div className="font-mono text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                    {item.sku}
-                                  </div>
-
-                                  <div className="flex items-center gap-1 mt-1 flex-wrap">
+                                  {/* Row 2: Type · SKU · Time */}
+                                  <div className="flex items-center gap-1.5 mt-1 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
                                     <span
-                                      className={`px-1 py-0.2 rounded text-[8.5px] font-extrabold uppercase leading-tight ${style.badge}`}
+                                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-extrabold uppercase leading-none ${style.badge}`}
                                     >
                                       {item.type}
                                     </span>
-                                    <span className="font-mono text-[9.5px] text-slate-400 tabular-nums">
+                                    <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                      {item.sku}
+                                    </span>
+                                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                                    <span className="font-mono text-[10.5px] tabular-nums text-slate-400">
                                       {formatShortTime(item.created_at)}
                                     </span>
                                   </div>
+                                </div>
 
-                                  {item.operator && (
-                                    <div className="flex items-center gap-1 mt-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 min-w-0">
-                                      <User className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                                      <span className="truncate" title={formatOperatorWithPersonName(item.operator)}>
-                                        {formatOperatorWithPersonName(item.operator)}
-                                      </span>
-                                    </div>
-                                  )}
+                                {/* Right Column: Clean Tabular Qty + Stok */}
+                                <div className="shrink-0 text-right font-mono tabular-nums">
+                                  <div className={`text-[15px] font-black leading-none ${style.qty}`}>
+                                    {style.prefix}
+                                    {item.qty}
+                                  </div>
+                                  <div className="mt-1 text-[10.5px] text-slate-400 dark:text-slate-500">
+                                    Stok{' '}
+                                    <span
+                                      className={`font-bold ${
+                                        stokSaatItu < 0
+                                          ? 'text-rose-600 dark:text-rose-400'
+                                          : stokSaatItu === 0
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-slate-700 dark:text-slate-200'
+                                      }`}
+                                    >
+                                      {stokSaatItu}
+                                    </span>
+                                  </div>
                                 </div>
                               </div>
-                            </td>
 
-                            {/* Col 2: Qty (Dedicated Centered Cell) */}
-                            <td
-                              className={`py-2 px-1 align-middle text-center font-mono tabular-nums border-r border-slate-200/80 dark:border-slate-800 ${style.cellBg}`}
-                            >
-                              <span className={`text-[12.5px] font-black ${style.qty}`}>
-                                {style.prefix}
-                                {item.qty}
-                              </span>
-                            </td>
-
-                            {/* Col 3: Stok (Dedicated Centered Cell) */}
-                            <td className="py-2 px-1 align-middle text-center font-mono tabular-nums bg-slate-50/60 dark:bg-slate-800/30 border-r border-slate-200/80 dark:border-slate-800">
-                              <span
-                                className={`text-[12.5px] font-black ${
-                                  stokSaatItu < 0
-                                    ? 'text-rose-600 dark:text-rose-400'
-                                    : stokSaatItu === 0
-                                    ? 'text-amber-600 dark:text-amber-400'
-                                    : 'text-slate-900 dark:text-slate-100'
-                                }`}
-                              >
-                                {stokSaatItu}
-                              </span>
-                            </td>
-
-                            {/* Col 4: Area + Rak Chip + Invoice */}
-                            <td className="py-2 pl-1.5 pr-2 align-middle">
-                              <div className="space-y-1 min-w-0">
-                                <div className="flex items-center gap-1">
-                                  {isLocAnomaly ? (
-                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800">
-                                      Anomali
-                                    </span>
-                                  ) : (
-                                    <AreaBadge area={resolvedArea} compact />
-                                  )}
-                                </div>
-
-                                <div>
-                                  <span
-                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border leading-none max-w-full truncate ${
-                                      isLocAnomaly
-                                        ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200/90 dark:border-slate-700'
-                                    }`}
-                                  >
-                                    {item.lokasi || '-'}
+                              {/* Row 3: Full-Width Location, Invoice & Operator */}
+                              <div className="flex items-center flex-wrap gap-x-2 gap-y-1 pt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                {isLocAnomaly ? (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                                    Anomali
                                   </span>
-                                </div>
-
+                                ) : (
+                                  <AreaBadge area={resolvedArea} compact />
+                                )}
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] font-mono font-bold leading-none ${
+                                    isLocAnomaly
+                                      ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200'
+                                  }`}
+                                >
+                                  {item.lokasi || '-'}
+                                </span>
                                 {item.invoice && item.invoice !== '-' && (
-                                  <div className="font-mono text-[9.5px] text-slate-400 truncate" title={item.invoice}>
-                                    {item.invoice}
-                                  </div>
+                                  <>
+                                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                                    <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 truncate max-w-[165px]" title={item.invoice}>
+                                      {item.invoice}
+                                    </span>
+                                  </>
+                                )}
+                                {item.operator && (
+                                  <>
+                                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                                    <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400 truncate max-w-[140px]" title={formatOperatorWithPersonName(item.operator)}>
+                                      <User className="w-3 h-3 text-slate-400 shrink-0" />
+                                      <span className="truncate">{formatOperatorWithPersonName(item.operator)}</span>
+                                    </span>
+                                  </>
                                 )}
                               </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* DESKTOP STRUCTURED INVENTORY-STYLE TABLE (Fluid Full Anti-Clip + 2-Line Waktu + Sticky Aksi) */}

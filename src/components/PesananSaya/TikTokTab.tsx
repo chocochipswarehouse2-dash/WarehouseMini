@@ -727,6 +727,11 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
         forceStock: shouldFetchStock,
         forceRefreshStock: force,
       });
+      if (force) {
+        fetchOnlinePackingIndex(true, 'tiktok')
+          .then((m) => setOnlinePackingIndex(m))
+          .catch(() => {});
+      }
     } catch (err: any) {
       console.error('[TikTokTab] Gagal memuat data:', err);
       onShowToast(err?.message || 'Gagal memuat data pesanan TikTok & Tokopedia', 'error');
@@ -738,12 +743,12 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
 
   useEffect(() => {
     loadAll(false);
-    fetchOnlinePackingIndex(false)
+    fetchOnlinePackingIndex(false, 'tiktok')
       .then((m) => setOnlinePackingIndex(m))
       .catch(() => {});
 
     const onPackUpdated = () => {
-      fetchOnlinePackingIndex(false)
+      fetchOnlinePackingIndex(false, 'tiktok')
         .then((m) => setOnlinePackingIndex(m))
         .catch(() => {});
     };

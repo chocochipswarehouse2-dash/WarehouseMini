@@ -15448,10 +15448,16 @@ export async function getSystemDocs(sectionId?: string, forceRefresh = false): P
 
 export async function saveSystemDoc(doc: SystemDoc): Promise<void> {
   try {
-    await supabaseFetch('wms_system_docs', 'POST', [doc], 'on_conflict=section_id', true);
-    if (doc.section_id) {
-      systemDocMemoryCache.set(`id:${doc.section_id}`, {
-        data: [{ ...doc, updated_at: doc.updated_at || new Date().toISOString() }],
+    const cleanDoc: SystemDoc = {
+      section_id: doc.section_id,
+      content: doc.content,
+      ...(doc.updated_by !== undefined ? { updated_by: doc.updated_by } : {}),
+      updated_at: doc.updated_at || new Date().toISOString(),
+    };
+    await supabaseFetch('wms_system_docs', 'POST', [cleanDoc], 'on_conflict=section_id', true);
+    if (cleanDoc.section_id) {
+      systemDocMemoryCache.set(`id:${cleanDoc.section_id}`, {
+        data: [cleanDoc],
         ts: Date.now(),
       });
     }

@@ -25,8 +25,9 @@ Di layar HP (`360px–430px`), setiap piksel lebar sangat berharga. Tampilan HP 
 - **Zero Double Padding (Anti-Sempit)**:
   - Shell utama (`src/App.tsx <main>`) menggunakan `px-1 pt-1.5 sm:p-4 lg:p-6 pb-24 lg:pb-6`.
   - Kontainer dalam setiap modul/tab WAJIB `p-0` pada mobile (DILARANG menambah `p-2.5` atau `p-4` berlapis di luar card/list pada layar HP!).
-- **Tab Navigasi Swipe Horizontal**:
-  - Seluruh bar tab modul & tab tahap (`Baru`, `Diproses`, `Selesai`, `Batal`, `Semua`) WAJIB 1 baris swipe horizontal (`flex overflow-x-auto no-scrollbar whitespace-nowrap`). DILARANG menumpuk multi-baris (`flex-wrap`) di HP.
+- **Tab Navigasi Kapsul Seragam (`MobileExpandingTabs`)**:
+  - Seluruh bar tab halaman, sub-halaman, dan mode switcher di **Desktop maupun Mobile** WAJIB memakai komponen terpusat **`MobileExpandingTabs`** (`src/components/common/MobileExpandingTabs.tsx`) bergaya **kapsul (`rounded-full`)** dengan sliding pill kontras tinggi (gelap di Light Mode, terang di Dark Mode) seperti acuan `Scan Packing | Serah Terima Kurir`.
+  - Di HP (`< 640px`), tab WAJIB 1 baris swipe horizontal (`overflow-x-auto no-scrollbar whitespace-nowrap`) — **DILARANG** memakai tab underline `border-b-2`, tab kotak `rounded-lg`, atau menumpuk multi-baris (`flex-wrap` / `grid-cols-2`).
 - **Target Sentuh Native**:
   - Tombol aksi utama, baris Action Sheet, dan ikon menu `⋯` di mobile WAJIB memiliki tinggi/area sentuh minimal `h-10` (`40px`) hingga `min-h-[48px]`.
 

@@ -39,6 +39,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ProductItem, UserSession } from '../../types';
+import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import {
   liveChatManager,
   LiveChatState,
@@ -963,47 +964,43 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
             </div>
           </div>
 
-          {/* Horizontal Swipe Sub-Navigation Tabs */}
+          {/* Horizontal Swipe Sub-Navigation Tabs (Unified Capsule Bar) */}
           <div className="px-3 pt-2.5 pb-2 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-xl overflow-x-auto no-scrollbar whitespace-nowrap">
-              <button
-                type="button"
-                onClick={() => setActiveTab('all')}
-                className={`flex-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  activeTab === 'all'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Semua Chat ({visibleRooms.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('groups')}
-                className={`flex-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  activeTab === 'groups'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Grup Diskusi ({visibleRooms.filter((r) => r.type === 'group').length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('online');
+            <MobileExpandingTabs<'all' | 'groups' | 'online'>
+              ariaLabel="Tab Daftar Obrolan"
+              activeId={activeTab}
+              onChange={(id) => {
+                setActiveTab(id);
+                if (id === 'online') {
                   void liveChatManager.refreshUsersDirectory();
-                }}
-                className={`flex-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 ${
-                  activeTab === 'online'
-                    ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                <span>Rekan ({allColleagueUsers.length})</span>
-              </button>
-            </div>
+                }
+              }}
+              expandOnMobile={false}
+              fullWidth
+              items={[
+                {
+                  id: 'all',
+                  label: 'Semua Chat',
+                  shortLabel: 'Semua',
+                  icon: MessageSquare,
+                  badge: visibleRooms.length,
+                },
+                {
+                  id: 'groups',
+                  label: 'Grup Diskusi',
+                  shortLabel: 'Grup',
+                  icon: Users,
+                  badge: visibleRooms.filter((r) => r.type === 'group').length,
+                },
+                {
+                  id: 'online',
+                  label: 'Rekan',
+                  shortLabel: 'Rekan',
+                  icon: UserPlus,
+                  badge: allColleagueUsers.length,
+                },
+              ]}
+            />
 
             {/* Search Input */}
             <div className="relative">

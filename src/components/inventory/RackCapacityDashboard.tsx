@@ -4953,7 +4953,252 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       ) : (
         /* TABLE MODE */
         <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* NATIVE MOBILE APP LIST (< md) */}
+          <div className="block md:hidden">
+            {canMultiSelectRacks && filteredSlots.length > 0 && (
+              <div className="px-3.5 py-2.5 bg-slate-50/90 dark:bg-[#0E1420] border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allVisibleSelected =
+                      filteredSlots.length > 0 &&
+                      filteredSlots.every((s) => selectedMultiLocs.has(s.lokasi.toUpperCase()));
+                    if (allVisibleSelected) {
+                      setSelectedMultiLocs((prev) => {
+                        const next = new Set(prev);
+                        for (const s of filteredSlots) next.delete(s.lokasi.toUpperCase());
+                        return next;
+                      });
+                    } else {
+                      handleSelectAllFiltered();
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  {filteredSlots.length > 0 &&
+                  filteredSlots.every((s) => selectedMultiLocs.has(s.lokasi.toUpperCase())) ? (
+                    <CheckSquare className="w-4 h-4 text-indigo-600 dark:text-amber-400" />
+                  ) : (
+                    <Square className="w-4 h-4 text-slate-400" />
+                  )}
+                  <span>Pilih Semua ({filteredSlots.length})</span>
+                </button>
+                <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                  {selectedMultiLocs.size > 0 ? `${selectedMultiLocs.size} dipilih` : `${filteredSlots.length} rak`}
+                </span>
+              </div>
+            )}
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {filteredSlots.map((slot) => {
+                const vis = getStatusVisual(slot.status);
+                const isEditingThis = inlineEditingLoc === slot.lokasi;
+                const upperLoc = slot.lokasi.toUpperCase();
+                const isMultiSelected = selectedMultiLocs.has(upperLoc);
+                return (
+                  <div
+                    key={`m-${slot.lokasi}`}
+                    className={`px-3.5 py-3 space-y-2 transition-colors ${
+                      isMultiSelected
+                        ? 'bg-indigo-50/70 dark:bg-indigo-950/30'
+                        : slot.status === 'OVERLOAD'
+                        ? 'bg-rose-50/40 dark:bg-rose-950/15'
+                        : ''
+                    }`}
+                  >
+                    {/* Line 1: Checkbox + Rack Code + Badges + Status */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {canMultiSelectRacks && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleMultiRack(upperLoc, e.shiftKey)}
+                            className="mt-0.5 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                            title={isMultiSelected ? `Batalkan pilih ${slot.lokasi}` : `Pilih ${slot.lokasi}`}
+                          >
+                            {isMultiSelected ? (
+                              <CheckSquare className="w-4 h-4 text-indigo-600 dark:text-amber-400" />
+                            ) : (
+                              <Square className="w-4 h-4 text-slate-400" />
+                            )}
+                          </button>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedRackLokasi(slot.lokasi)}
+                              className="font-mono font-black text-sm text-slate-900 dark:text-white active:opacity-70 cursor-pointer"
+                            >
+                              {slot.lokasi}
+                              {slot.isOverridden && (
+                                <span className="ml-0.5 text-[11px] font-normal text-amber-600 dark:text-amber-400">*</span>
+                              )}
+                            </button>
+                            {activePutawayBySource.has(upperLoc) && (
+                              <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-cyan-100 dark:bg-cyan-950/80 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-700">
+                                PUTAWAY
+                              </span>
+                            )}
+                            {(reservedDestQtyMap.get(upperLoc) || 0) > 0 && (
+                              <span className="text-[9px] font-black px-1 py-0.5 rounded bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300">
+                                +{reservedDestQtyMap.get(upperLoc)} res
+                              </span>
+                            )}
+                            {slot.isInactive && (
+                              <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                                NON-AKTIF
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {slot.area} · <span className="font-semibold text-slate-700 dark:text-slate-300">{slot.category}</span> · <span className="font-mono tabular-nums">{slot.skuCount} SKU</span>
+                          </div>
+                        </div>
+                      </div>
+                      <span className={`text-[11px] font-extrabold shrink-0 ${vis.textColor}`}>
+                        {vis.label}
+                      </span>
+                    </div>
+
+                    {/* Line 2: Capacity Progress Bar */}
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex-1 h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full origin-left transition-transform duration-200 ${vis.barBg}`}
+                          style={{
+                            transform: `scaleX(${slot.isUnlimitedCapacity ? (slot.currentQty > 0 ? 1 : 0) : Math.min(1, slot.fillPercent / 100)})`,
+                          }}
+                        />
+                      </div>
+                      <span className={`text-xs font-mono tabular-nums font-extrabold shrink-0 ${vis.textColor}`}>
+                        {slot.isUnlimitedCapacity ? '∞' : `${slot.fillPercent}%`}
+                      </span>
+                    </div>
+
+                    {/* Line 3: Compact 3-Metric Strip */}
+                    <div className="grid grid-cols-3 gap-1.5 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+                      <div>
+                        <div className="text-[10px] text-slate-400">Terisi</div>
+                        <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+                          {slot.currentQty.toLocaleString('id-ID')} pcs
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-400">Kapasitas Max</div>
+                        <div className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300">
+                          {slot.isUnlimitedCapacity ? 'Tanpa Batas' : `${slot.maxCapacity.toLocaleString('id-ID')} pcs`}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-400">Sisa Ruang</div>
+                        <div className="font-mono tabular-nums font-bold">
+                          {slot.isUnlimitedCapacity ? (
+                            <span className="text-sky-600 dark:text-sky-400">Tanpa Batas</span>
+                          ) : slot.overCapacityQty > 0 ? (
+                            <span className="text-rose-600 dark:text-rose-400">+{slot.overCapacityQty} over</span>
+                          ) : (
+                            <span className="text-emerald-600 dark:text-emerald-400">{slot.availableSpace} pcs</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Optional Inline Capacity Editor on Mobile */}
+                    {isEditingThis && (
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                        <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300">Ubah Max:</span>
+                        <div className="flex items-center gap-1.5">
+                          <NumberInput
+                            min={1}
+                            value={inlineEditCap}
+                            selectOnFocus
+                            onValueChange={(val) => setInlineEditCap(Math.max(1, val))}
+                            className="w-20 h-8 px-2 text-right text-xs font-mono border border-amber-500 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveSingleRackOverride(
+                                slot.lokasi,
+                                inlineEditCap,
+                                slot.category,
+                                slot.area
+                              )
+                            }
+                            className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Simpan</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInlineEditingLoc(null)}
+                            className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 inline-flex items-center justify-center cursor-pointer"
+                            title="Batal"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Line 4: Touch Action Bar */}
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center gap-1.5">
+                        {canRelocateRack && slot.currentQty > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRelocationInitialFromLocations([]);
+                              setRelocationInitialFromLoc(slot.lokasi);
+                              setIsRelocationModalOpen(true);
+                            }}
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <ArrowRightLeft className="w-3.5 h-3.5" />
+                            <span>Relokasi</span>
+                          </button>
+                        )}
+                        {canManageCapacityConfig && !slot.isUnlimitedCapacity && !isEditingThis && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInlineEditingLoc(slot.lokasi);
+                              setInlineEditCap(slot.maxCapacity);
+                            }}
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Max</span>
+                          </button>
+                        )}
+                        {userIsSuperadmin && slot.currentQty > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMultiPurge([upperLoc])}
+                            className="h-8 w-8 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center cursor-pointer"
+                            title={`Kosongkan rak ${slot.lokasi}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRackLokasi(slot.lokasi)}
+                        className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                      >
+                        Detail Rak
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* DESKTOP TABLE (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full lg:table-fixed text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E1420] text-[11px] font-extrabold text-slate-500 dark:text-slate-400">

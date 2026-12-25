@@ -75,6 +75,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     userAssignedStore || getFullStoreName(session?.store_name || session?.store_code || '') || DEFAULT_OUTLETS[0]?.nama || ''
   );
   const [lightboxPhotos, setLightboxPhotos] = useState<{ urls: string[]; index: number } | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -283,14 +284,20 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
 
   const handleRemovePhoto = async (urlToRemove: string) => {
     if (!activeRecord) return;
+    const prevRecord = activeRecord;
     const updated: StoreSjCheckRecord = {
       ...activeRecord,
       photo_urls: (activeRecord.photo_urls || []).filter((u) => u !== urlToRemove),
       updated_at: new Date().toISOString(),
     };
     setActiveRecord(updated);
-    await saveStoreSjCheck(updated);
-    setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    try {
+      await saveStoreSjCheck(updated);
+      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    } catch {
+      setActiveRecord(prevRecord);
+      onShowToast('Gagal menghapus foto dari dokumen SJ.', 'error');
+    }
   };
 
   const handleSaveActiveRecord = async (markStatus?: StoreSjCheckRecord['status']) => {
@@ -372,11 +379,11 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   };
 
   const handleDelete = async (rec: StoreSjCheckRecord) => {
-    if (!window.confirm(`Hapus file pengecekan SJ ${rec.no_sj}?`)) return;
     try {
       await deleteStoreSjCheck(rec.id);
       setRecords((prev) => prev.filter((r) => r.id !== rec.id));
       if (activeRecord?.id === rec.id) setActiveRecord(null);
+      setConfirmDeleteId(null);
       onShowToast(`Pengecekan SJ ${rec.no_sj} dihapus.`, 'info');
     } catch {
       onShowToast('Gagal menghapus data pengecekan SJ.', 'error');
@@ -626,10 +633,10 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleRemovePhoto(url)}
-                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-slate-950/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                      className="absolute top-1 right-1 w-6 h-6 rounded-full bg-slate-950/75 text-white flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
                       title="Hapus foto"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ))}
@@ -637,8 +644,71 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             )}
           </div>
 
-          {/* Items Table (Strictly NO Picking Buttons) */}
-          <div className="overflow-x-auto">
+          {/* Items: Native Mobile Touch List (< md) + Desktop Table (>= md) */}
+          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            {activeRecord.items.map((it) => {
+              const diff = (Number(it.qty_fisik) || 0) - (Number(it.qty_sj) || 0);
+              const diffClass =
+                diff === 0
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : diff < 0
+                  ? 'text-rose-700 dark:text-rose-400 font-extrabold'
+                  : 'text-amber-700 dark:text-amber-400 font-extrabold';
+              return (
+                <div key={it.sku} className="p-3 bg-white dark:bg-slate-900 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                        {it.nama_produk}
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                        <span>{it.sku}</span>
+                        <span>· Size {it.size || '-'}</span>
+                        {it.is_extra && (
+                          <span className="font-sans font-bold text-amber-700 dark:text-amber-400">· Ekstra</span>
+                        )}
+                      </div>
+                    </div>
+                    <span className={`shrink-0 font-mono text-xs tabular-nums ${diffClass}`}>
+                      {diff === 0 ? 'Sesuai' : diff > 0 ? `+${diff}` : String(diff)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Qty SJ: <strong className="font-mono text-slate-800 dark:text-slate-100">{it.qty_sj}</strong>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateQtyFisik(it.sku, (it.qty_fisik || 0) - 1)}
+                        className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95 cursor-pointer"
+                        aria-label="Kurangi qty fisik"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        type="number"
+                        min={0}
+                        value={it.qty_fisik}
+                        onChange={(e) => handleUpdateQtyFisik(it.sku, Number(e.target.value))}
+                        className="w-14 h-9 text-center font-mono font-bold text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateQtyFisik(it.sku, (it.qty_fisik || 0) + 1)}
+                        className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95 cursor-pointer"
+                        aria-label="Tambah qty fisik"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
@@ -827,14 +897,33 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                         )}
                         <span>Chat WH</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(rec)}
-                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
-                        title="Hapus pengecekan SJ"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {confirmDeleteId === rec.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(rec)}
+                            className="h-8 px-2.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer whitespace-nowrap"
+                          >
+                            Hapus?
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="h-8 px-2 rounded-lg text-[11px] font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(rec.id)}
+                          className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                          title="Hapus pengecekan SJ"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

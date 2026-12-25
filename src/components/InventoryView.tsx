@@ -1576,12 +1576,12 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               )}
             </div>
 
-            {/* ROW 3 (MOBILE ONLY < lg): Horizontal Swipeable Lokasi/Blok + Sort + Status Stok + Size + Reset Chips */}
-            <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap pt-1 border-t border-slate-100 dark:border-slate-800/80">
+            {/* ROW 3 (MOBILE ONLY < lg): Horizontal Swipeable Lokasi + Sort + Status Stok + Size + Reset Chips */}
+            <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap pt-1.5 pr-1 border-t border-slate-100 dark:border-slate-800/80">
               <button
                 type="button"
                 onClick={() => setIsMobileLocSheetOpen(true)}
-                className={`h-7 px-2.5 text-[11px] font-bold rounded-lg border inline-flex items-center gap-1 shrink-0 active:scale-95 cursor-pointer ${
+                className={`h-8 px-2.5 text-[11px] font-bold rounded-lg border inline-flex items-center gap-1 shrink-0 active:scale-95 cursor-pointer ${
                   activeLocationMatcher.isActive
                     ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
                     : 'bg-slate-50 dark:bg-[#0E1420] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
@@ -1590,8 +1590,8 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                 <SlidersHorizontal className="w-3 h-3 shrink-0" />
                 <span>
                   {activeLocationMatcher.isActive
-                    ? `Lokasi: ${activeLocationMatcher.summaryLabel}`
-                    : 'Lokasi / Blok'}
+                    ? `Rak: ${activeLocationMatcher.summaryLabel}`
+                    : 'Lokasi'}
                 </span>
               </button>
 
@@ -1601,7 +1601,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                   aria-label="Urutkan"
                   value={sortOption}
                   onChange={(e) => setSortOption(e.target.value as InventorySortOption)}
-                  className={`h-7 pl-6 pr-2 text-[11px] font-bold rounded-lg border appearance-none cursor-pointer focus:outline-none ${
+                  className={`h-8 pl-6 pr-2 text-[11px] font-bold rounded-lg border appearance-none cursor-pointer focus:outline-none ${
                     sortOption !== 'NAME_ASC'
                       ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
                       : 'bg-slate-50 dark:bg-[#0E1420] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
@@ -1619,7 +1619,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                 aria-label="Status Stok"
                 value={stockStatus}
                 onChange={(e) => setStockStatus(e.target.value as InventoryStockStatusFilter)}
-                className={`h-7 px-2 text-[11px] font-bold rounded-lg border shrink-0 cursor-pointer focus:outline-none ${
+                className={`h-8 px-2 text-[11px] font-bold rounded-lg border shrink-0 cursor-pointer focus:outline-none ${
                   stockStatus !== 'ADA_STOK'
                     ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
                     : 'bg-slate-50 dark:bg-[#0E1420] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
@@ -1637,13 +1637,13 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                   aria-label="Filter Size"
                   value={selectedSize}
                   onChange={(e) => setSelectedSize(e.target.value)}
-                  className={`h-7 px-2 text-[11px] font-bold rounded-lg border shrink-0 cursor-pointer focus:outline-none ${
+                  className={`h-8 px-2 text-[11px] font-bold rounded-lg border shrink-0 cursor-pointer focus:outline-none ${
                     selectedSize !== 'ALL'
                       ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
                       : 'bg-slate-50 dark:bg-[#0E1420] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  <option value="ALL">Size: Semua</option>
+                  <option value="ALL">Size</option>
                   {availableSizes.map((sz) => (
                     <option key={sz} value={sz}>
                       Size: {sz}
@@ -1656,7 +1656,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="h-7 px-2 rounded-lg text-[11px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 inline-flex items-center gap-1 shrink-0 active:scale-95 cursor-pointer"
+                  className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 inline-flex items-center gap-1 shrink-0 active:scale-95 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                   <span>Reset</span>

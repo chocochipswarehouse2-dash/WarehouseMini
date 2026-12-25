@@ -1653,30 +1653,28 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
               </button>
             </div>
 
-            {/* Modal Tabs */}
-            <div className="shrink-0 px-4 pt-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setAddModalTab('import')}
-                className={`px-3 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
-                  addModalTab === 'import'
-                    ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Import Foto SJ / Excel / CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => setAddModalTab('manual')}
-                className={`px-3 py-2 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
-                  addModalTab === 'manual'
-                    ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Input Satuan
-              </button>
+            {/* Modal Tabs (Unified Capsule Bar) */}
+            <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 dark:border-slate-800">
+              <MobileExpandingTabs<'import' | 'manual'>
+                ariaLabel="Tab Tambah Data Kargo"
+                activeId={addModalTab}
+                onChange={setAddModalTab}
+                expandOnMobile={false}
+                items={[
+                  {
+                    id: 'import',
+                    label: 'Import Foto SJ / Excel / CSV',
+                    shortLabel: 'Import SJ/File',
+                    icon: Upload,
+                  },
+                  {
+                    id: 'manual',
+                    label: 'Input Satuan',
+                    shortLabel: 'Satuan',
+                    icon: Plus,
+                  },
+                ]}
+              />
             </div>
 
             {/* Modal Body */}

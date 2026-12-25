@@ -2616,7 +2616,90 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
 
           {/* Table of Available Stocks */}
           <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden max-h-[380px] overflow-y-auto">
-            <table className="w-full text-left text-xs border-collapse font-sans">
+            {/* MOBILE APP LIST (< md) */}
+            <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800/70">
+              {loadingStock ? (
+                <div className="p-6 text-center text-slate-400 italic text-xs flex items-center justify-center gap-2">
+                  <RefreshCw className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
+                  <span>Memuat stok real-time dari Database...</span>
+                </div>
+              ) : filteredStocks.length === 0 ? (
+                <div className="p-8 text-center text-slate-400 dark:text-slate-500 text-xs space-y-1">
+                  <div className="font-semibold text-slate-600 dark:text-slate-300">Stok Kosong pada Filter Ini</div>
+                  <div className="text-[11px]">
+                    {deferredSearchStock.trim()
+                      ? `Tidak ditemukan produk yang cocok dengan "${deferredSearchStock}"`
+                      : 'Belum ada barang fisik yang tercatat di channel/lokasi ini.'}
+                  </div>
+                </div>
+              ) : (
+                filteredStocks.slice(0, displayLimit).map((stk, idx) => {
+                  const displayQty =
+                    selectedChannel === 'STUDIO'
+                      ? stk.studioQty
+                      : selectedChannel === 'SHOPEE'
+                      ? stk.shpQty
+                      : selectedChannel === 'TIKTOK'
+                      ? stk.ttkQty
+                      : (stk.igQty || 0);
+                  const totalLive =
+                    (stk.studioQty || 0) +
+                    (stk.shpQty || 0) +
+                    (stk.ttkQty || 0) +
+                    (stk.igQty || 0);
+
+                  return (
+                    <div key={`m_${stk.sku}_${stk.size || ''}_${idx}`} className="px-3.5 py-2.5 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white leading-snug break-words">
+                            {stk.produk}
+                            {stk.size && stk.size !== 'Default' && (
+                              <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded font-mono text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 leading-none">
+                                {stk.size}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 mt-0.5">{stk.sku}</div>
+                        </div>
+                        <div className="text-right font-mono tabular-nums shrink-0">
+                          <div className="text-sm font-black text-indigo-600 dark:text-indigo-400">
+                            {selectedChannel === 'ALL' ? totalLive : displayQty}
+                          </div>
+                          <div className="text-[9.5px] font-sans uppercase text-slate-400">
+                            {selectedChannel === 'ALL' ? 'Total' : selectedChannel}
+                          </div>
+                        </div>
+                      </div>
+
+                      {selectedChannel === 'ALL' && (
+                        <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-50 dark:bg-slate-800/50 p-1.5 text-center font-mono text-[11px] tabular-nums">
+                          <div>
+                            <div className="text-[9px] font-sans font-bold text-blue-600 dark:text-blue-400">Studio</div>
+                            <div className={stk.studioQty > 0 ? 'font-bold text-slate-800 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'}>{stk.studioQty || 0}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] font-sans font-bold text-amber-600 dark:text-amber-400">SHP</div>
+                            <div className={stk.shpQty > 0 ? 'font-bold text-slate-800 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'}>{stk.shpQty || 0}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] font-sans font-bold text-slate-600 dark:text-slate-300">TTK</div>
+                            <div className={stk.ttkQty > 0 ? 'font-bold text-slate-800 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'}>{stk.ttkQty || 0}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] font-sans font-bold text-rose-600 dark:text-rose-400">IGL</div>
+                            <div className={(stk.igQty || 0) > 0 ? 'font-bold text-slate-800 dark:text-slate-100' : 'text-slate-300 dark:text-slate-600'}>{stk.igQty || 0}</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* DESKTOP TABLE (>= md) */}
+            <table className="hidden md:table w-full text-left text-xs border-collapse font-sans">
               <thead className="bg-slate-50 dark:bg-[#0b1324] text-slate-500 dark:text-slate-400 text-[10px] font-bold uppercase tracking-wider sticky top-0 z-10 border-b border-slate-200 dark:border-slate-800">
                 {selectedChannel === 'ALL' ? (
                   <tr>
@@ -3099,7 +3182,177 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                * MODE 1: VERSI TABEL (SPREADSHEET PROPORTIONAL TABLE VIEW)
                * ============================================================ */
               <div className="w-full overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 shadow-2xs">
-                <table className="w-full text-left border-collapse table-auto lg:table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
+                {/* MOBILE APP LIST (< md) */}
+                <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredHistory.map((rec) => {
+                    const info = getLoanDurationInfo(rec);
+                    const totalPcs = (rec.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0);
+                    const waPhone = rec.noWaPeminjam || rec.no_wa_peminjam || '';
+
+                    return (
+                      <div
+                        key={`m_${rec.id || rec.noPeminjaman}`}
+                        className={`px-3.5 py-3 space-y-2.5 ${
+                          info.isOverdue ? 'bg-rose-50/25 dark:bg-rose-950/15' : ''
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedRecordForModal(rec)}
+                              className="font-mono text-[13px] font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer text-left"
+                            >
+                              {rec.noPeminjaman}
+                            </button>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Pinjam: <b className="font-mono text-slate-700 dark:text-slate-200">{info.pinjamStr || '-'}</b>
+                              {rec.username && <span> · {rec.username}</span>}
+                            </div>
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                              info.isReturned
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700'
+                                : info.isOverdue
+                                ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-700'
+                                : 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700'
+                            }`}
+                          >
+                            {rec.status || 'Dipinjam'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                          <span className="font-bold text-slate-900 dark:text-white inline-flex items-center gap-1">
+                            <User className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                            {rec.namaPeminjam || '-'}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                            {rec.keperluan || 'Peminjaman'}
+                          </span>
+                          <span className={`text-[11px] font-semibold ${info.isOverdue ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500'}`}>
+                            {info.durationLabel}
+                          </span>
+                        </div>
+
+                        {/* Compact Items Summary */}
+                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 px-2.5 py-2 space-y-1">
+                          <div className="flex items-center justify-between text-[10.5px] font-bold text-slate-500">
+                            <span>Rincian Barang</span>
+                            <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                              {rec.items?.length || 0} SKU · {totalPcs} Pcs
+                            </span>
+                          </div>
+                          {(rec.items || []).slice(0, 3).map((it, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="truncate text-slate-800 dark:text-slate-200">
+                                {it.produk} {it.size && it.size !== 'Default' ? `(${it.size})` : ''}
+                              </span>
+                              <span className="font-mono font-bold text-slate-700 dark:text-slate-200 shrink-0">x{it.qty}</span>
+                            </div>
+                          ))}
+                          {(rec.items?.length || 0) > 3 && (
+                            <div className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">
+                              +{(rec.items?.length || 0) - 3} item lainnya (klik Detail)
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="text-slate-500">
+                            {info.isReturned ? (
+                              <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                Kembali: <b className="font-mono">{info.kembaliStr || 'Tercatat'}</b>
+                              </span>
+                            ) : info.estStr ? (
+                              <span className={info.isOverdue ? 'text-rose-600 font-bold' : ''}>
+                                Target: <b className="font-mono">{info.estStr}</b>
+                              </span>
+                            ) : null}
+                          </div>
+                          {waPhone && (
+                            <button
+                              type="button"
+                              onClick={() => handleSendWa(rec, 'personal', waPhone)}
+                              className="inline-flex items-center gap-1 text-[10.5px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                            >
+                              <Phone className="w-3 h-3" />
+                              {waPhone}
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Actions */}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {canEditData && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenReturnModal(rec, 'Dikembalikan')}
+                              className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                info.isReturned
+                                  ? 'border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-emerald-600 text-white'
+                              }`}
+                            >
+                              <CalendarCheck className="w-3.5 h-3.5" />
+                              {info.isReturned ? 'Ubah Kembali' : 'Catat Kembali'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRecordForModal(rec)}
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                            Detail
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePrintSJ(rec)}
+                            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-blue-600" />
+                            SJ
+                          </button>
+                          {canViewWarehousePickingInfo && (
+                            <button
+                              type="button"
+                              onClick={() => handleSendWa(rec, 'grup')}
+                              className="h-8 px-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                              WA
+                            </button>
+                          )}
+                          {canEditData && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(rec)}
+                              className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-500 cursor-pointer"
+                              title="Edit"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {canDeleteData && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteConfirmRecord(rec)}
+                              className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-rose-500 cursor-pointer"
+                              title="Hapus"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* DESKTOP TABLE (>= md) */}
+                <table className="hidden md:table w-full text-left border-collapse table-auto lg:table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       <th className="p-3 lg:w-[15%]">No. SPS &amp; Waktu</th>

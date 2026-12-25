@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { CacheManagerPanel } from './common/CacheManagerPanel';
 import { AppearanceSettingsPanel } from './common/AppearanceSettingsPanel';
+import { MobileExpandingTabs, type ExpandingTabItem } from './common/MobileExpandingTabs';
 import type {
   ThemePresetId,
   ThemeModeId,
@@ -73,7 +74,9 @@ import {
   Info,
   MapPin,
   Mail,
-  ClipboardList
+  ClipboardList,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { CURRENT_APP_VERSION } from '../config/appVersion';
 import { canAccessSettings, canAccessUpdateDatabase } from '../services/permissions';
@@ -333,6 +336,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Users Management State
   const [userList, setUserList] = useState<LocalUserRecord[]>([]);
+  const [expandedUserKeys, setExpandedUserKeys] = useState<Record<string, boolean>>({});
+  const toggleExpandUser = (username: string) => {
+    const key = username.toLowerCase();
+    setExpandedUserKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
   const [karyawanDirectory, setKaryawanDirectory] = useState<KaryawanRecord[]>([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState<boolean>(false);
   const [showPasswords, setShowPasswords] = useState<boolean>(false);
@@ -1263,167 +1271,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       </div>
 
-        {/* Tab Navigation */}
-        <div className="shrink-0 flex border-b border-slate-200 dark:border-slate-800 px-4 gap-1 bg-slate-100/50 dark:bg-[#0b1324] overflow-x-auto no-scrollbar">
-          {/* Tab Stock Opname (SO) - KHUSUS SUPERADMIN */}
-          {userIsSuperadmin && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('opname')}
-              className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'opname'
-                  ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-[#131d31]'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <ClipboardList className="w-4 h-4 text-emerald-500" />
-              <span>Stock Opname & Adjust</span>
-              <span className="text-[9px] px-1.5 py-0.2 bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 rounded font-black border border-emerald-200 dark:border-emerald-800">
-                SUPERADMIN
-              </span>
-            </button>
-          )}
-
-          {/* Tab 1: Tema & Tampilan - SEMUA USER BOLEH AKSES */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('theme')}
-            className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'theme'
-                ? 'border-primary-500 text-primary-500 bg-white dark:bg-[#131d31]'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            <Palette className="w-4 h-4 text-primary-500" />
-            <span>Tema & Tampilan</span>
-            <span className="text-[9px] px-1.5 py-0.2 bg-primary-100 dark:bg-primary-950/70 text-primary-700 dark:text-primary-300 rounded font-bold">
-              SEMUA USER
-            </span>
-          </button>
-
-          {/* Tab 2: Preferensi Perangkat & Suara - SEMUA USER */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('device')}
-            className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'device'
-                ? 'border-primary-500 text-primary-500 bg-white dark:bg-[#131d31]'
-                : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            <Sliders className="w-4 h-4" />
-            <span>Preferensi Perangkat</span>
-          </button>
-
-          {canManageSettings && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('database')}
-              className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'database'
-                  ? 'border-primary-500 text-primary-500 bg-white dark:bg-[#131d31]'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <Database className="w-4 h-4" />
-              <span>Cloud Database</span>
-              {isRealtimeConnected && (
-                <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_6px_#10b981]"></span>
-              )}
-            </button>
-          )}
-
-          {canManageSettings && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('supabase_migration')}
-              className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'supabase_migration'
-                  ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-[#131d31]'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <Database className="w-4 h-4 text-amber-500" />
-              <span>Migrasi Supabase</span>
-              <span className="text-[9px] px-1.5 py-0.2 bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 rounded font-black border border-amber-200 dark:border-amber-800">
-                MIGRASI
-              </span>
-            </button>
-          )}
-
-          {canManageUsers && (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveTab('users')}
-                className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                  activeTab === 'users'
-                    ? 'border-primary-500 text-primary-500 bg-white dark:bg-[#131d31]'
-                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                <Users className="w-4 h-4" />
-                <span>Manajemen Pengguna ({userList.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('roles')}
-                className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                  activeTab === 'roles'
-                    ? 'border-primary-500 text-primary-500 bg-white dark:bg-[#131d31]'
-                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                <Shield className="w-4 h-4" />
-                <span>Role Templates</span>
-              </button>
-            </>
-          )}
-
-          {canManageSettings && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('deploy_apk')}
-              className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'deploy_apk'
-                  ? 'border-primary-500 text-primary-500 bg-white dark:bg-[#131d31]'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <Rocket className="w-4 h-4" />
-              <span>Deploy & APK</span>
-            </button>
-          )}
-          
-          {canManageSettings && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('whatsapp')}
-              className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'whatsapp'
-                  ? 'border-primary-500 text-primary-500 bg-white dark:bg-[#131d31]'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <Share2 className="w-4 h-4" />
-              <span>Integrasi WhatsApp</span>
-            </button>
-          )}
-
-          {canManageSettings && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('outlets')}
-              className={`px-4 py-3 text-xs font-extrabold flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'outlets'
-                  ? 'border-primary-500 text-primary-500 bg-white dark:bg-[#131d31]'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <Store className="w-4 h-4" />
-              <span>Store & Outlet</span>
-            </button>
-          )}
+        {/* Tab Navigation — Unified Capsule MobileExpandingTabs */}
+        <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-2 bg-slate-50/70 dark:bg-slate-900/70">
+          {(() => {
+            const settingsTabs: ExpandingTabItem<
+              'theme' | 'database' | 'supabase_migration' | 'users' | 'roles' | 'device' | 'deploy_apk' | 'whatsapp' | 'outlets' | 'opname'
+            >[] = [];
+            if (userIsSuperadmin) {
+              settingsTabs.push({
+                id: 'opname',
+                label: 'Stock Opname & Adjust',
+                shortLabel: 'Opname',
+                icon: ClipboardList,
+              });
+            }
+            settingsTabs.push({
+              id: 'theme',
+              label: 'Tema & Tampilan',
+              shortLabel: 'Tema',
+              icon: Palette,
+            });
+            settingsTabs.push({
+              id: 'device',
+              label: 'Preferensi Perangkat',
+              shortLabel: 'Perangkat',
+              icon: Sliders,
+            });
+            if (canManageSettings) {
+              settingsTabs.push({
+                id: 'database',
+                label: 'Cloud Database',
+                shortLabel: 'Database',
+                icon: Database,
+                badgeDot: isRealtimeConnected,
+              });
+              settingsTabs.push({
+                id: 'supabase_migration',
+                label: 'Migrasi Supabase',
+                shortLabel: 'Migrasi',
+                icon: Database,
+              });
+            }
+            if (canManageUsers) {
+              settingsTabs.push({
+                id: 'users',
+                label: 'Manajemen Pengguna',
+                shortLabel: 'Pengguna',
+                icon: Users,
+                badge: userList.length,
+              });
+              settingsTabs.push({
+                id: 'roles',
+                label: 'Role Templates',
+                shortLabel: 'Roles',
+                icon: Shield,
+              });
+            }
+            if (canManageSettings) {
+              settingsTabs.push({
+                id: 'deploy_apk',
+                label: 'Deploy & APK',
+                shortLabel: 'Deploy',
+                icon: Rocket,
+              });
+              settingsTabs.push({
+                id: 'whatsapp',
+                label: 'Integrasi WhatsApp',
+                shortLabel: 'WhatsApp',
+                icon: Share2,
+              });
+              settingsTabs.push({
+                id: 'outlets',
+                label: 'Store & Outlet',
+                shortLabel: 'Outlet',
+                icon: Store,
+              });
+            }
+            return (
+              <MobileExpandingTabs
+                ariaLabel="Tab Pengaturan Sistem"
+                activeId={activeTab}
+                onChange={(nextTab) => setActiveTab(nextTab)}
+                expandOnMobile={false}
+                items={settingsTabs}
+              />
+            );
+          })()}
         </div>
 
         {/* Tab Content Body */}
@@ -2504,71 +2437,99 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Toolbar: Search, Role Filter, Controls */}
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h4 className="text-xs font-black text-slate-800 dark:text-white uppercase tracking-tight flex items-center gap-1.5">
-                        <UserCheck className="w-4 h-4 text-primary-500" />
-                        <span>Daftar Pengguna ({filteredUserList.length} dari {userList.length})</span>
+                    <div className="flex items-center gap-2 min-w-[200px]">
+                      <h4 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-1.5">
+                        <UserCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span>Daftar Pengguna</span>
+                        <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                          ({filteredUserList.length}/{userList.length})
+                        </span>
                       </h4>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                        wms_users Cloud DB
-                      </span>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {(() => {
+                        const allExpanded =
+                          filteredUserList.length > 0 &&
+                          filteredUserList.every((u) => Boolean(expandedUserKeys[u.username.toLowerCase()]));
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (allExpanded) {
+                                setExpandedUserKeys({});
+                              } else {
+                                const next: Record<string, boolean> = {};
+                                filteredUserList.forEach((u) => {
+                                  next[u.username.toLowerCase()] = true;
+                                });
+                                setExpandedUserKeys(next);
+                              }
+                            }}
+                            className="md:hidden h-8 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 rounded-lg inline-flex items-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700"
+                          >
+                            {allExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            <span>{allExpanded ? 'Tutup Semua' : 'Buka Semua'}</span>
+                          </button>
+                        );
+                      })()}
+
                       <button
                         type="button"
                         onClick={() => setShowPasswords((prev) => !prev)}
-                        className="px-2.5 py-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg flex items-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700"
+                        className="h-8 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 rounded-lg inline-flex items-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700"
                       >
-                        <Key className="w-3 h-3 text-primary-500" />
-                        <span>{showPasswords ? 'Sembunyikan Pass' : 'Lihat Pass'}</span>
+                        {showPasswords ? <EyeOff className="w-3.5 h-3.5 text-indigo-500" /> : <Eye className="w-3.5 h-3.5 text-indigo-500" />}
+                        <span>{showPasswords ? 'Tutup Pass' : 'Lihat Pass'}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={handleCleanupDummyUsers}
                         disabled={isLoadingUsers}
-                        className="px-2.5 py-1 text-[11px] font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-lg flex items-center gap-1 cursor-pointer disabled:opacity-50 shadow-xs"
+                        className="h-8 px-2.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 border border-slate-200 dark:border-slate-700"
+                        title="Bersihkan akun dummy trial"
                       >
-                        <Trash2 className={`w-3 h-3 ${isLoadingUsers ? 'animate-spin' : ''}`} />
-                        <span>Hapus Dummy User</span>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Hapus Dummy</span>
+                        <span className="sm:hidden">Dummy</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={loadUsersFromSupabase}
                         disabled={isLoadingUsers}
-                        className="px-2.5 py-1 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg flex items-center gap-1 cursor-pointer disabled:opacity-50 shadow-xs"
+                        className="h-8 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 rounded-lg inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 border border-slate-200 dark:border-slate-700"
                       >
-                        <RefreshCw className={`w-3 h-3 ${isLoadingUsers ? 'animate-spin' : ''}`} />
-                        <span>Sync Supabase</span>
+                        <RefreshCw className={`w-3.5 h-3.5 ${isLoadingUsers ? 'animate-spin' : ''}`} />
+                        <span>Sync</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* Search Input & Role Filter Tabs */}
+                  {/* Search Input & Role Filter Capsule Pills */}
                   <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center justify-between">
                     <div className="relative flex-1">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         value={userSearchQuery}
                         onChange={(e) => setUserSearchQuery(e.target.value)}
-                        placeholder="Cari nama staff (e.g. Vina), username, NIK (e.g. WH0006), atau store..."
-                        className="w-full pl-9 pr-8 py-2 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-primary-500"
+                        placeholder="Cari nama staff, username, NIK, atau store..."
+                        className="w-full h-9 pl-9 pr-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
                       />
                       {userSearchQuery && (
                         <button
                           type="button"
                           onClick={() => setUserSearchQuery('')}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+                    <div className="inline-flex items-center gap-1 overflow-x-auto no-scrollbar p-1 rounded-full bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/70">
                       {[
                         { key: 'ALL', label: 'Semua', count: userList.length },
                         { key: 'Operator', label: 'Operator', count: userList.filter((u) => (u.role || '').toLowerCase() === 'operator').length },
@@ -2576,37 +2537,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         { key: 'Customer Service', label: 'CS', count: userList.filter((u) => (u.role || '').toLowerCase() === 'customer service').length },
                         { key: 'Peminjaman', label: 'Peminjaman', count: userList.filter((u) => (u.role || '').toLowerCase() === 'peminjaman').length },
                         { key: 'Superadmin', label: 'Superadmin', count: userList.filter((u) => (u.role || '').toLowerCase() === 'superadmin').length },
-                      ].map((tab) => (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          onClick={() => setUserRoleFilter(tab.key)}
-                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                            userRoleFilter === tab.key
-                              ? 'bg-primary-500 text-white shadow-xs'
-                              : 'bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                          }`}
-                        >
-                          <span>{tab.label}</span>
-                          <span className={`text-[9px] px-1 py-0.2 rounded-full font-black ${
-                            userRoleFilter === tab.key
-                              ? 'bg-white/20 text-white'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                          }`}>
-                            {tab.count}
-                          </span>
-                        </button>
-                      ))}
+                      ].map((tab) => {
+                        const isActiveRole = userRoleFilter === tab.key;
+                        return (
+                          <button
+                            key={tab.key}
+                            type="button"
+                            onClick={() => setUserRoleFilter(tab.key)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                              isActiveRole
+                                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950 shadow-2xs'
+                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            <span>{tab.label}</span>
+                            <span
+                              className={`text-[9.5px] font-mono tabular-nums ${
+                                isActiveRole ? 'opacity-80' : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {tab.count}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
 
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden bg-white dark:bg-[#0f172a]">
+                {/* User Directory: Empty State OR Native Mobile Collapsible Accordion (< md) + Clean Desktop Table (>= md) */}
+                <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden bg-white dark:bg-slate-900">
                   {filteredUserList.length === 0 ? (
                     <div className="p-8 text-center space-y-2 text-slate-400">
                       <UserCheck className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-600 opacity-60" />
                       <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                        Tidak ada pengguna yang cocok dengan pencarian "{userSearchQuery}"
+                        Tidak ada pengguna yang cocok dengan pencarian &ldquo;{userSearchQuery}&rdquo;
                       </p>
                       <button
                         type="button"
@@ -2614,168 +2579,351 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           setUserSearchQuery('');
                           setUserRoleFilter('ALL');
                         }}
-                        className="text-xs text-primary-500 font-bold hover:underline cursor-pointer"
+                        className="text-xs text-indigo-600 dark:text-indigo-400 font-bold hover:underline cursor-pointer"
                       >
                         Reset Filter &amp; Tampilkan Semua
                       </button>
                     </div>
                   ) : (
-                    filteredUserList.map((usr) => {
-                      const idx = userList.findIndex((u) => u.username.toLowerCase() === usr.username.toLowerCase());
-                    const userRole = usr.role || 'Operator';
-                    const roleInfo = ROLE_DETAILS[userRole] || ROLE_DETAILS['Operator'];
-                    const defaultRolePerms = ROLE_DEFAULT_PERMISSIONS[userRole] || ROLE_DEFAULT_PERMISSIONS['Operator'] || {};
-                    const cleanUserPerms = { ...(usr.permissions || {}) };
-                    delete (cleanUserPerms as any).store_code;
-                    delete (cleanUserPerms as any)._store_code;
-                    delete (cleanUserPerms as any).store_name;
-                    delete (cleanUserPerms as any)._store_name;
-                    delete (cleanUserPerms as any).phone;
-                    delete (cleanUserPerms as any).no_hp;
-                    delete (cleanUserPerms as any).email;
-                    delete (cleanUserPerms as any)._account_type;
-                    delete (cleanUserPerms as any)._allowed_warehouse_ids;
-                    delete (cleanUserPerms as any)._hr_scope;
+                    <>
+                      {/* MOBILE VIEW (< md): Native App Collapsible Accordion List */}
+                      <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                        {filteredUserList.map((usr) => {
+                          const idx = userList.findIndex((u) => u.username.toLowerCase() === usr.username.toLowerCase());
+                          const userRole = usr.role || 'Operator';
+                          const roleInfo = ROLE_DETAILS[userRole] || ROLE_DETAILS['Operator'];
+                          const defaultRolePerms = ROLE_DEFAULT_PERMISSIONS[userRole] || ROLE_DEFAULT_PERMISSIONS['Operator'] || {};
+                          const cleanUserPerms = { ...(usr.permissions || {}) };
+                          delete (cleanUserPerms as any).store_code;
+                          delete (cleanUserPerms as any)._store_code;
+                          delete (cleanUserPerms as any).store_name;
+                          delete (cleanUserPerms as any)._store_name;
+                          delete (cleanUserPerms as any).phone;
+                          delete (cleanUserPerms as any).no_hp;
+                          delete (cleanUserPerms as any).email;
+                          delete (cleanUserPerms as any)._account_type;
+                          delete (cleanUserPerms as any)._allowed_warehouse_ids;
+                          delete (cleanUserPerms as any)._hr_scope;
 
-                    const effectivePerms = userRole.toLowerCase() === 'superadmin'
-                      ? ALL_PERMISSIONS
-                      : { ...defaultRolePerms, ...cleanUserPerms };
-                    const grantedCount = countGrantedPermissions(effectivePerms);
-                    const isCurrentUser = session?.username.toLowerCase() === usr.username.toLowerCase();
-                    const derivedAcc = resolveAccountType(usr);
-                    const hasExplicitAcc = Boolean(usr.account_type || (usr.permissions as any)?._account_type);
-                    const accBadgeMeta =
-                      derivedAcc === 'employee'
-                        ? { label: 'Karyawan', cls: 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800' }
-                        : derivedAcc === 'store'
-                        ? { label: 'Store', cls: 'bg-pink-50 dark:bg-pink-950/60 text-pink-700 dark:text-pink-300 border-pink-200 dark:border-pink-800' }
-                        : derivedAcc === 'admin_management'
-                        ? { label: 'Admin/HR', cls: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800' }
-                        : { label: 'Perangkat Bersama', cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700' };
+                          const effectivePerms =
+                            userRole.toLowerCase() === 'superadmin'
+                              ? ALL_PERMISSIONS
+                              : { ...defaultRolePerms, ...cleanUserPerms };
+                          const grantedCount = countGrantedPermissions(effectivePerms);
+                          const isCurrentUser = session?.username.toLowerCase() === usr.username.toLowerCase();
+                          const derivedAcc = resolveAccountType(usr);
+                          const hasExplicitAcc = Boolean(usr.account_type || (usr.permissions as any)?._account_type);
+                          const accLabel =
+                            derivedAcc === 'employee'
+                              ? 'Karyawan'
+                              : derivedAcc === 'store'
+                              ? 'Store'
+                              : derivedAcc === 'admin_management'
+                              ? 'Admin / HR'
+                              : 'Perangkat Bersama';
+                          const isExpanded = Boolean(expandedUserKeys[usr.username.toLowerCase()]);
+                          const isProtected =
+                            usr.username.toLowerCase() === 'admin' ||
+                            usr.username.toLowerCase() === 'superadmin' ||
+                            isCurrentUser;
 
-                    return (
-                      <div
-                        key={idx}
-                        className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-sm font-black text-white shrink-0 ${roleInfo?.badge || "bg-slate-500"}`}>
-                            {roleInfo?.icon || "👤"}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
-                              <span className="truncate">{usr.name || usr.username}</span>
-                              <span className="font-mono text-[10px] text-slate-400 font-normal">
-                                (@{usr.username})
-                              </span>
-                              <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold border ${accBadgeMeta.cls}`}>
-                                {accBadgeMeta.label}
-                              </span>
-                              {!hasExplicitAcc && (
-                                <span
-                                  className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
-                                  title="Buka Edit dan simpan ulang untuk mengunci tipe akun secara eksplisit"
-                                >
-                                  Perlu Konfirmasi
-                                </span>
-                              )}
-                              {isCurrentUser && (
-                                <span className="text-[9px] px-1.5 py-0.2 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded font-bold">
-                                  Akun Anda
-                                </span>
-                              )}
-                              {usr.nik && (
-                                <span className="text-[9px] font-mono px-1.5 py-0.2 bg-cyan-100 dark:bg-cyan-950 text-cyan-800 dark:text-cyan-300 rounded font-bold border border-cyan-200 dark:border-cyan-800">
-                                  NIK: {usr.nik}
-                                </span>
-                              )}
-                              {(usr.store_code || usr.store_name) && (
-                                <span className="text-[9px] px-1.5 py-0.2 bg-pink-100 dark:bg-pink-950/80 text-pink-800 dark:text-pink-300 rounded font-bold border border-pink-200 dark:border-pink-800 flex items-center gap-1">
-                                  <span>🏪 Store: {usr.store_name || usr.store_code}</span>
-                                  {usr.store_code && <span className="font-mono text-[8px] bg-pink-200 dark:bg-pink-900 px-1 rounded">[{usr.store_code}]</span>}
-                                </span>
+                          return (
+                            <div key={usr.username} className="transition-colors">
+                              {/* Collapsed Tap Row (~60px) */}
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandUser(usr.username)}
+                                aria-expanded={isExpanded}
+                                className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left active:bg-slate-50 dark:active:bg-slate-800/60 cursor-pointer"
+                              >
+                                <div className="flex items-center gap-3 min-w-0 flex-1">
+                                  <div
+                                    className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm font-bold text-white shrink-0 ${
+                                      roleInfo?.badge || 'bg-slate-500'
+                                    }`}
+                                  >
+                                    {roleInfo?.icon || '👤'}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
+                                        {usr.name || usr.username}
+                                      </span>
+                                      {isCurrentUser && (
+                                        <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                                          · Anda
+                                        </span>
+                                      )}
+                                      {!hasExplicitAcc && (
+                                        <span
+                                          className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
+                                          title="Tipe akun perlu dikonfirmasi"
+                                        />
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
+                                      <span className="font-mono">@{usr.username}</span>
+                                      <span> · {userRole}</span>
+                                      <span>
+                                        {' · '}
+                                        {userRole.toLowerCase() === 'superadmin'
+                                          ? 'Penuh'
+                                          : `${grantedCount}/${TOTAL_PERMISSIONS_COUNT} izin`}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                                <ChevronDown
+                                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                                    isExpanded ? 'rotate-180 text-indigo-500' : ''
+                                  }`}
+                                />
+                              </button>
+
+                              {/* Collapsible Detail Drawer */}
+                              {isExpanded && (
+                                <div className="px-3.5 pb-3.5 pt-2.5 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                                  <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]">
+                                    <div>
+                                      <div className="text-[10px] text-slate-400 dark:text-slate-500">Tipe Akun</div>
+                                      <div className="font-semibold text-slate-800 dark:text-slate-100">
+                                        {accLabel}
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                                        {usr.store_name || usr.store_code ? 'Store / Outlet' : 'NIK Karyawan'}
+                                      </div>
+                                      <div className="font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                        {usr.store_name || usr.store_code
+                                          ? `${usr.store_name || usr.store_code}${usr.store_code && usr.store_name ? ` [${usr.store_code}]` : ''}`
+                                          : usr.nik || '—'}
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <div className="text-[10px] text-slate-400 dark:text-slate-500">Password</div>
+                                      <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                                        {showPasswords ? (usr.password || '123456') : '••••••'}
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <div className="text-[10px] text-slate-400 dark:text-slate-500">Hak Akses</div>
+                                      <div className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                        {userRole.toLowerCase() === 'superadmin'
+                                          ? 'Akses Penuh'
+                                          : `${grantedCount}/${TOTAL_PERMISSIONS_COUNT} aktif`}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {!hasExplicitAcc && (
+                                    <p className="text-[10.5px] text-amber-700 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 rounded-lg px-2.5 py-1.5">
+                                      Tipe akun belum terkunci eksplisit — buka Edit lalu Simpan untuk mengonfirmasi.
+                                    </p>
+                                  )}
+
+                                  <div className="flex items-center gap-2 pt-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditUser(idx)}
+                                      className="flex-1 h-9 px-3 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                      <span>Edit Akun &amp; Izin</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPasswordChangeUser(usr);
+                                        setQuickPassword('');
+                                        setShowQuickPass(false);
+                                      }}
+                                      className="h-9 px-3 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                                    >
+                                      <Key className="w-3.5 h-3.5 text-amber-500" />
+                                      <span>Pass</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteUser(idx)}
+                                      disabled={isProtected}
+                                      title={isProtected ? 'Akun diproteksi' : 'Hapus User'}
+                                      className="h-9 w-9 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 disabled:opacity-25 disabled:cursor-not-allowed inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </div>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5 flex-wrap">
-                              <span>
-                                Role: <b className="text-slate-700 dark:text-slate-200">{usr.role}</b>
-                              </span>
-                              <span>•</span>
-                              <span className="font-mono text-slate-600 dark:text-slate-300">
-                                Pass:{' '}
-                                <b className="font-mono text-primary-500">
-                                  {showPasswords ? (usr.password || '123456') : '••••••'}
-                                </b>
-                              </span>
-                              <span>•</span>
-                              <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                                {usr.role?.toLowerCase() === 'superadmin' 
-                                  ? 'Akses Penuh (Sistem)' 
-                                  : `${grantedCount}/${TOTAL_PERMISSIONS_COUNT} Izin Aktif`}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-end gap-1.5 shrink-0 flex-wrap sm:flex-nowrap">
-                          <span
-                            className={`text-[10px] px-2 py-0.5 rounded-lg font-extrabold uppercase ${
-                              usr.role === 'Superadmin' || usr.role === 'All'
-                                ? 'bg-purple-100 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800'
-                                : 'bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-800'
-                            }`}
-                          >
-                            {usr.role}
-                          </span>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPasswordChangeUser(usr);
-                              setQuickPassword('');
-                              setShowQuickPass(false);
-                            }}
-                            title="Ganti Password Akun Ini"
-                            className="px-2.5 py-1 text-xs font-bold text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg flex items-center gap-1 cursor-pointer border border-amber-200 dark:border-amber-800/60"
-                          >
-                            <Key className="w-3 h-3 text-amber-500" />
-                            <span>Ganti Pass</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleEditUser(idx)}
-                            title="Edit Data User, Role & Izin"
-                            className="px-2.5 py-1 text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg flex items-center gap-1 cursor-pointer border border-blue-200 dark:border-blue-800/60"
-                          >
-                            <Edit2 className="w-3 h-3" />
-                            <span>Edit Akun & Izin</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteUser(idx)}
-                            title={
-                              usr.username.toLowerCase() === 'admin' || usr.username.toLowerCase() === 'superadmin'
-                                ? 'Akun admin master diproteksi & tidak dapat dihapus demi keamanan'
-                                : isCurrentUser
-                                ? 'Tidak dapat menghapus akun yang sedang Anda gunakan saat ini (Akun Anda)'
-                                : 'Hapus User'
-                            }
-                            disabled={
-                              usr.username.toLowerCase() === 'admin' ||
-                              usr.username.toLowerCase() === 'superadmin' ||
-                              isCurrentUser
-                            }
-                            className="p-1.5 text-slate-400 hover:text-primary-500 hover:bg-primary-50 dark:hover:bg-primary-950/40 rounded-lg disabled:opacity-20 disabled:cursor-not-allowed cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })
-                )}
+
+                      {/* DESKTOP VIEW (>= md): Structured Enterprise Web Table */}
+                      <div className="hidden md:block overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="text-left text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800">
+                              <th className="py-2.5 pl-4 pr-3">Pengguna</th>
+                              <th className="py-2.5 px-3">Tipe &amp; Identitas</th>
+                              <th className="py-2.5 px-3">Role &amp; Izin</th>
+                              <th className="py-2.5 px-3">Password</th>
+                              <th className="py-2.5 pl-3 pr-4 text-right">Aksi</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {filteredUserList.map((usr) => {
+                              const idx = userList.findIndex((u) => u.username.toLowerCase() === usr.username.toLowerCase());
+                              const userRole = usr.role || 'Operator';
+                              const roleInfo = ROLE_DETAILS[userRole] || ROLE_DETAILS['Operator'];
+                              const defaultRolePerms = ROLE_DEFAULT_PERMISSIONS[userRole] || ROLE_DEFAULT_PERMISSIONS['Operator'] || {};
+                              const cleanUserPerms = { ...(usr.permissions || {}) };
+                              delete (cleanUserPerms as any).store_code;
+                              delete (cleanUserPerms as any)._store_code;
+                              delete (cleanUserPerms as any).store_name;
+                              delete (cleanUserPerms as any)._store_name;
+                              delete (cleanUserPerms as any).phone;
+                              delete (cleanUserPerms as any).no_hp;
+                              delete (cleanUserPerms as any).email;
+                              delete (cleanUserPerms as any)._account_type;
+                              delete (cleanUserPerms as any)._allowed_warehouse_ids;
+                              delete (cleanUserPerms as any)._hr_scope;
+
+                              const effectivePerms =
+                                userRole.toLowerCase() === 'superadmin'
+                                  ? ALL_PERMISSIONS
+                                  : { ...defaultRolePerms, ...cleanUserPerms };
+                              const grantedCount = countGrantedPermissions(effectivePerms);
+                              const isCurrentUser = session?.username.toLowerCase() === usr.username.toLowerCase();
+                              const derivedAcc = resolveAccountType(usr);
+                              const hasExplicitAcc = Boolean(usr.account_type || (usr.permissions as any)?._account_type);
+                              const accLabel =
+                                derivedAcc === 'employee'
+                                  ? 'Karyawan'
+                                  : derivedAcc === 'store'
+                                  ? 'Store'
+                                  : derivedAcc === 'admin_management'
+                                  ? 'Admin / HR'
+                                  : 'Perangkat Bersama';
+                              const isProtected =
+                                usr.username.toLowerCase() === 'admin' ||
+                                usr.username.toLowerCase() === 'superadmin' ||
+                                isCurrentUser;
+
+                              return (
+                                <tr
+                                  key={usr.username}
+                                  className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                                >
+                                  <td className="py-2.5 pl-4 pr-3">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <div
+                                        className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold text-white shrink-0 ${
+                                          roleInfo?.badge || 'bg-slate-500'
+                                        }`}
+                                      >
+                                        {roleInfo?.icon || '👤'}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                          <span className="truncate">{usr.name || usr.username}</span>
+                                          {isCurrentUser && (
+                                            <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                                              (Anda)
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                          @{usr.username}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </td>
+
+                                  <td className="py-2.5 px-3">
+                                    <div className="font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                                      <span>{accLabel}</span>
+                                      {!hasExplicitAcc && (
+                                        <span
+                                          className="text-[10px] font-semibold text-amber-600 dark:text-amber-400"
+                                          title="Buka Edit dan simpan ulang untuk mengunci tipe akun secara eksplisit"
+                                        >
+                                          · Perlu Konfirmasi
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate max-w-[220px]">
+                                      {usr.store_name || usr.store_code
+                                        ? `${usr.store_name || usr.store_code}${usr.store_code && usr.store_name ? ` [${usr.store_code}]` : ''}`
+                                        : usr.nik
+                                        ? `NIK ${usr.nik}`
+                                        : '—'}
+                                    </div>
+                                  </td>
+
+                                  <td className="py-2.5 px-3">
+                                    <div className="font-bold text-slate-800 dark:text-slate-100">{userRole}</div>
+                                    <div className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                      {userRole.toLowerCase() === 'superadmin'
+                                        ? 'Akses Penuh'
+                                        : `${grantedCount}/${TOTAL_PERMISSIONS_COUNT} izin`}
+                                    </div>
+                                  </td>
+
+                                  <td className="py-2.5 px-3 font-mono font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                                    {showPasswords ? (usr.password || '123456') : '••••••'}
+                                  </td>
+
+                                  <td className="py-2.5 pl-3 pr-4">
+                                    <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleEditUser(idx)}
+                                        title="Edit Data User, Role & Izin"
+                                        className="h-8 px-2.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 border border-indigo-200 dark:border-indigo-800 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Edit2 className="w-3 h-3" />
+                                        <span>Edit</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setPasswordChangeUser(usr);
+                                          setQuickPassword('');
+                                          setShowQuickPass(false);
+                                        }}
+                                        title="Ganti Password Akun Ini"
+                                        className="h-8 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 border border-slate-200 dark:border-slate-700 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Key className="w-3 h-3 text-amber-500" />
+                                        <span>Pass</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteUser(idx)}
+                                        title={
+                                          usr.username.toLowerCase() === 'admin' || usr.username.toLowerCase() === 'superadmin'
+                                            ? 'Akun admin master diproteksi & tidak dapat dihapus demi keamanan'
+                                            : isCurrentUser
+                                            ? 'Tidak dapat menghapus akun yang sedang Anda gunakan saat ini'
+                                            : 'Hapus User'
+                                        }
+                                        disabled={isProtected}
+                                        className="h-8 w-8 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg disabled:opacity-20 disabled:cursor-not-allowed inline-flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

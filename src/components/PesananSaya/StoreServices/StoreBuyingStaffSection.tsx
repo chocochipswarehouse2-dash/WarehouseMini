@@ -110,6 +110,7 @@ export const StoreBuyingStaffSection: React.FC<StoreBuyingStaffSectionProps> = (
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEmailSetupModal, setShowEmailSetupModal] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<'all' | BuyingStaffStatus>('all');
@@ -313,23 +314,14 @@ export const StoreBuyingStaffSection: React.FC<StoreBuyingStaffSectionProps> = (
         updated_at: nowIso,
       };
 
-      // Kirim email otomatis ke HRD, Finance, dan MD bila aktif & alamat sudah diatur
+      // 1. Simpan record ke database TERLEBIH DAHULU agar tidak pernah hilang walau email/GAS gagal
       const configuredCount =
         (emailConfig.hrd_emails?.length || 0) +
         (emailConfig.finance_emails?.length || 0) +
         (emailConfig.md_emails?.length || 0);
 
-      if (emailConfig.auto_send_on_submit && configuredCount > 0) {
-        const mailRes = await dispatchBuyingStaffEmail(rec, emailConfig);
-        rec = {
-          ...rec,
-          status: mailRes.success ? 'emailed' : 'submitted',
-          email_status: mailRes.success ? 'sent' : 'failed',
-          email_recipients: mailRes.recipients,
-          email_sent_at: mailRes.success ? new Date().toISOString() : undefined,
-          email_error: mailRes.success ? undefined : mailRes.message,
-        };
-      } else {
+      const shouldAutoEmail = Boolean(emailConfig.auto_send_on_submit && configuredCount > 0);
+      if (!shouldAutoEmail) {
         rec = {
           ...rec,
           email_status: 'skipped',
@@ -342,6 +334,37 @@ export const StoreBuyingStaffSection: React.FC<StoreBuyingStaffSectionProps> = (
 
       await saveBuyingStaffRequest(rec);
       setRecords((prev) => [rec, ...prev.filter((x) => x.id !== rec.id)]);
+
+      // 2. Baru kirim email otomatis bila aktif & alamat sudah diatur (non-blocking terhadap penyimpanan)
+      if (shouldAutoEmail) {
+        try {
+          const mailRes = await dispatchBuyingStaffEmail(rec, emailConfig);
+          rec = {
+            ...rec,
+            status: mailRes.success ? 'emailed' : 'submitted',
+            email_status: mailRes.success ? 'sent' : 'failed',
+            email_recipients: mailRes.recipients,
+            email_sent_at: mailRes.success ? new Date().toISOString() : undefined,
+            email_error: mailRes.success ? undefined : mailRes.message,
+            updated_at: new Date().toISOString(),
+          };
+          await saveBuyingStaffRequest(rec);
+          setRecords((prev) => prev.map((x) => (x.id === rec.id ? rec : x)));
+        } catch (mailErr: any) {
+          rec = {
+            ...rec,
+            email_status: 'failed',
+            email_error: mailErr?.message || 'Gagal mengirim email otomatis.',
+            updated_at: new Date().toISOString(),
+          };
+          try {
+            await saveBuyingStaffRequest(rec);
+            setRecords((prev) => prev.map((x) => (x.id === rec.id ? rec : x)));
+          } catch {
+            // Record already saved on step 1
+          }
+        }
+      }
 
       notifyStoreServiceEvent({
         title: `Buying Staff ${rec.request_no} — ${rec.nama_karyawan}`,
@@ -399,6 +422,8 @@ export const StoreBuyingStaffSection: React.FC<StoreBuyingStaffSectionProps> = (
           : mailRes.message,
         mailRes.success ? 'success' : 'warning'
       );
+    } catch (err: any) {
+      onShowToast(err?.message || 'Gagal mengirim email Buying Staff.', 'error');
     } finally {
       setSendingEmailId(null);
     }
@@ -423,10 +448,10 @@ export const StoreBuyingStaffSection: React.FC<StoreBuyingStaffSectionProps> = (
   };
 
   const handleDelete = async (rec: BuyingStaffRecord) => {
-    if (!window.confirm(`Hapus pengajuan Buying Staff ${rec.request_no}?`)) return;
     try {
       await deleteBuyingStaffRequest(rec.id);
       setRecords((prev) => prev.filter((x) => x.id !== rec.id));
+      setConfirmDeleteId(null);
       onShowToast(`Pengajuan ${rec.request_no} dihapus.`, 'info');
     } catch {
       onShowToast('Gagal menghapus pengajuan.', 'error');
@@ -687,57 +712,104 @@ export const StoreBuyingStaffSection: React.FC<StoreBuyingStaffSectionProps> = (
                       </>
                     )}
                     {(userIsAdmin || rec.status === 'submitted') && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(rec)}
-                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
-                        title="Hapus pengajuan"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      confirmDeleteId === rec.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(rec)}
+                            className="h-8 px-2.5 rounded-lg text-[11px] font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer whitespace-nowrap"
+                          >
+                            Hapus?
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="h-8 px-2 rounded-lg text-[11px] font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(rec.id)}
+                          className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                          title="Hapus pengajuan"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
 
-                {/* Items */}
-                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
-                        <th className="py-1.5 pr-3">SKU</th>
-                        <th className="py-1.5 pr-3">Nama Produk</th>
-                        <th className="py-1.5 pr-3 text-center">Size</th>
-                        <th className="py-1.5 pr-3">Sumber Fulfilment</th>
-                        <th className="py-1.5 text-right">Qty</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                      {(rec.items || []).map((it) => (
-                        <tr key={it.id || it.sku}>
-                          <td className="py-1.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                            {it.sku}
-                          </td>
-                          <td className="py-1.5 pr-3 font-medium text-slate-800 dark:text-slate-100">
+                {/* Items: Native Mobile List (< md) + Desktop Table (>= md) */}
+                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                  <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {(rec.items || []).map((it) => (
+                      <div key={it.id || it.sku} className="py-2 flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                             {it.nama_produk}
-                          </td>
-                          <td className="py-1.5 pr-3 text-center text-slate-600 dark:text-slate-300">
-                            {it.size || '-'}
-                          </td>
-                          <td className="py-1.5 pr-3 text-slate-700 dark:text-slate-200 font-medium">
-                            {it.fulfillment}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {it.sku} · Size {it.size || '-'}
+                          </div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                            Sumber: <span className="font-semibold">{it.fulfillment}</span>
                             {isStoreFulfillmentSource(it.fulfillment) && (
-                              <span className="ml-1.5 text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+                              <span className="ml-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400">
                                 (Store)
                               </span>
                             )}
-                          </td>
-                          <td className="py-1.5 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                            {it.qty} pcs
-                          </td>
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
+                          {it.qty} pcs
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
+                          <th className="py-1.5 pr-3">SKU</th>
+                          <th className="py-1.5 pr-3">Nama Produk</th>
+                          <th className="py-1.5 pr-3 text-center">Size</th>
+                          <th className="py-1.5 pr-3">Sumber Fulfilment</th>
+                          <th className="py-1.5 text-right">Qty</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                        {(rec.items || []).map((it) => (
+                          <tr key={it.id || it.sku}>
+                            <td className="py-1.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                              {it.sku}
+                            </td>
+                            <td className="py-1.5 pr-3 font-medium text-slate-800 dark:text-slate-100">
+                              {it.nama_produk}
+                            </td>
+                            <td className="py-1.5 pr-3 text-center text-slate-600 dark:text-slate-300">
+                              {it.size || '-'}
+                            </td>
+                            <td className="py-1.5 pr-3 text-slate-700 dark:text-slate-200 font-medium">
+                              {it.fulfillment}
+                              {isStoreFulfillmentSource(it.fulfillment) && (
+                                <span className="ml-1.5 text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+                                  (Store)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-1.5 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                              {it.qty} pcs
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             );

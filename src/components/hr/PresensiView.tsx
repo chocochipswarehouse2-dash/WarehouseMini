@@ -2261,7 +2261,120 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          {/* MOBILE APP LIST (< md) */}
+          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredLogRecords.length === 0 && !loadingLog ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                Belum ada data log presensi pada filter ini.
+              </div>
+            ) : (
+              filteredLogRecords.slice(0, logVisibleCount).map((r, i) => {
+                const evalRes = evaluatePresensiForAudit(r);
+                const isBolosAudit = evalRes.isBolosTidakAbsenPulang || evalRes.isBolosTidakAbsenDatang;
+                const displayName =
+                  r.nama && r.nama.trim().toLowerCase() !== r.nik.trim().toLowerCase()
+                    ? r.nama
+                    : getUserPersonName(r.nik, r.nama || r.nik);
+
+                return (
+                  <div
+                    key={`m_${r.id || i}`}
+                    className={`px-3.5 py-3 space-y-2 ${isBolosAudit ? 'bg-rose-50/35 dark:bg-rose-950/15' : ''}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{displayName}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 mt-0.5">
+                          <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{r.tanggal}</span>
+                          <span>·</span>
+                          <span className="font-mono">{r.nik}</span>
+                          {r.shift && (
+                            <>
+                              <span>·</span>
+                              <span>{r.shift}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                          isBolosAudit
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
+                            : evalRes.isValidHadir && (r.status === 'Hadir' || r.status === 'Tepat Waktu')
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : evalRes.isValidHadir && r.status === 'Terlambat'
+                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {evalRes.auditStatusLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-xs font-mono tabular-nums">
+                      <div>
+                        <div className="text-[9.5px] font-sans font-bold uppercase text-slate-400">Jam Masuk</div>
+                        <div className="mt-0.5 font-bold">
+                          {evalRes.hasMasuk ? (
+                            <span className="text-emerald-600 dark:text-emerald-400">{r.jam_masuk}</span>
+                          ) : evalRes.isBolosTidakAbsenDatang ? (
+                            <span className="text-[10.5px] font-sans text-rose-600 dark:text-rose-400">Tidak Absen Datang</span>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="border-l border-slate-200/80 dark:border-slate-700/70 pl-2">
+                        <div className="text-[9.5px] font-sans font-bold uppercase text-slate-400">Jam Pulang</div>
+                        <div className="mt-0.5 font-bold">
+                          {evalRes.hasPulang ? (
+                            <span className="text-slate-900 dark:text-white">{r.jam_pulang}</span>
+                          ) : evalRes.isBolosTidakAbsenPulang ? (
+                            <span className="text-[10.5px] font-sans text-rose-600 dark:text-rose-400">Tidak Absen Pulang</span>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(r.catatan || evalRes.isBolosTidakAbsenPulang || userIsAdmin) && (
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 min-w-0 truncate">
+                          {r.catatan || (evalRes.isBolosTidakAbsenPulang && r.status ? `Log awal: ${r.status} (${r.jam_masuk})` : '')}
+                        </div>
+                        {userIsAdmin && (
+                          <div className="inline-flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditPresensi(r)}
+                              disabled={r.id == null}
+                              title="Edit Log Presensi"
+                              className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-indigo-600 dark:text-indigo-400 border border-slate-200 dark:border-slate-700 cursor-pointer disabled:opacity-40"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLogPresensi(r)}
+                              disabled={r.id == null || deletingPresensiId === r.id}
+                              title="Hapus Log Presensi"
+                              className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 cursor-pointer disabled:opacity-40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* DESKTOP TABLE (>= md) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs whitespace-nowrap text-slate-900 dark:text-white">
               <thead className="bg-slate-50 dark:bg-slate-900/50 text-[11px] font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-200 dark:border-slate-800">
                 <tr>

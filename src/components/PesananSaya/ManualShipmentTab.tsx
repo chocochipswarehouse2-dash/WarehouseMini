@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { PageInfoButton } from '../common/PageInfoButton';
+import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import {
   Package, PackageCheck, Search, Plus, Trash2, Send, RefreshCw, Printer, AlertTriangle, AlertCircle, Check, CheckCircle2, FileText, ChevronDown, QrCode, ShoppingBag, X, MapPin, Truck, History, Calendar, User, ArrowLeft, Copy, Clock, MessageCircle, MessageSquare, ExternalLink, Store, FileCheck, Layers, AlertOctagon, RotateCcw, Ban, SendHorizonal, Scissors, Sparkles, Camera, Image as ImageIcon, Upload, Eye, Loader2, Mail, Filter, Cog, Play, CheckSquare, Building2, LayoutGrid, Table, GitFork, ShieldAlert, HelpCircle, ArrowUpDown, MoreHorizontal
 } from 'lucide-react';
@@ -1899,6 +1900,8 @@ _WMS Warehouse System_`;
     setPicStore('');
     setEmailStore('');
     setTransPengirim('');
+    setDeliveryMethod('expedition');
+    setDropStoreTarget('');
     setJasaKirim('');
     setCustomJasaKirim('');
     setIsCustomJasaKirim(false);
@@ -2000,82 +2003,160 @@ _WMS Warehouse System_`;
               <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">Dibuat otomatis oleh sistem</p>
             </div>
 
-            {/* Pilihan Jasa Kirim */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
+            {/* Metode Penyerahan & Jasa Kirim (Terpadu — Anti Pilihan Ganda) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Pilihan Jasa Kirim / Ekspedisi <span className="text-red-500">*</span>
+                  Metode Penyerahan <span className="text-red-500">*</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await loadJasaKirim();
-                    onShowToast('Daftar jasa kirim disinkronkan dari Database', 'info');
-                  }}
-                  disabled={loadingJasaKirim}
-                  className="p-1 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors disabled:opacity-50 flex items-center gap-1 text-[10px] cursor-pointer"
-                  title="Sinkronkan data jasa kirim"
-                >
-                  <RefreshCw className={`w-3 h-3 ${loadingJasaKirim ? 'animate-spin' : ''}`} />
-                  <span>Sync</span>
-                </button>
+                {deliveryMethod === 'expedition' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await loadJasaKirim();
+                      onShowToast('Daftar jasa kirim disinkronkan dari Database', 'info');
+                    }}
+                    disabled={loadingJasaKirim}
+                    className="p-1 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors disabled:opacity-50 flex items-center gap-1 text-[10px] cursor-pointer"
+                    title="Sinkronkan data jasa kirim"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loadingJasaKirim ? 'animate-spin' : ''}`} />
+                    <span>Sync</span>
+                  </button>
+                )}
               </div>
 
-              <div className="space-y-1.5">
-                <select
-                  value={isCustomJasaKirim ? '__custom__' : jasaKirim}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === '__custom__') {
-                      setIsCustomJasaKirim(true);
-                      setJasaKirim(customJasaKirim);
-                    } else {
-                      setIsCustomJasaKirim(false);
-                      setJasaKirim(val);
-                      if (val.includes('Drop ke Store')) {
-                        setDeliveryMethod('drop_store');
-                        const target = userAssignedStore || (pengirim && !pengirim.toLowerCase().includes('gudang') ? pengirim : '') || dropStoreTarget;
-                        if (target) {
-                          setDropStoreTarget(target);
-                          const contact = getStoreContact(target);
+              <MobileExpandingTabs<'expedition' | 'drop_store'>
+                ariaLabel="Metode Penyerahan Pesanan"
+                activeId={deliveryMethod}
+                expandOnMobile={false}
+                fullWidth
+                onChange={(nextMethod) => {
+                  setDeliveryMethod(nextMethod);
+                  if (nextMethod === 'expedition') {
+                    setIsCustomJasaKirim(false);
+                    if (jasaKirim.toLowerCase().includes('drop ke store')) {
+                      setJasaKirim('');
+                    }
+                    if (alamatTujuan.trim().startsWith('[DROP OFF STORE]')) {
+                      setAlamatTujuan('');
+                    }
+                  } else {
+                    setIsCustomJasaKirim(false);
+                    setJasaKirim('Drop ke Store');
+                    const target =
+                      userAssignedStore ||
+                      (pengirim && !pengirim.toLowerCase().includes('gudang') ? pengirim : '') ||
+                      dropStoreTarget;
+                    if (target) {
+                      setDropStoreTarget(target);
+                      const contact = getStoreContact(target);
+                      setAlamatTujuan(
+                        `[DROP OFF STORE]: ${target} - ${contact.alamat_store || 'Outlet Store Chocochips'}`
+                      );
+                      if (contact.no_wa && !telpTujuan) {
+                        setTelpTujuan(contact.no_wa);
+                      }
+                    }
+                  }
+                }}
+                items={[
+                  { id: 'expedition', label: 'Kirim via Ekspedisi', shortLabel: 'Ekspedisi', icon: Truck },
+                  { id: 'drop_store', label: 'Drop ke Store', shortLabel: 'Drop Store', icon: Building2 },
+                ]}
+              />
+
+              {deliveryMethod === 'expedition' ? (
+                <div className="space-y-1.5">
+                  <select
+                    value={isCustomJasaKirim ? '__custom__' : jasaKirim}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__custom__') {
+                        setIsCustomJasaKirim(true);
+                        setJasaKirim(customJasaKirim);
+                      } else {
+                        setIsCustomJasaKirim(false);
+                        setJasaKirim(val);
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white py-2 px-3"
+                    required={!isCustomJasaKirim}
+                  >
+                    <option value="">-- Pilih Jasa Kirim / Ekspedisi --</option>
+                    {jasaKirimList
+                      .filter((jk) => !jk.toLowerCase().includes('drop ke store'))
+                      .map((jk, idx) => (
+                        <option key={idx} value={jk}>
+                          {jk}
+                        </option>
+                      ))}
+                    <option value="__custom__">+ Ketik Jasa Kirim Lainnya (Manual)</option>
+                  </select>
+
+                  {isCustomJasaKirim && (
+                    <input
+                      type="text"
+                      value={customJasaKirim}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomJasaKirim(val);
+                        setJasaKirim(val);
+                      }}
+                      placeholder="Ketik nama ekspedisi manual..."
+                      className="w-full rounded-lg border border-indigo-300 dark:border-indigo-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs px-3 py-1.5 bg-indigo-50/40 dark:bg-indigo-950/40 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
+                      autoFocus
+                      required
+                    />
+                  )}
+                </div>
+              ) : (
+                (() => {
+                  const effectiveStore =
+                    userAssignedStore ||
+                    (pengirim && !pengirim.toLowerCase().includes('gudang') ? pengirim : '');
+                  return effectiveStore ? (
+                    <div className="flex items-center gap-2.5 p-2.5 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg">
+                      <Building2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-amber-950 dark:text-amber-100 truncate">
+                          Drop Off: {effectiveStore}
+                        </div>
+                        <p className="text-[10.5px] text-amber-800/80 dark:text-amber-300/80">
+                          Diambil customer di outlet ini · Alamat toko terisi otomatis
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <select
+                      value={dropStoreTarget}
+                      onChange={(e) => {
+                        const targetStore = e.target.value;
+                        setDropStoreTarget(targetStore);
+                        if (targetStore) {
+                          const contact = getStoreContact(targetStore);
                           setAlamatTujuan(
-                            `[DROP OFF STORE]: ${target} - ${contact.alamat_store || 'Outlet Store Chocochips'}`
+                            `[DROP OFF STORE]: ${targetStore} - ${contact.alamat_store || 'Outlet Store Chocochips'}`
                           );
                           if (contact.no_wa && !telpTujuan) {
                             setTelpTujuan(contact.no_wa);
                           }
+                          setJasaKirim('Drop ke Store');
                         }
-                      }
-                    }
-                  }}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white py-2 px-3"
-                  required={!isCustomJasaKirim}
-                >
-                  <option value="">-- Pilih Jasa Kirim / Ekspedisi --</option>
-                  {jasaKirimList.map((jk, idx) => (
-                    <option key={idx} value={jk}>
-                      {jk}
-                    </option>
-                  ))}
-                  <option value="__custom__">+ Ketik Jasa Kirim Lainnya (Manual)</option>
-                </select>
-
-                {isCustomJasaKirim && (
-                  <input
-                    type="text"
-                    value={customJasaKirim}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setCustomJasaKirim(val);
-                      setJasaKirim(val);
-                    }}
-                    placeholder="Ketik nama ekspedisi manual..."
-                    className="w-full rounded-lg border border-indigo-300 dark:border-indigo-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs px-3 py-1.5 bg-indigo-50/40 dark:bg-indigo-950/40 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
-                    autoFocus
-                    required
-                  />
-                )}
-              </div>
+                      }}
+                      className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg text-slate-900 dark:text-white font-semibold text-xs sm:text-sm shadow-2xs"
+                      required={deliveryMethod === 'drop_store'}
+                    >
+                      <option value="">-- Pilih Outlet / Store Tujuan Drop Off --</option>
+                      {outlets.map((o, idx) => (
+                        <option key={idx} value={o.nama}>
+                          {o.nama}
+                        </option>
+                      ))}
+                    </select>
+                  );
+                })()
+              )}
             </div>
           </div>
 
@@ -2200,142 +2281,20 @@ _WMS Warehouse System_`;
             </div>
           </div>
 
-          {/* Section 2: Data Customer & Opsi Penyerahan */}
+          {/* Section 2: Data Customer & Alamat Tujuan */}
           <div>
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700/80 pb-2 mb-3 flex-wrap gap-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                 <User className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                <span>Data Customer & Opsi Penyerahan</span>
+                <span>Data Customer &amp; Alamat Tujuan</span>
               </h3>
-
-              {/* Toggle Opsi Pengiriman: Ekspedisi vs Drop ke Store Terkait */}
-              <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeliveryMethod('expedition');
-                    if (jasaKirim.startsWith('Drop ke Store')) {
-                      setJasaKirim('');
-                    }
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
-                    deliveryMethod === 'expedition'
-                      ? 'bg-indigo-600 text-white shadow-2xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                >
-                  <Truck className="w-3 h-3" />
-                  <span>Kirim via Ekspedisi</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeliveryMethod('drop_store');
-                    setJasaKirim('Drop ke Store Terkait (Pick Up / Handover Store)');
-                    const target = userAssignedStore || (pengirim && !pengirim.toLowerCase().includes('gudang') ? pengirim : '') || dropStoreTarget;
-                    if (target) {
-                      setDropStoreTarget(target);
-                      const contact = getStoreContact(target);
-                      setAlamatTujuan(
-                        `[DROP OFF STORE]: ${target} - ${contact.alamat_store || 'Outlet Store Chocochips'}`
-                      );
-                      if (contact.no_wa && !telpTujuan) {
-                        setTelpTujuan(contact.no_wa);
-                      }
-                    }
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
-                    deliveryMethod === 'drop_store'
-                      ? 'bg-amber-600 text-white shadow-2xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                  title="Pilih opsi ini jika barang diserahkan/di-drop ke toko terkait untuk diambil customer"
-                >
+              {deliveryMethod === 'drop_store' && (
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 px-2.5 py-0.5 rounded-full">
                   <Building2 className="w-3 h-3" />
-                  <span>Drop ke Store Terkait</span>
-                </button>
-              </div>
+                  <span>Drop ke Store{dropStoreTarget ? `: ${dropStoreTarget}` : ''}</span>
+                </span>
+              )}
             </div>
-
-            {/* Opsi Drop ke Store Terkait Banner & Selection */}
-            {deliveryMethod === 'drop_store' && (
-              <div className="mb-3.5 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 rounded-xl space-y-2.5 animate-in fade-in">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
-                    <Building2 className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>Opsi Penyerahan: Drop Off ke Store Terkait</span>
-                  </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-200 dark:bg-amber-900 text-amber-900 dark:text-amber-100 rounded-full">
-                    Pick Up / Handover Store
-                  </span>
-                </div>
-
-                {(() => {
-                  const effectiveStore = userAssignedStore || (pengirim && !pengirim.toLowerCase().includes('gudang') ? pengirim : '');
-                  return effectiveStore ? (
-                    <div className="flex items-center gap-3 p-2.5 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-xl shadow-2xs">
-                      <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
-                        <Building2 className="w-5 h-5" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-black text-amber-950 dark:text-amber-100">
-                            Store Penyerahan: {effectiveStore}
-                          </span>
-                          <span className="text-[10px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 px-2 py-0.2 rounded-full font-bold">
-                            Otomatis Sesuai Akun Login Store
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          Customer mengambil barang langsung di outlet {effectiveStore}. Alamat toko dan kontak otomatis terisi tanpa perlu dipilih manual.
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-amber-950 dark:text-amber-200 mb-1">
-                        Pilih Store Tujuan Drop Off: *
-                      </label>
-                      <select
-                        value={dropStoreTarget}
-                        onChange={(e) => {
-                          const targetStore = e.target.value;
-                          setDropStoreTarget(targetStore);
-                          if (targetStore) {
-                            const contact = getStoreContact(targetStore);
-                            setAlamatTujuan(
-                              `[DROP OFF STORE]: ${targetStore} - ${contact.alamat_store || 'Outlet Store Chocochips'}`
-                            );
-                            if (contact.no_wa && !telpTujuan) {
-                              setTelpTujuan(contact.no_wa);
-                            }
-                            setJasaKirim('Drop ke Store Terkait (Pick Up / Handover Store)');
-                          }
-                        }}
-                        className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg text-slate-900 dark:text-white font-bold text-xs shadow-2xs"
-                        required={deliveryMethod === 'drop_store'}
-                      >
-                        <option value="">-- Pilih Outlet / Store Tujuan --</option>
-                        {outlets.map((o, idx) => (
-                          <option key={idx} value={o.nama}>
-                            {o.nama}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex items-end">
-                      <p className="text-[11px] text-amber-800 dark:text-amber-300/90 leading-relaxed">
-                        Alamat &amp; ekspedisi pengiriman otomatis disesuaikan ke lokasi outlet store tujuan drop off.
-                      </p>
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-          )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
               <div>
@@ -4496,13 +4455,32 @@ _WMS Warehouse System_`;
     setEmailStore(order.email_store || (order.alteration_repair_data?.pic_store_email) || '');
     setTransPengirim((order.no_transaksi_pengirim || []).join(', '));
     
-    if (jasaKirimList.includes(order.jasa_kirim || '')) {
-      setJasaKirim(order.jasa_kirim || '');
+    const rawJasa = (order.jasa_kirim || '').trim();
+    const rawAlamat = (order.alamat_tujuan || '').trim();
+    const isDropStoreOrder =
+      rawJasa.toLowerCase().includes('drop ke store') ||
+      rawAlamat.startsWith('[DROP OFF STORE]');
+
+    if (isDropStoreOrder) {
+      setDeliveryMethod('drop_store');
+      setJasaKirim('Drop ke Store');
       setIsCustomJasaKirim(false);
+      setCustomJasaKirim('');
+      const dropMatch = rawAlamat.match(/\[DROP OFF STORE\]:\s*([^-\n]+)/i);
+      setDropStoreTarget(dropMatch ? dropMatch[1].trim() : (order.nama_pengirim || ''));
     } else {
-      setJasaKirim('custom');
-      setCustomJasaKirim(order.jasa_kirim || '');
-      setIsCustomJasaKirim(true);
+      setDeliveryMethod('expedition');
+      setDropStoreTarget('');
+      const expeditionOptions = jasaKirimList.filter((jk) => !jk.toLowerCase().includes('drop ke store'));
+      if (!rawJasa || expeditionOptions.includes(rawJasa)) {
+        setJasaKirim(rawJasa);
+        setIsCustomJasaKirim(false);
+        setCustomJasaKirim('');
+      } else {
+        setJasaKirim(rawJasa);
+        setCustomJasaKirim(rawJasa);
+        setIsCustomJasaKirim(true);
+      }
     }
     
     setTujuan(order.nama_tujuan || '');
@@ -6610,87 +6588,59 @@ _WMS Warehouse System_`;
   return (
     <>
     <div className="w-full max-w-full p-0 animate-in fade-in duration-300 print:hidden">
-      {/* Tab Navigation - Responsive 4-tab bar with zero cut-off on mobile and clean inline toolbar on desktop */}
+      {/* Tab Navigation — Unified Capsule MobileExpandingTabs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5 sm:mb-3.5">
-        <div className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-xl shadow-2xs gap-1">
-          <button
-            type="button"
-            id="tab-manual-form"
-            className={`py-2 sm:py-1.5 px-2 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer min-w-0 ${
-              activeTab === 'form'
-                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-            onClick={() => {
+        <MobileExpandingTabs<'form' | 'alteration_repair' | 'rekap' | 'store_services'>
+          ariaLabel="Sub-menu Manual Shipment & Layanan Store"
+          activeId={activeTab}
+          expandOnMobile={false}
+          onChange={(nextTab) => {
+            if (nextTab === 'form') {
               if (editingOrder) resetForm();
               setActiveTab('form');
-            }}
-          >
-            <Package className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="truncate sm:hidden">{editingOrder ? 'Edit' : 'Form'}</span>
-            <span className="hidden sm:inline whitespace-nowrap">{editingOrder ? 'Edit Pesanan' : 'Manual Shipment'}</span>
-          </button>
-
-          <button
-            type="button"
-            id="tab-manual-alteration"
-            className={`py-2 sm:py-1.5 px-2 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer min-w-0 ${
-              activeTab === 'alteration_repair'
-                ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-xs font-bold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-            onClick={() => {
-              setActiveTab('alteration_repair');
-            }}
-          >
-            <Scissors className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-rose-500" />
-            <span className="truncate sm:hidden">Alterasi</span>
-            <span className="hidden sm:inline whitespace-nowrap">Alteration &amp; Repair</span>
-          </button>
-
-          <button
-            type="button"
-            id="tab-manual-rekap"
-            className={`py-2 sm:py-1.5 px-2 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center justify-center gap-1 sm:gap-2 cursor-pointer min-w-0 ${
-              activeTab === 'rekap'
-                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-            onClick={() => {
+            } else if (nextTab === 'rekap') {
               setActiveTab('rekap');
               loadOrders();
-            }}
-          >
-            <History className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="truncate sm:hidden">Rekap</span>
-            <span className="hidden sm:inline whitespace-nowrap">Rekap Pesanan</span>
-            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300 tabular-nums shrink-0">
-              {scopedOrders.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            id="tab-manual-store-services"
-            className={`py-2 sm:py-1.5 px-2 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer min-w-0 ${
-              activeTab === 'store_services'
-                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-            onClick={() => {
+            } else if (nextTab === 'store_services') {
               setHasVisitedStoreServices(true);
               setActiveTab('store_services');
-            }}
-            title="Layanan Store (Tahap Pengembangan Uji Coba): Request Barcode, Cek Surat Jalan, Buying Staff & Request Produk"
-          >
-            <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-indigo-500" />
-            <span className="truncate sm:hidden">Layanan</span>
-            <span className="hidden sm:inline whitespace-nowrap">Layanan Store</span>
-            <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 whitespace-nowrap shrink-0">
-              Uji Coba
-            </span>
-          </button>
-        </div>
+            } else {
+              setActiveTab(nextTab);
+            }
+          }}
+          items={[
+            {
+              id: 'form',
+              label: editingOrder ? 'Edit Pesanan' : 'Manual Shipment',
+              shortLabel: editingOrder ? 'Edit' : 'Form',
+              icon: Package,
+              buttonId: 'tab-manual-form',
+            },
+            {
+              id: 'alteration_repair',
+              label: 'Alteration & Repair',
+              shortLabel: 'Alterasi',
+              icon: Scissors,
+              buttonId: 'tab-manual-alteration',
+            },
+            {
+              id: 'rekap',
+              label: 'Rekap Pesanan',
+              shortLabel: 'Rekap',
+              icon: History,
+              badge: scopedOrders.length,
+              buttonId: 'tab-manual-rekap',
+            },
+            {
+              id: 'store_services',
+              label: 'Layanan Store',
+              shortLabel: 'Layanan',
+              icon: Layers,
+              badge: 'Uji Coba',
+              buttonId: 'tab-manual-store-services',
+            },
+          ]}
+        />
 
         <div className="flex items-center justify-end sm:justify-start gap-1.5 sm:gap-2 flex-wrap">
           {pengirim && (

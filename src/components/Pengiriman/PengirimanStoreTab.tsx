@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { PageInfoButton } from '../common/PageInfoButton';
+import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import {
   Store,
   Calendar,
@@ -1809,112 +1810,54 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
       {/* NAVIGATION TABS: 1. Input | 2. Dispatched | 3. Kirim | 4. Histori    */}
       {/* ==================================================================== */}
       <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#131d31] p-2 sm:p-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 flex-1 min-w-0">
-          {/* 1. Input Barang */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('laporan')}
-            className={`shrink-0 whitespace-nowrap py-2 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer select-none ${
-              activeSubTab === 'laporan'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5 shrink-0" />
-            <span>1. Input Barang</span>
-          </button>
-
-          {/* 1B. Scan Foto Dokumen */}
-          <button
-            type="button"
-            onClick={() => {
-              setHasOpenedScanFoto(true);
-              setActiveSubTab('scan_foto');
+        <div className="flex-1 min-w-0">
+          <MobileExpandingTabs<'laporan' | 'scan_foto' | 'dispatched' | 'kirim' | 'histori'>
+            ariaLabel="Tab Pengiriman Store"
+            activeId={activeSubTab}
+            onChange={(id) => {
+              if (id === 'scan_foto') setHasOpenedScanFoto(true);
+              setActiveSubTab(id);
             }}
-            className={`shrink-0 whitespace-nowrap py-2 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer select-none ${
-              activeSubTab === 'scan_foto'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-            }`}
-          >
-            <Camera className="w-3.5 h-3.5 shrink-0" />
-            <span>Scan Foto Dokumen</span>
-          </button>
-
-          {/* 2. Antrean Dispatched */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('dispatched')}
-            className={`shrink-0 whitespace-nowrap py-2 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer select-none ${
-              activeSubTab === 'dispatched'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5 shrink-0" />
-            <span>2. Dispatched</span>
-            {dispatchedReports.length > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
-                  activeSubTab === 'dispatched'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
-                }`}
-              >
-                {dispatchedReports.length}
-              </span>
-            )}
-          </button>
-
-          {/* 3. Proses Kirim */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('kirim')}
-            className={`shrink-0 whitespace-nowrap py-2 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer select-none ${
-              activeSubTab === 'kirim'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-            }`}
-          >
-            <Send className="w-3.5 h-3.5 shrink-0" />
-            <span>3. Proses Kirim</span>
-            {dispatchedStoresList.length > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
-                  activeSubTab === 'kirim'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300'
-                }`}
-              >
-                {dispatchedStoresList.length} Toko
-              </span>
-            )}
-          </button>
-
-          {/* 4. Histori Kirim */}
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('histori')}
-            className={`shrink-0 whitespace-nowrap py-2 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer select-none ${
-              activeSubTab === 'histori'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>4. Histori Kirim</span>
-            {historiBatches.length > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
-                  activeSubTab === 'histori'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300'
-                }`}
-              >
-                {historiBatches.length}
-              </span>
-            )}
-          </button>
+            expandOnMobile={false}
+            items={[
+              {
+                id: 'laporan',
+                label: '1. Input Barang',
+                shortLabel: '1. Input',
+                icon: FileText,
+              },
+              {
+                id: 'scan_foto',
+                label: 'Scan Foto Dokumen',
+                shortLabel: 'Scan Foto',
+                icon: Camera,
+              },
+              {
+                id: 'dispatched',
+                label: '2. Dispatched',
+                shortLabel: '2. Dispatch',
+                icon: Box,
+                badge: dispatchedReports.length > 0 ? dispatchedReports.length : undefined,
+              },
+              {
+                id: 'kirim',
+                label: '3. Proses Kirim',
+                shortLabel: '3. Kirim',
+                icon: Send,
+                badge:
+                  dispatchedStoresList.length > 0
+                    ? `${dispatchedStoresList.length} Toko`
+                    : undefined,
+              },
+              {
+                id: 'histori',
+                label: '4. Histori Kirim',
+                shortLabel: '4. Histori',
+                icon: Clock,
+                badge: historiBatches.length > 0 ? historiBatches.length : undefined,
+              },
+            ]}
+          />
         </div>
 
         {/* Refresh button (Neutral Outline) */}

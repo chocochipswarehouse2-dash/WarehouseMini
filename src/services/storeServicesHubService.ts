@@ -301,7 +301,38 @@ interface CachedListEnvelope<T> {
 
 const listCacheMap = new Map<string, CachedListEnvelope<any>>();
 const inflightListMap = new Map<string, Promise<any[]>>();
-const missingTableSet = new Set<string>();
+const MISSING_SB_TABLES_LS_KEY = 'wms_store_services_sb_missing_v1';
+const MISSING_SB_TABLES_TTL_MS = 6 * 60 * 60 * 1000; // 6 jam agar tidak spam 404 ke Supabase B
+
+function loadPersistedMissingTables(): Set<string> {
+  const result = new Set<string>();
+  if (typeof window === 'undefined') return result;
+  try {
+    const raw = window.localStorage.getItem(MISSING_SB_TABLES_LS_KEY);
+    if (!raw) return result;
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    const now = Date.now();
+    for (const [tbl, ts] of Object.entries(parsed || {})) {
+      if (typeof ts === 'number' && now - ts < MISSING_SB_TABLES_TTL_MS) {
+        result.add(tbl);
+      }
+    }
+  } catch {}
+  return result;
+}
+
+const missingTableSet = loadPersistedMissingTables();
+
+function markMissingSupabaseBTable(table: string): void {
+  missingTableSet.add(table);
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.localStorage.getItem(MISSING_SB_TABLES_LS_KEY);
+    const parsed: Record<string, number> = raw ? JSON.parse(raw) : {};
+    parsed[table] = Date.now();
+    window.localStorage.setItem(MISSING_SB_TABLES_LS_KEY, JSON.stringify(parsed));
+  } catch {}
+}
 
 function sortByCreatedDesc<T extends { created_at?: string; updated_at?: string }>(rows: T[]): T[] {
   return [...rows].sort((a, b) => {
@@ -409,7 +440,7 @@ async function fetchCollectionRecords<T extends { id: string; created_at?: strin
         return normalized;
       } catch (err) {
         if (isFulfilmentMissingTableError(err)) {
-          missingTableSet.add(spec.table);
+          markMissingSupabaseBTable(spec.table);
         } else {
           console.warn(`[StoreServices] Supabase B ${spec.table} fallback ke system_docs:`, err);
         }
@@ -423,6 +454,23 @@ async function fetchCollectionRecords<T extends { id: string; created_at?: strin
         'updated_at',
         `section_id=eq.${encodeURIComponent(spec.docKey)}`
       );
+      // Jika belum ada dokumen sama sekali di wms_system_docs (totalCount === 0), hemat 1 GET request penuh
+      if (wmDoc && wmDoc.totalCount === 0) {
+        listCacheMap.set(key, {
+          items: [],
+          storageMode: 'system_docs',
+          watermark: '',
+          count: 0,
+          fetchedAt: Date.now(),
+        });
+        await setLocalDbMeta(spec.idbKey, {
+          items: [],
+          watermark: '',
+          count: 0,
+          storageMode: 'system_docs',
+        }).catch(() => {});
+        return [];
+      }
       if (
         !forceRefresh &&
         wmDoc &&
@@ -503,7 +551,7 @@ async function upsertCollectionRecord<T extends { id: string; created_at?: strin
       savedToSupabaseB = true;
     } catch (err) {
       if (isFulfilmentMissingTableError(err)) {
-        missingTableSet.add(spec.table);
+        markMissingSupabaseBTable(spec.table);
       } else {
         console.warn(`[StoreServices] Upsert Supabase B ${spec.table} fallback ke system_docs:`, err);
       }
@@ -511,14 +559,43 @@ async function upsertCollectionRecord<T extends { id: string; created_at?: strin
   }
 
   if (!savedToSupabaseB) {
-    const docs = await getSystemDocs(spec.docKey, true).catch(() => []);
-    const existing = parseJsonArray<T>(docs?.[0]?.content);
+    // Hemat egress: cek watermark (~150B) sebelum baca ulang payload penuh jika cache lokal sudah mutakhir
+    const cached = listCacheMap.get(key) as CachedListEnvelope<T> | undefined;
+    let existing: T[] = [];
+    const wmDoc = await fetchSupabaseWatermark(
+      'wms_system_docs',
+      'updated_at',
+      `section_id=eq.${encodeURIComponent(spec.docKey)}`
+    ).catch(() => null);
+
+    if (wmDoc && wmDoc.totalCount === 0) {
+      existing = [];
+    } else if (
+      cached &&
+      cached.storageMode === 'system_docs' &&
+      wmDoc &&
+      wmDoc.latestMarker &&
+      wmDoc.latestMarker === cached.watermark
+    ) {
+      existing = cached.items;
+    } else {
+      const docs = await getSystemDocs(spec.docKey, true).catch(() => []);
+      existing = parseJsonArray<T>(docs?.[0]?.content);
+    }
+
     const filtered = existing.filter((r) => r.id !== payload.id);
     const nextList = sortByCreatedDesc([payload, ...filtered]).slice(0, MAX_DOC_FALLBACK_RECORDS);
+    const actor = String(
+      (payload as any).created_by_username ||
+        (payload as any).processed_by ||
+        (payload as any).printed_by ||
+        (payload as any).pic_store ||
+        'store_service'
+    ).trim();
     await saveSystemDoc({
       section_id: spec.docKey,
-      title: `Store Services — ${key}`,
       content: JSON.stringify(nextList),
+      updated_by: actor,
       updated_at: nowIso,
     });
     listCacheMap.set(key, {
@@ -579,7 +656,7 @@ async function deleteCollectionRecord<T extends { id: string }>(
       deletedFromSupabaseB = true;
     } catch (err) {
       if (isFulfilmentMissingTableError(err)) {
-        missingTableSet.add(spec.table);
+        markMissingSupabaseBTable(spec.table);
       } else {
         console.warn(`[StoreServices] Delete Supabase B ${spec.table} fallback:`, err);
       }
@@ -587,13 +664,34 @@ async function deleteCollectionRecord<T extends { id: string }>(
   }
 
   if (!deletedFromSupabaseB) {
-    const docs = await getSystemDocs(spec.docKey, true).catch(() => []);
-    const existing = parseJsonArray<T>(docs?.[0]?.content);
+    const cached = listCacheMap.get(key) as CachedListEnvelope<T> | undefined;
+    let existing: T[] = [];
+    const wmDoc = await fetchSupabaseWatermark(
+      'wms_system_docs',
+      'updated_at',
+      `section_id=eq.${encodeURIComponent(spec.docKey)}`
+    ).catch(() => null);
+
+    if (wmDoc && wmDoc.totalCount === 0) {
+      existing = [];
+    } else if (
+      cached &&
+      cached.storageMode === 'system_docs' &&
+      wmDoc &&
+      wmDoc.latestMarker &&
+      wmDoc.latestMarker === cached.watermark
+    ) {
+      existing = cached.items;
+    } else {
+      const docs = await getSystemDocs(spec.docKey, true).catch(() => []);
+      existing = parseJsonArray<T>(docs?.[0]?.content);
+    }
+
     const nextList = existing.filter((r) => r.id !== id);
     await saveSystemDoc({
       section_id: spec.docKey,
-      title: `Store Services — ${key}`,
       content: JSON.stringify(nextList),
+      updated_by: 'store_service',
       updated_at: nowIso,
     });
     listCacheMap.set(key, {
@@ -1140,7 +1238,7 @@ export async function fetchBuyingStaffEmailConfig(forceRefresh = false): Promise
       }
     } catch (err) {
       if (isFulfilmentMissingTableError(err)) {
-        missingTableSet.add(SETTINGS_SPEC.table);
+        markMissingSupabaseBTable(SETTINGS_SPEC.table);
       }
     }
   }
@@ -1151,6 +1249,10 @@ export async function fetchBuyingStaffEmailConfig(forceRefresh = false): Promise
       'updated_at',
       `section_id=eq.${encodeURIComponent(SETTINGS_SPEC.docKey)}`
     );
+    if (wm && wm.totalCount === 0) {
+      emailConfigMemCache = { value: DEFAULT_BUYING_STAFF_EMAIL_CONFIG, fetchedAt: now, watermark: '' };
+      return DEFAULT_BUYING_STAFF_EMAIL_CONFIG;
+    }
     if (!forceRefresh && wm && localSnap && wm.latestMarker && wm.latestMarker === localSnap.watermark) {
       emailConfigMemCache = { value: localSnap.value, fetchedAt: now, watermark: wm.latestMarker };
       return localSnap.value;
@@ -1215,7 +1317,7 @@ export async function saveBuyingStaffEmailConfig(
       savedToB = true;
     } catch (err) {
       if (isFulfilmentMissingTableError(err)) {
-        missingTableSet.add(SETTINGS_SPEC.table);
+        markMissingSupabaseBTable(SETTINGS_SPEC.table);
       }
     }
   }
@@ -1223,8 +1325,8 @@ export async function saveBuyingStaffEmailConfig(
   if (!savedToB) {
     await saveSystemDoc({
       section_id: SETTINGS_SPEC.docKey,
-      title: 'Konfigurasi Email Buying Staff (HRD, Finance, MD)',
       content: JSON.stringify(clean),
+      updated_by: clean.updated_by || 'warehouse',
       updated_at: nowIso,
     });
   }

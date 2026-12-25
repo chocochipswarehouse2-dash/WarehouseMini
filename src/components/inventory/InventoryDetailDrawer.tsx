@@ -913,120 +913,79 @@ export const InventoryDetailDrawer: React.FC<DrawerProps> = ({
                 </div>
               ) : logViewMode === 'TABLE' ? (
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-2xs">
-                  {/* MOBILE INVENTORY-STYLE TABLE (< md): 4 Proportional Columns, Zero Horizontal Scroll */}
-                  <div className="block md:hidden w-full">
-                    <table className="w-full table-fixed border-collapse text-left">
-                      <thead className="sticky top-0 z-10 bg-slate-100/95 dark:bg-[#121824]/95 text-slate-600 dark:text-slate-300 text-[10px] font-extrabold uppercase border-b border-slate-300 dark:border-slate-700">
-                        <tr>
-                          <th className="py-2 pl-2.5 pr-1.5 w-[44%] border-r border-slate-200/90 dark:border-slate-700/80">
-                            Tipe &amp; Invoice
-                          </th>
-                          <th className="py-2 px-1 w-[14%] text-center border-r border-slate-200/90 dark:border-slate-700/80">
-                            Qty
-                          </th>
-                          <th className="py-2 px-1 w-[14%] text-center bg-slate-200/40 dark:bg-slate-800/60 border-r border-slate-200/90 dark:border-slate-700/80">
-                            Stok
-                          </th>
-                          <th className="py-2 pl-1.5 pr-2 w-[28%]">
-                            Lokasi
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200/90 dark:divide-slate-800">
-                        {filteredLogs.map((log, idx) => {
-                          const isPlus = log.type === 'IN' || log.type === 'ADJ_IN';
-                          const isMinus = log.type === 'OUT' || log.type === 'ADJ_OUT';
-                          const isSo = log.type === 'SO';
-                          const resolvedArea = getAreaFromLokasi(log.lokasi || '', log.area);
-                          const isLocAnomaly = resolvedArea === 'Anomali';
-                          const logKey = log.id || `${log.invoice}_${log.sku}_${log.created_at}`;
-                          const stokSaatItu = logStockMap.get(logKey) ?? 0;
-                          const qtyCellBg = isPlus
-                            ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
-                            : isMinus
-                            ? 'bg-rose-50/40 dark:bg-rose-950/20'
-                            : 'bg-indigo-50/35 dark:bg-indigo-950/20';
+                  {/* MOBILE APP LIST (< md): Riwayat Log SKU Native Seluler */}
+                  <div className="block md:hidden w-full divide-y divide-slate-100 dark:divide-slate-800/80 bg-white dark:bg-[#0E1420]">
+                    {filteredLogs.map((log, idx) => {
+                      const isPlus = log.type === 'IN' || log.type === 'ADJ_IN';
+                      const isMinus = log.type === 'OUT' || log.type === 'ADJ_OUT';
+                      const isSo = log.type === 'SO';
+                      const resolvedArea = getAreaFromLokasi(log.lokasi || '', log.area);
+                      const isLocAnomaly = resolvedArea === 'Anomali';
+                      const logKey = log.id || `${log.invoice}_${log.sku}_${log.created_at}`;
+                      const stokSaatItu = logStockMap.get(logKey) ?? 0;
 
-                          return (
-                            <tr
-                              key={log.id || `${log.invoice}_${idx}`}
-                              className="bg-white dark:bg-[#0E1420]"
-                            >
-                              {/* Col 1: Type, Invoice, Time, Operator */}
-                              <td className="py-2 pl-2.5 pr-1.5 align-top border-r border-slate-200/80 dark:border-slate-800">
-                                <div className="space-y-1 min-w-0">
-                                  <div className="flex items-center gap-1 flex-wrap">
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider border font-mono leading-none ${
-                                        log.type === 'IN'
-                                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20'
-                                          : log.type === 'OUT'
-                                          ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20'
-                                          : log.type === 'ADJ_IN'
-                                          ? 'bg-teal-500/10 text-teal-700 dark:text-teal-400 border-teal-500/20'
-                                          : log.type === 'ADJ_OUT'
-                                          ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
-                                          : 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20'
-                                      }`}
-                                    >
-                                      {log.type}
-                                    </span>
-                                    <span className="text-[9.5px] font-mono text-slate-400 tabular-nums">
-                                      {formatDateTime(log.created_at)}
-                                    </span>
-                                  </div>
-
-                                  {log.invoice && log.invoice !== '-' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyInv(log.invoice)}
-                                      className="inline-flex items-center gap-1 max-w-full font-mono text-[10.5px] font-bold text-slate-800 dark:text-slate-100 hover:text-indigo-600 cursor-pointer"
-                                      title="Salin invoice"
-                                    >
-                                      <span className="truncate">{log.invoice}</span>
-                                      {copiedInv === log.invoice ? (
-                                        <Check className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
-                                      ) : (
-                                        <Copy className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                                      )}
-                                    </button>
-                                  )}
-
-                                  {log.operator && (
-                                    <div className="flex items-center gap-1 text-[10px] font-medium text-slate-600 dark:text-slate-300 min-w-0">
-                                      <User className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                                      <span className="truncate">{formatOperatorWithPersonName(log.operator)}</span>
-                                    </div>
-                                  )}
-                                </div>
-                              </td>
-
-                              {/* Col 2: Qty */}
-                              <td
-                                className={`py-2 px-1 align-middle text-center font-mono tabular-nums border-r border-slate-200/80 dark:border-slate-800 ${qtyCellBg}`}
-                              >
+                      return (
+                        <div key={log.id || `${log.invoice}_${idx}`} className="px-3.5 py-3 space-y-2">
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <span
-                                  className={`text-[12.5px] font-black ${
-                                    isPlus
-                                      ? 'text-emerald-700 dark:text-emerald-400'
-                                      : isMinus
-                                      ? 'text-rose-600 dark:text-rose-400'
-                                      : isSo
-                                      ? 'text-blue-600 dark:text-blue-400'
-                                      : 'text-amber-600 dark:text-amber-400'
+                                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-black uppercase tracking-wider border font-mono leading-none ${
+                                    log.type === 'IN'
+                                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20'
+                                      : log.type === 'OUT'
+                                      ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20'
+                                      : log.type === 'ADJ_IN'
+                                      ? 'bg-teal-500/10 text-teal-700 dark:text-teal-400 border-teal-500/20'
+                                      : log.type === 'ADJ_OUT'
+                                      ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
+                                      : 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20'
                                   }`}
                                 >
-                                  {isPlus ? '+' : isMinus ? '-' : ''}
-                                  {Math.abs(Number(log.qty) || 0)}
+                                  {log.type}
                                 </span>
-                              </td>
+                                <span className="text-[10.5px] font-mono text-slate-400 tabular-nums">
+                                  {formatDateTime(log.created_at)}
+                                </span>
+                              </div>
+                              {log.invoice && log.invoice !== '-' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyInv(log.invoice)}
+                                  className="inline-flex items-center gap-1 max-w-full font-mono text-[11.5px] font-bold text-slate-800 dark:text-slate-100 active:text-indigo-600 cursor-pointer"
+                                  title="Salin invoice"
+                                >
+                                  <span className="truncate">{log.invoice}</span>
+                                  {copiedInv === log.invoice ? (
+                                    <Check className="w-3 h-3 text-emerald-500 shrink-0" />
+                                  ) : (
+                                    <Copy className="w-3 h-3 text-slate-400 shrink-0" />
+                                  )}
+                                </button>
+                              )}
+                            </div>
 
-                              {/* Col 3: Stok */}
-                              <td className="py-2 px-1 align-middle text-center font-mono tabular-nums bg-slate-50/60 dark:bg-slate-800/30 border-r border-slate-200/80 dark:border-slate-800">
+                            <div className="text-right shrink-0 font-mono tabular-nums">
+                              <div
+                                className={`text-[14px] font-black leading-none ${
+                                  isPlus
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : isMinus
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : isSo
+                                    ? 'text-blue-600 dark:text-blue-400'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                {isPlus ? '+' : isMinus ? '-' : ''}
+                                {Math.abs(Number(log.qty) || 0)}
+                              </div>
+                              <div className="text-[10px] text-slate-400 mt-1">
+                                Stok{' '}
                                 <span
-                                  className={`text-[12.5px] font-black ${
+                                  className={`font-bold ${
                                     stokSaatItu > 0
-                                      ? 'text-slate-900 dark:text-slate-100'
+                                      ? 'text-slate-800 dark:text-slate-100'
                                       : stokSaatItu === 0
                                       ? 'text-amber-600 dark:text-amber-400'
                                       : 'text-rose-600 dark:text-rose-400'
@@ -1034,62 +993,56 @@ export const InventoryDetailDrawer: React.FC<DrawerProps> = ({
                                 >
                                   {stokSaatItu}
                                 </span>
-                              </td>
+                              </div>
+                            </div>
+                          </div>
 
-                              {/* Col 4: Area + Rak + Actions */}
-                              <td className="py-2 pl-1.5 pr-2 align-middle">
-                                <div className="space-y-1 min-w-0">
-                                  <div>
-                                    {isLocAnomaly ? (
-                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800">
-                                        Anomali
-                                      </span>
-                                    ) : (
-                                      <AreaBadge area={resolvedArea} compact />
-                                    )}
-                                  </div>
-                                  <div className="flex items-center justify-between gap-1">
-                                    <span
-                                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border leading-none truncate ${
-                                        isLocAnomaly
-                                          ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200/90 dark:border-slate-700'
-                                      }`}
-                                    >
-                                      {log.lokasi || '-'}
-                                    </span>
-                                    <div className="inline-flex items-center gap-0.5 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleStartEdit(log);
-                                        }}
-                                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 cursor-pointer"
-                                        title="Edit log"
-                                      >
-                                        <Pencil className="w-3 h-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setDeletingLog(log);
-                                        }}
-                                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                                        title="Hapus log"
-                                      >
-                                        <Trash2 className="w-3 h-3" />
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap text-[11px]">
+                              {isLocAnomaly ? (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[9.5px] font-bold">
+                                  Anomali
+                                </span>
+                              ) : (
+                                <AreaBadge area={resolvedArea} compact />
+                              )}
+                              <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                                {log.lokasi || '-'}
+                              </span>
+                              {log.operator && (
+                                <span className="text-slate-500 dark:text-slate-400 truncate max-w-[120px]">
+                                  · {formatOperatorWithPersonName(log.operator)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleStartEdit(log);
+                                }}
+                                className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 active:scale-95 cursor-pointer"
+                                title="Edit log"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeletingLog(log);
+                                }}
+                                className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 active:scale-95 cursor-pointer"
+                                title="Hapus log"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   {/* DESKTOP INVENTORY-STYLE TABLE (hidden md:block) */}
