@@ -4,6 +4,10 @@
 
 ---
 
+## v4.5.1 — 25 Desember 2026
+- **Pintasan `Riwayat & Naik Gaji` di Form Edit Karyawan (`src/components/hr/KaryawanView.tsx`)**:
+  - Menambahkan tombol pintasan **`Riwayat & Naik Gaji`** langsung di dalam kotak *Gaji, Lembur & Rekening Pembayaran* pada modal **Edit Data Karyawan**, sehingga HR dapat langsung melompat ke tab `Riwayat Gaji` tanpa harus kembali ke tombol Detail (ikon mata).
+
 ## v4.5.0 — 25 Desember 2026
 - **Riwayat Gaji Permanen (Effective-Dated), Lampiran Form Pengajuan & Rincian BBK, serta Aturan Minimal Lembur 30 Menit (`src/services/hrSalaryHistoryService.ts`, `src/components/hr/KaryawanView.tsx`, `src/components/hr/HrRekapView.tsx`, `src/services/hrBbkService.ts`, `src/components/hr/HrBbkExportModal.tsx`, `src/utils/hrValidationUtils.ts`, `src/utils/hrExportUtils.ts`)**:
   - **Riwayat Gaji Permanen**: menambahkan tab **`Riwayat Gaji`** di Detail Karyawan (`KaryawanView`) untuk mencatat kenaikan/penyesuaian gaji bertanggal efektif (Kategori, Gaji Pokok, Tunjangan, Rate Lembur, Catatan, selisih `+/- Rp` & `%`), tersimpan di `wms_system_docs` (`hr_karyawan_salary_history_v1`, khusus role `canViewHrSalary`). Kalkulasi gaji (`HrRekapView`) otomatis membaca tarif gaji efektif periode (`effective_date <= endDate`, di tengah siklus hitung penuh) agar rekap bulan lalu tetap akurat.

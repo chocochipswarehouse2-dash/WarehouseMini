@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.5.0",
-  "versionCode": 40500,
+  "version": "v4.5.1",
+  "versionCode": 40501,
   "buildDate": "25 Desember 2026",
-  "buildHash": "wms-261225-v40500-2037",
-  "releaseTitle": "WMS v4.5.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261225-v40501-2058",
+  "releaseTitle": "WMS v4.5.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Riwayat Gaji Permanen bertanggal efektif (tengah siklus hitung penuh), lampiran Form Pengajuan & Rincian Pembayaran Gaji pada PDF/Excel BBK, serta aturan minimal lembur 30 menit (<20 menit tidak dihitung)."
+    "Tambah tombol pintasan Riwayat & Naik Gaji langsung di dalam modal Edit Data Karyawan."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.5.0",
+    "versionCode": 40500,
+    "buildDate": "25 Desember 2026",
+    "buildHash": "wms-261225-v40500-2037",
+    "releaseTitle": "WMS v4.5.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Riwayat Gaji Permanen bertanggal efektif (tengah siklus hitung penuh), lampiran Form Pengajuan & Rincian Pembayaran Gaji pada PDF/Excel BBK, serta aturan minimal lembur 30 menit (<20 menit tidak dihitung)."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.4.0",
     "versionCode": 40400,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.2.5 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Fix salah taut resi packing lintas pesanan (hapus auto-focus tautan, validasi kurir/resi, & fix deteksi duplikat)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.2.4",
-    "versionCode": 40204,
-    "buildDate": "23 Desember 2026",
-    "buildHash": "wms-261223-v40204-0852",
-    "releaseTitle": "WMS v4.2.4 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Sembunyikan deskripsi alur & panduan AI-slop di seluruh halaman ke tombol info rapi PageInfoButton"
     ],
     "minSupportedVersion": "v2.0.0"
   }
