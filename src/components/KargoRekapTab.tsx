@@ -181,6 +181,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
   const [exportStatus, setExportStatus] = useState<'all' | 'belum_bayar' | 'lunas'>('all');
   const [exportStore, setExportStore] = useState<string>('all');
   const [exportAttachPhotos, setExportAttachPhotos] = useState<boolean>(true);
+  const [exportPhotosPerPage, setExportPhotosPerPage] = useState<1 | 2>(1);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgressText, setExportProgressText] = useState('');
 
@@ -246,9 +247,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
   const [photoRotations, setPhotoRotations] = useState<Record<string, number>>(loadSavedPhotoRotations);
   const [lightboxZoom, setLightboxZoom] = useState<number>(1);
 
-  const rotateCurrentLightboxPhoto = (deltaDeg: number) => {
-    if (!lightboxState) return;
-    const url = lightboxState.record.foto_sj_urls[lightboxState.index];
+  const rotatePhotoUrl = (url: string, deltaDeg: number) => {
     if (!url) return;
     setPhotoRotations((prev) => {
       const current = prev[url] || 0;
@@ -259,6 +258,12 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
       } catch {}
       return nextMap;
     });
+  };
+
+  const rotateCurrentLightboxPhoto = (deltaDeg: number) => {
+    if (!lightboxState) return;
+    const url = lightboxState.record.foto_sj_urls[lightboxState.index];
+    if (url) rotatePhotoUrl(url, deltaDeg);
   };
 
   const vendorConfig = KARGO_VENDOR_CONFIG[activeVendor];
@@ -440,14 +445,26 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
 
   const exportPreviewStats = useMemo(() => {
     const totalAmount = exportTargetRecords.reduce((s, r) => s + (r.total_biaya || 0), 0);
-    const uniquePhotos = new Set<string>();
+    const photoItems: Array<{ url: string; resis: string[] }> = [];
+    const byUrl = new Map<string, { url: string; resis: string[] }>();
     for (const r of exportTargetRecords) {
-      for (const u of r.foto_sj_urls) if (u) uniquePhotos.add(u);
+      for (const u of r.foto_sj_urls) {
+        const clean = String(u || '').trim();
+        if (!clean) continue;
+        const ex = byUrl.get(clean);
+        if (ex) ex.resis.push(r.no_resi || '-');
+        else {
+          const item = { url: clean, resis: [r.no_resi || '-'] };
+          byUrl.set(clean, item);
+          photoItems.push(item);
+        }
+      }
     }
     return {
       count: exportTargetRecords.length,
       totalAmount,
-      photoCount: uniquePhotos.size,
+      photoCount: photoItems.length,
+      photoItems,
     };
   }, [exportTargetRecords]);
 
@@ -477,6 +494,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
         const res = await exportKargoToPdf(exportTargetRecords, activeVendor, {
           periodLabel: label,
           attachPhotos: exportAttachPhotos,
+          photosPerPage: exportPhotosPerPage,
           photoRotations,
           onProgress: (msg) => setExportProgressText(msg),
         });
@@ -2543,24 +2561,104 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                 </div>
               </div>
 
-              {/* Opsi Tempel Foto SJ ke PDF */}
+              {/* Opsi Tempel Foto SJ ke PDF + Tata Letak + Quick Rotate Preview */}
               {exportFormat === 'pdf' && (
-                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={exportAttachPhotos}
-                    onChange={(e) => setExportAttachPhotos(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300 text-indigo-600 cursor-pointer"
-                  />
-                  <div>
-                    <div className="font-bold text-slate-800 dark:text-slate-100">
-                      Tempel Foto SJ langsung ke dalam halaman lampiran PDF
+                <div className="space-y-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={exportAttachPhotos}
+                      onChange={(e) => setExportAttachPhotos(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-indigo-600 cursor-pointer"
+                    />
+                    <div>
+                      <div className="font-bold text-slate-800 dark:text-slate-100">
+                        Tempel Foto SJ langsung ke halaman lampiran PDF
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Bisa langsung putar foto yang miring di pratinjau bawah sebelum unduh PDF.
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      2 foto SJ besar per halaman (otomatis mengikuti sudut rotasi Lightbox &amp; tanpa duplikat foto yang sama).
-                    </div>
-                  </div>
-                </label>
+                  </label>
+
+                  {exportAttachPhotos && (
+                    <>
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setExportPhotosPerPage(1)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                            exportPhotosPerPage === 1
+                              ? 'border-indigo-500 bg-indigo-600 text-white'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          1 Foto / Halaman (Penuh &amp; Rapi)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExportPhotosPerPage(2)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                            exportPhotosPerPage === 2
+                              ? 'border-indigo-500 bg-indigo-600 text-white'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          2 Foto / Halaman (Hemat Kertas)
+                        </button>
+                      </div>
+
+                      {exportPreviewStats.photoItems.length > 0 && (
+                        <div className="pt-1.5 space-y-1.5">
+                          <div className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300">
+                            Cek orientasi foto ({exportPreviewStats.photoItems.length} foto) — klik Putar bila miring:
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-1">
+                            {exportPreviewStats.photoItems.map((p, idx) => {
+                              const deg = photoRotations[p.url] || 0;
+                              return (
+                                <div
+                                  key={p.url}
+                                  className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 flex flex-col gap-1"
+                                >
+                                  <div className="h-24 rounded bg-slate-100 dark:bg-slate-950 flex items-center justify-center overflow-hidden">
+                                    <img
+                                      src={p.url}
+                                      alt={p.resis.join(', ')}
+                                      style={{ transform: `rotate(${deg}deg)` }}
+                                      className="max-w-full max-h-full object-contain transition-transform"
+                                    />
+                                  </div>
+                                  <div className="text-[9.5px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                                    #{idx + 1} {p.resis.join(', ')}
+                                  </div>
+                                  <div className="flex items-center justify-between gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => rotatePhotoUrl(p.url, -90)}
+                                      className="flex-1 inline-flex items-center justify-center gap-0.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                    >
+                                      <RotateCcw className="w-3 h-3" />
+                                      <span>Kiri</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => rotatePhotoUrl(p.url, 90)}
+                                      className="flex-1 inline-flex items-center justify-center gap-0.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                    >
+                                      <RotateCw className="w-3 h-3" />
+                                      <span>Kanan</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
               )}
 
               {/* Ringkasan Preview */}

@@ -733,6 +733,7 @@ async function loadImageUrlAsJpegForPdf(
 export interface KargoPdfExportOptions {
   periodLabel?: string;
   attachPhotos?: boolean;
+  photosPerPage?: 1 | 2;
   photoRotations?: Record<string, number>;
   onProgress?: (msg: string) => void;
 }
@@ -749,6 +750,7 @@ export async function exportKargoToPdf(
     typeof options === 'string' ? { periodLabel: options, attachPhotos: true } : options;
   const periodLabel = opts.periodLabel || 'Semua Periode';
   const attachPhotos = opts.attachPhotos !== false;
+  const photosPerPage: 1 | 2 = opts.photosPerPage === 2 ? 2 : 1;
   const photoRotations = opts.photoRotations || {};
 
   opts.onProgress?.('Menyiapkan dokumen PDF...');
@@ -844,22 +846,7 @@ export async function exportKargoToPdf(
     footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
   });
 
-  // Blok tanda tangan 3 kolom di bawah tabel
-  const finalY = ((doc as any).lastAutoTable?.finalY || 100) + 10;
-  const sigY = finalY > 168 ? (doc.addPage(), 24) : finalY;
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  const sigCols = [
-    { label: 'Diajukan Oleh,', x: 45 },
-    { label: 'Diperiksa Oleh (Finance),', x: 148 },
-    { label: 'Disetujui Oleh,', x: 245 },
-  ];
-  sigCols.forEach((c) => {
-    doc.text(c.label, c.x, sigY, { align: 'center' });
-    doc.line(c.x - 28, sigY + 20, c.x + 28, sigY + 20);
-  });
-
-  // Lampiran Foto SJ langsung di PDF (2 foto besar per halaman Landscape A4, deduplikasi per URL)
+  // Lampiran Foto SJ langsung di PDF (tanpa blok tanda tangan; tata letak rapi & proporsional)
   let attachedPhotos = 0;
   let failedPhotos = 0;
   if (attachPhotos) {
@@ -883,65 +870,54 @@ export async function exportKargoToPdf(
     if (photoGroups.length > 0) {
       const pageW = 297;
       const marginX = 12;
-      const gapX = 6;
-      const cardW = (pageW - marginX * 2 - gapX) / 2; // ~133.5mm
-      const cardY = 24;
-      const cardH = 172;
-      const headerH = 14;
+      const contentW = pageW - marginX * 2; // 273mm
+      const topY = 22;
+      const contentH = 175;
+      const headerH = 13;
 
-      for (let i = 0; i < photoGroups.length; i++) {
-        const slot = i % 2;
-        if (slot === 0) {
-          doc.addPage();
-          doc.setFontSize(11);
-          doc.setFont('helvetica', 'bold');
-          doc.setTextColor(15, 23, 42);
-          doc.text(
-            `LAMPIRAN FOTO SURAT JALAN / RESI — ${cfg.label.toUpperCase()} (${periodLabel})`,
-            marginX,
-            15
-          );
-        }
-
-        const group = photoGroups[i];
-        opts.onProgress?.(`Menempelkan foto SJ ${i + 1}/${photoGroups.length} ke PDF...`);
-
-        const x = marginX + slot * (cardW + gapX);
-        // Card border
+      const drawPhotoCard = (
+        group: { url: string; recs: KargoBillingRecord[] },
+        idx: number,
+        loaded: { dataUrl: string; width: number; height: number } | null,
+        x: number,
+        y: number,
+        w: number,
+        h: number
+      ) => {
         doc.setDrawColor(203, 213, 225);
         doc.setLineWidth(0.3);
-        doc.rect(x, cardY, cardW, cardH);
+        doc.rect(x, y, w, h);
 
-        // Card header background
         doc.setFillColor(241, 245, 249);
-        doc.rect(x, cardY, cardW, headerH, 'F');
+        doc.rect(x, y, w, headerH, 'F');
 
         const resiList = group.recs.map((r) => r.no_resi || '-').join(', ');
         const sumAmount = group.recs.reduce((s, r) => s + (r.total_biaya || 0), 0);
         const stores = Array.from(new Set(group.recs.map((r) => r.store_code).filter(Boolean))).join(', ');
         const dates = Array.from(new Set(group.recs.map((r) => r.tanggal_kirim).filter(Boolean))).join(', ');
+        const maxTitleChars = w > 200 ? 115 : 52;
+        const maxSubChars = w > 200 ? 135 : 72;
 
-        doc.setFontSize(8);
+        doc.setFontSize(8.5);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(15, 23, 42);
         doc.text(
-          `#${i + 1} · Resi: ${resiList.slice(0, 52)}${resiList.length > 52 ? '...' : ''}`,
-          x + 2.5,
-          cardY + 5.5
+          `#${idx + 1} | Resi: ${resiList.slice(0, maxTitleChars)}${resiList.length > maxTitleChars ? '...' : ''}`,
+          x + 3,
+          y + 5.2
         );
-        doc.setFontSize(7.2);
+        doc.setFontSize(7.5);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(71, 85, 105);
-        const subLine = `${dates || '-'}${stores ? ` · ${stores}` : ''} · ${formatRupiahKargo(sumAmount)} · ${
+        const subLine = `${dates || '-'}${stores ? ` | ${stores}` : ''} | ${formatRupiahKargo(sumAmount)} | ${
           group.recs[0]?.penerima || '-'
         }`;
-        doc.text(subLine.slice(0, 74), x + 2.5, cardY + 11);
+        doc.text(subLine.slice(0, maxSubChars), x + 3, y + 10.5);
 
-        const loaded = await loadImageUrlAsJpegForPdf(group.url, photoRotations[group.url] || 0);
-        const imgAreaX = x + 2.5;
-        const imgAreaY = cardY + headerH + 2.5;
-        const imgAreaW = cardW - 5;
-        const imgAreaH = cardH - headerH - 5;
+        const imgAreaX = x + 3;
+        const imgAreaY = y + headerH + 3;
+        const imgAreaW = w - 6;
+        const imgAreaH = h - headerH - 6;
 
         if (loaded) {
           const ratio = Math.min(imgAreaW / loaded.width, imgAreaH / loaded.height);
@@ -953,11 +929,62 @@ export async function exportKargoToPdf(
           attachedPhotos++;
         } else {
           failedPhotos++;
-          doc.setFontSize(8);
+          doc.setFontSize(8.5);
           doc.setTextColor(180, 83, 9);
           doc.text('Foto tidak dapat dimuat otomatis (CORS/koneksi).', x + 4, imgAreaY + 12);
           doc.setTextColor(37, 99, 235);
           doc.textWithLink('Buka Foto SJ di Google Drive', x + 4, imgAreaY + 19, { url: group.url });
+        }
+      };
+
+      const addLampiranPageHeader = () => {
+        doc.addPage();
+        doc.setFontSize(11);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `LAMPIRAN FOTO SURAT JALAN / RESI — ${cfg.label.toUpperCase()} (${periodLabel})`,
+          marginX,
+          14
+        );
+      };
+
+      if (photosPerPage === 1) {
+        for (let i = 0; i < photoGroups.length; i++) {
+          const group = photoGroups[i];
+          opts.onProgress?.(`Menempelkan foto SJ ${i + 1}/${photoGroups.length} ke PDF...`);
+          addLampiranPageHeader();
+          const loaded = await loadImageUrlAsJpegForPdf(group.url, photoRotations[group.url] || 0);
+          drawPhotoCard(group, i, loaded, marginX, topY, contentW, contentH);
+        }
+      } else {
+        for (let i = 0; i < photoGroups.length; i += 2) {
+          const pair = photoGroups.slice(i, i + 2);
+          addLampiranPageHeader();
+          const loadedPair: Array<{ dataUrl: string; width: number; height: number } | null> = [];
+          for (let j = 0; j < pair.length; j++) {
+            opts.onProgress?.(`Menempelkan foto SJ ${i + j + 1}/${photoGroups.length} ke PDF...`);
+            loadedPair.push(
+              await loadImageUrlAsJpegForPdf(pair[j].url, photoRotations[pair[j].url] || 0)
+            );
+          }
+
+          if (pair.length === 1) {
+            drawPhotoCard(pair[0], i, loadedPair[0], marginX, topY, contentW, contentH);
+          } else {
+            const bothLandscape = loadedPair.every((l) => l && l.width >= l.height * 1.15);
+            if (bothLandscape) {
+              const gapY = 5;
+              const rowH = (contentH - gapY) / 2;
+              drawPhotoCard(pair[0], i, loadedPair[0], marginX, topY, contentW, rowH);
+              drawPhotoCard(pair[1], i + 1, loadedPair[1], marginX, topY + rowH + gapY, contentW, rowH);
+            } else {
+              const gapX = 6;
+              const colW = (contentW - gapX) / 2;
+              drawPhotoCard(pair[0], i, loadedPair[0], marginX, topY, colW, contentH);
+              drawPhotoCard(pair[1], i + 1, loadedPair[1], marginX + colW + gapX, topY, colW, contentH);
+            }
+          }
         }
       }
     }

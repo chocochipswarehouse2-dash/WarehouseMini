@@ -4,6 +4,12 @@
 
 ---
 
+## v4.3.4 — 24 Desember 2026
+- **Rapikan PDF Tagihan Kargo (Hapus Blok TTD, Default 1 Foto Penuh/Halaman & Pratinjau Putar Foto di Modal Export) (`src/services/kargoRekapService.ts`, `src/components/KargoRekapTab.tsx`)**:
+  - Menghapus blok tanda tangan 3 kolom (`Diajukan Oleh / Diperiksa Oleh / Disetujui Oleh`) dari PDF Kargo.
+  - Merapikan halaman Lampiran Foto SJ: default **`1 Foto / Halaman (Penuh & Rapi)`** agar setiap foto penuh proporsional tanpa ruang kosong jomplang, plus opsi **`2 Foto / Halaman (Hemat Kertas)`** dengan tata letak adaptif (otomatis susun atas–bawah untuk 2 foto landscape atau kiri–kanan untuk portrait).
+  - Menambahkan pratinjau thumbnail seluruh foto SJ + tombol **`Kiri` / `Kanan` (90°)** langsung di dalam Modal Export PDF agar pengguna bisa meluruskan foto miring sebelum mengunduh PDF.
+
 ## v4.3.3 — 24 Desember 2026
 - **Tempel Foto SJ Langsung di PDF Kargo & Modal Filter Export (`src/services/kargoRekapService.ts`, `src/components/KargoRekapTab.tsx`)**:
   - **Lampiran Foto SJ Langsung di PDF**: `exportKargoToPdf` kini menempelkan foto SJ Google Drive langsung ke halaman lampiran PDF (2 foto besar per halaman Landscape A4, deduplikasi foto yang sama, mengikuti sudut rotasi Lightbox, plus blok tanda tangan 3 kolom & nomor halaman `Halaman X dari Y`).
