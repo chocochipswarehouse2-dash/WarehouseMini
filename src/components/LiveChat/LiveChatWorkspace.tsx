@@ -37,6 +37,8 @@ import {
   BellRing,
   CheckCircle2,
   Loader2,
+  Copy,
+  Table2,
 } from 'lucide-react';
 import { ProductItem, UserSession } from '../../types';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
@@ -68,6 +70,10 @@ import {
   navigateFromChatReference,
   normalizeChatReferenceCode,
 } from '../../utils/orderDeepLink';
+import {
+  parseChatMessageBlocks,
+  type ChatTableBlock,
+} from '../../utils/chatMessageTableParser';
 
 interface LiveChatWorkspaceProps {
   session: UserSession | null;
@@ -205,6 +211,200 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
   const [reminderKurirInput, setReminderKurirInput] = useState<string>('Kurir Internal Toko');
   const [reminderResiInput, setReminderResiInput] = useState<string>('');
   const [submittingReminderMsgId, setSubmittingReminderMsgId] = useState<string | null>(null);
+
+  // 1-click Copy feedback state (table TSV / WhatsApp text / full message)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyText = async (text: string, key: string, successLabel: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Fallback for non-HTTPS or older WebViews
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        onNotify?.('Gagal menyalin teks. Salin manual dari layar.', 'warning');
+        return;
+      }
+    }
+    setCopiedKey(key);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedKey((prev) => (prev === key ? null : prev));
+    }, 1800);
+    onNotify?.(successLabel, 'success');
+  };
+
+  const renderChatTableCard = (block: ChatTableBlock, tableKey: string) => {
+    const tsvKey = `${tableKey}:tsv`;
+    const waKey = `${tableKey}:wa`;
+    const isTsvCopied = copiedKey === tsvKey;
+    const isWaCopied = copiedKey === waKey;
+
+    return (
+      <div
+        key={tableKey}
+        className="my-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 overflow-hidden shadow-2xs select-text"
+      >
+        <div className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Table2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+              {block.title || 'Tabel Data'}
+            </span>
+            <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 shrink-0">
+              {block.rows.length} baris
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleCopyText(
+                  block.tsvText,
+                  tsvKey,
+                  `Tabel (${block.rows.length} baris) disalin — siap tempel ke Excel / Google Sheets.`
+                );
+              }}
+              title="Salin format kolom (TSV) siap tempel ke Excel / Google Sheets"
+              className={`h-6 px-2 rounded-md border text-[10.5px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                isTsvCopied
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {isTsvCopied ? (
+                <>
+                  <Check className="w-3 h-3 shrink-0" />
+                  <span>Tersalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3 shrink-0" />
+                  <span>Salin Tabel</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleCopyText(
+                  block.rawText,
+                  waKey,
+                  'Daftar teks disalin — siap tempel ke WhatsApp.'
+                );
+              }}
+              title="Salin format teks rapi siap kirim ke WhatsApp"
+              className={`h-6 px-2 rounded-md border text-[10.5px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                isWaCopied
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {isWaCopied ? (
+                <>
+                  <Check className="w-3 h-3 shrink-0" />
+                  <span>Tersalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3 shrink-0" />
+                  <span>Salin WA</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto max-h-[320px] overflow-y-auto">
+          <table className="w-full text-[11px] border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800 text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              <tr className="border-b border-slate-200 dark:border-slate-700">
+                {block.headers.map((col, ci) => (
+                  <th
+                    key={`${tableKey}_h_${ci}`}
+                    className={`py-1.5 px-2 whitespace-nowrap ${
+                      col.align === 'center'
+                        ? 'text-center'
+                        : col.align === 'right'
+                        ? 'text-right'
+                        : 'text-left'
+                    }`}
+                  >
+                    {col.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {block.rows.map((row, ri) => (
+                <tr
+                  key={`${tableKey}_r_${ri}`}
+                  className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+                >
+                  {block.headers.map((col, ci) => {
+                    const val = row.cells[ci] ?? '';
+                    const isDiffCol = col.key === 'diff' || col.label.toLowerCase().includes('selisih');
+                    const isNameCol = col.key === 'name' || col.label.toLowerCase().includes('nama');
+                    const isSkuCol = col.key === 'sku';
+                    const toneCls =
+                      isDiffCol && row.tone === 'minus'
+                        ? 'text-rose-600 dark:text-rose-400 font-extrabold'
+                        : isDiffCol && row.tone === 'plus'
+                        ? 'text-amber-700 dark:text-amber-400 font-extrabold'
+                        : isNameCol
+                        ? 'font-semibold text-slate-900 dark:text-slate-100'
+                        : isSkuCol
+                        ? 'font-semibold text-slate-700 dark:text-slate-200'
+                        : 'text-slate-700 dark:text-slate-200';
+                    return (
+                      <td
+                        key={`${tableKey}_c_${ri}_${ci}`}
+                        className={`py-1.5 px-2 align-top ${
+                          col.align === 'center'
+                            ? 'text-center'
+                            : col.align === 'right'
+                            ? 'text-right'
+                            : 'text-left'
+                        } ${col.mono ? 'font-mono tabular-nums whitespace-nowrap' : ''} ${
+                          isNameCol ? 'min-w-[140px]' : 'whitespace-nowrap'
+                        } ${toneCls}`}
+                      >
+                        <div>{val}</div>
+                        {isNameCol && row.subNote && (
+                          <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400 mt-0.5 leading-snug whitespace-normal">
+                            {row.subNote}
+                          </div>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
 
   // Tick every 5 seconds so 5-minute edit/delete countdown badges stay accurate
   const [, setNowTick] = useState(0);
@@ -1644,6 +1844,10 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
                     const otherReaders = (msg.read_by || []).filter(
                       (r) => r.username.toLowerCase() !== msg.sender_username.toLowerCase()
                     );
+                    const cleanBodyText = !msg.is_deleted && msg.text ? stripInternalOrderMetadata(msg.text) : '';
+                    const parsedBody = cleanBodyText ? parseChatMessageBlocks(cleanBodyText) : null;
+                    const msgCopyKey = `msg:${msg.id}`;
+                    const isMsgCopied = copiedKey === msgCopyKey;
 
                     return (
                       <React.Fragment key={msg.id}>
@@ -1657,7 +1861,11 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
 
                         <div className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
                           <div
-                            className={`max-w-[86%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 border transition-all ${
+                            className={`${
+                              parsedBody?.hasTable
+                                ? 'max-w-[96%] sm:max-w-[88%]'
+                                : 'max-w-[86%] sm:max-w-[75%]'
+                            } rounded-2xl px-3.5 py-2.5 border transition-all ${
                               msg.is_deleted
                                 ? 'bg-slate-100/80 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 italic'
                                 : isMine
@@ -2012,10 +2220,21 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
                                   );
                                 })()}
 
-                                {/* Message Text Body */}
-                                {msg.text && (
-                                  <div className="text-xs sm:text-sm whitespace-pre-wrap break-words leading-relaxed">
-                                    {renderMessageTextWithMentions(msg.text, isMine)}
+                                {/* Message Text Body (auto-renders structured lists & pasted TSV/Markdown as copyable tables) */}
+                                {parsedBody && parsedBody.blocks.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    {parsedBody.blocks.map((block, bIdx) =>
+                                      block.type === 'table' ? (
+                                        renderChatTableCard(block, `${msg.id}_tbl_${bIdx}`)
+                                      ) : (
+                                        <div
+                                          key={`${msg.id}_txt_${bIdx}`}
+                                          className="text-xs sm:text-sm whitespace-pre-wrap break-words leading-relaxed"
+                                        >
+                                          {renderMessageTextWithMentions(block.text, isMine)}
+                                        </div>
+                                      )
+                                    )}
                                   </div>
                                 )}
 
@@ -2160,6 +2379,34 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
                                     <Reply className="w-3 h-3" />
                                     <span>Balas</span>
                                   </button>
+
+                                  {/* Copy full message button */}
+                                  {cleanBodyText && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleCopyText(
+                                          cleanBodyText.replace(/\*([^\r\n*]+)\*/g, '$1'),
+                                          msgCopyKey,
+                                          'Pesan berhasil disalin.'
+                                        )
+                                      }
+                                      className="hover:underline flex items-center gap-0.5 cursor-pointer opacity-85 hover:opacity-100 py-1.5 sm:py-0 px-1 sm:px-0"
+                                      title="Salin seluruh isi pesan"
+                                    >
+                                      {isMsgCopied ? (
+                                        <>
+                                          <Check className="w-3 h-3" />
+                                          <span>Tersalin</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>Salin</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
 
                                   {/* Edit & Delete Controls (Strict: <= 5 min AND unread by others) */}
                                   {isMine && modCheck.allowed && (

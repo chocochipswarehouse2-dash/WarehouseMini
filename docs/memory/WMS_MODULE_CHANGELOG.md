@@ -4,6 +4,11 @@
 
 ---
 
+## v4.7.0 — 26 Desember 2026
+- **Tampilan Tabel Otomatis & Salin 1-Klik (Excel/Sheets & WA) di Live Chat (`src/utils/chatMessageTableParser.ts`, `src/components/LiveChat/LiveChatWorkspace.tsx`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)**:
+  - Menambahkan parser client-side `parseChatMessageBlocks` (**0 byte egress**) yang otomatis merender daftar produk operasional terstruktur (Selisih Cek SJ 2-baris maupun legacy 1-baris, Request Barcode, Manual Shipment, SPK Alterasi, Request Produk, Inter-Store) serta tabel Markdown (`| ... |`) & Excel TSV di dalam bubble Live Chat sebagai **kartu tabel rapi kontras tinggi** (`No | SKU | Nama Produk | Size | SJ/Fisik/Selisih` atau `Qty/Sumber/Layanan`).
+  - Setiap kartu tabel dilengkapi tombol 1-klik **`Salin Tabel`** (TSV siap tempel langsung ke Excel / Google Sheets) dan **`Salin WA`** (teks rapi siap kirim ke WhatsApp), serta tombol **`Salin`** di footer setiap pesan. Pesan percakapan biasa tetap tampil sebagai teks normal.
+
 ## v4.6.2 — 26 Desember 2026
 - **Fix Prioritas Lokasi Picking Pesanan: Utamakan Gedung (`Warehouse 1 → Warehouse 2 → Head Office`) Dibanding Qty Terbanyak (`src/services/onlineFulfilmentService.ts`, `src/services/pickingZoneAndAuditService.ts`, `src/services/gasManualShipment.ts`, `src/services/igLiveService.ts`, `src/services/stockReservationService.ts`, `src/services/supabase.ts`, `src/App.tsx`)**:
   - **Root Cause**: Rak `Warehouse` (WH 1, mis. `C008: 9 pcs`) dan `Warehouse 2` (mis. `F045: 11 pcs`) sama-sama memiliki `getPickingPriority === 1`. Enam helper pembangun `primaryLokasi` masih memakai komparator lama `a.priority - b.priority || b.qty - a.qty` sehingga `F045` (`11 pcs`, WH 2) mengalahkan `C008` (`9 pcs`, WH 1) pada tampilan pesanan online, Checklist A4, `online_orders.items[].lokasi`, dan fallback picking lanjutan.

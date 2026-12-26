@@ -53,6 +53,9 @@ Penyimpanan (tabel `wms_system_docs`, key = `section_id` = `doc_key`):
     - Renderer teks Live Chat (`renderMessageTextWithMentions`) wajib merender `*teks tebal*` menjadi `<strong>` (tanpa menampilkan karakter `*` mentah) sekaligus menjaga link URL & `@mention`.
     - `stripInternalOrderMetadata` wajib membersihkan prefix sintetis `[ALTER & REPAIR - ...] ... (Fisik Store|Stok Warehouse)` dan hanya mengekstrak isi `[Notes: ...]` asli agar baris `Catatan` tidak mengulang kode/nama produk mentah.
     - Semua template pesan otomatis (`orderChatNotificationService.ts`, `ManualShipmentTab.tsx`, `StoreBarcodeRequestSection.tsx`, `StoreProductRequestSection.tsx`, `storeServicesHubService.ts`) wajib memakai struktur ringkas tanpa garis putus panjang `────────────` yang patah di layar HP/drawer, tanpa istilah teknis mentah (`Fulfillment: Marketplace` -> `Sumber: Gudang Pusat`), dan rincian produk tersusun rapi 2 baris (`Nama Produk — Size X × Qty` / `SKU: ... · Sumber/Layanan: ...`).
+20. **Render Tabel Otomatis & Salin 1-Klik di Live Chat (`src/utils/chatMessageTableParser.ts`, `v4.7.0`).**
+    - Seluruh daftar produk operasional terstruktur (Selisih Cek SJ 2-baris maupun legacy 1-baris, Request Barcode, Manual Shipment, SPK Alterasi, Inter-Store, Request Produk) serta tabel Markdown (`| ... |`) & Excel TSV yang ditempel di Live Chat wajib dirender otomatis sebagai **kartu tabel HTML kontras tinggi** (`bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100`, aman di dalam balon indigo `isMine`, **0 byte egress**).
+    - Setiap kartu tabel menyediakan tombol **`Salin Tabel`** (format TSV siap tempel ke Excel / Google Sheets) dan **`Salin WA`** (teks bersih siap kirim ke WhatsApp), ditambah tombol **`Salin`** di footer setiap pesan non-terhapus. Daftar percakapan bernomor biasa tanpa penanda `SKU`/`SJ`/tab/pipe dilarang diubah menjadi tabel.
 
 ## 3. Spesifikasi Paritas "Ala WhatsApp" (Android, iPhone, PC)
 

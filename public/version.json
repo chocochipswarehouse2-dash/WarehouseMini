@@ -1,13 +1,13 @@
 {
-  "version": "v4.6.2",
-  "versionCode": 40602,
+  "version": "v4.7.0",
+  "versionCode": 40700,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40602-0838",
-  "releaseTitle": "WMS v4.6.2 — Fix Prioritas Lokasi Picking (Warehouse 1 Dulu Sebelum Warehouse 2)",
+  "buildHash": "wms-261226-v40700-1349",
+  "releaseTitle": "WMS v4.7.0 — Tabel Otomatis & Salin 1-Klik di Live Chat",
   "releaseNotes": [
-    "Seluruh helper primaryLokasi pesanan online, manual/alter, IG Live, delta sync & picking lanjutan kini memakai urutan gedung aktif (Warehouse 1 -> Warehouse 2 -> Head Office) dari sortLocationsByChannelStrategy",
-    "Menghentikan bug komparator lama (priority -> qty terbanyak) yang memilih F045 (11 pcs, WH 2) di atas C008 (9 pcs, WH 1)",
-    "SJ Store tetap mengutamakan Warehouse 2 -> Warehouse 1 sesuai strategi masing-masing kanal"
+    "Daftar produk operasional di Live Chat (Selisih Cek SJ, Request Barcode, Manual Shipment, SPK Alterasi, Request Produk) serta tempelan tabel Excel TSV & Markdown kini otomatis tampil sebagai tabel HTML rapi kontras tinggi",
+    "Tombol 1-klik Salin Tabel (format TSV siap tempel ke Excel / Google Sheets) dan Salin WA pada setiap tabel",
+    "Tombol Salin ditambahkan di footer setiap pesan Live Chat tanpa mengubah pesan biasa"
   ],
   "minSupportedVersion": "v2.0.0"
 }
