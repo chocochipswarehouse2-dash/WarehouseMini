@@ -9,13 +9,20 @@ interface PhysicalScanInputProps {
   products: ProductItem[];
   placeholder?: string;
   footerContent?: React.ReactNode;
+  autoFocus?: boolean;
 }
 
-export const PhysicalScanInput: React.FC<PhysicalScanInputProps> = ({ onScan, products, placeholder, footerContent }) => {
+export const PhysicalScanInput: React.FC<PhysicalScanInputProps> = ({
+  onScan,
+  products,
+  placeholder,
+  footerContent,
+  autoFocus = true,
+}) => {
   const [value, setValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [isFocused, setIsFocused] = useState(true);
+  const [isFocused, setIsFocused] = useState(autoFocus);
 
   // Live search state when local search returns 0 results
   const [liveResults, setLiveResults] = useState<ProductItem[]>([]);
@@ -28,10 +35,10 @@ export const PhysicalScanInput: React.FC<PhysicalScanInputProps> = ({ onScan, pr
 
   useEffect(() => {
     // Keep focus for physical barcode reader on desktop without causing mobile screen jumps
-    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+    if (autoFocus && typeof window !== 'undefined' && window.innerWidth >= 768) {
       inputRef.current?.focus();
     }
-  }, []);
+  }, [autoFocus]);
 
   // Close suggestions when clicking or tapping outside container
   useEffect(() => {
@@ -69,7 +76,7 @@ export const PhysicalScanInput: React.FC<PhysicalScanInputProps> = ({ onScan, pr
     onScan(sku);
     setValue('');
     setIsFocused(false);
-    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+    if (autoFocus && typeof window !== 'undefined' && window.innerWidth >= 768) {
       inputRef.current?.focus();
     }
   };

@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Plus,
@@ -13,19 +13,24 @@ import {
   CheckCircle2,
   ImagePlus,
   Loader2,
-  Search,
   UserPlus,
+  Save,
+  Send,
 } from 'lucide-react';
 import { ProductItem, UserSession } from '../../types';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
-import { rankProductPartialMatches } from '../../utils/sortUtils';
+import { PhysicalScanInput } from '../PhysicalScanInput';
+import { buildProductLookupMap, lookupProductBySku } from '../../utils/productLookup';
 import { uploadImageToGdrive } from '../../services/gdriveUpload';
 import {
   createInternalRequestBatch,
+  CUSTOM_COURIER_OPTION,
   DEFAULT_INTERNAL_COURIERS,
+  findSameModelSizeVariants,
   INTERNAL_REQUEST_CATEGORIES,
   InternalRequestCategory,
   InternalRequestCourierType,
+  InternalRequestHeader,
   InternalRequestItem,
   InternalRequestRecipientInput,
 } from '../../services/internalRequestService';
@@ -40,7 +45,8 @@ interface InternalRequestCreateModalProps {
   onClose: () => void;
   session: UserSession | null;
   productCatalog: ProductItem[];
-  onCreated: (message: string) => void;
+  appendToRequest?: InternalRequestHeader | null;
+  onCreated: (message: string, savedAsDraft: boolean) => void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -52,8 +58,8 @@ function makeEmptyRecipient(): InternalRequestRecipientInput {
     recipient_address: '',
     recipient_city: '',
     maps_url: '',
+    sender_name: '',
     package_notes: '',
-    expect_return: false,
     courier_type: 'expedition',
     courier_name: 'JNE',
     items: [],
@@ -74,6 +80,7 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
   onClose,
   session,
   productCatalog,
+  appendToRequest = null,
   onCreated,
   onShowToast,
 }) => {
@@ -86,12 +93,9 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
   const [recipients, setRecipients] = useState<InternalRequestRecipientInput[]>(() => [
     makeEmptyRecipient(),
   ]);
+  const [customCourierModes, setCustomCourierModes] = useState<Record<number, boolean>>({});
   const [activePickerRecIdx, setActivePickerRecIdx] = useState<number>(0);
   const [itemTab, setItemTab] = useState<'catalog' | 'non_catalog'>('catalog');
-
-  // Master Produk picker — TANPA angka stok (sesuai keputusan final)
-  const [skuSearch, setSkuSearch] = useState('');
-  const deferredSkuSearch = useDeferredValue(skuSearch);
 
   // Non-catalog item inputs
   const [nonCatName, setNonCatName] = useState('');
@@ -110,22 +114,25 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
 
   const [submitting, setSubmitting] = useState(false);
 
-  const matchedProducts = useMemo(() => {
-    if (!isOpen) return [];
-    const q = deferredSkuSearch.trim();
-    if (!q || q.length < 2) return [];
-    return rankProductPartialMatches(
-      q,
-      productCatalog,
-      (p) => ({
-        sku: String(p.k || ''),
-        nama: String(p.n || p.p || p.k || ''),
-        size: String(p.s || ''),
-        kategori: String(p.category || p.c || ''),
-      }),
-      20
-    );
-  }, [isOpen, deferredSkuSearch, productCatalog]);
+  const defaultCourierLabels = useMemo(
+    () => new Set(DEFAULT_INTERNAL_COURIERS.map((c) => c.label)),
+    []
+  );
+
+  const productLookupMap = useMemo(
+    () => (isOpen ? buildProductLookupMap(productCatalog) : new Map<string, ProductItem>()),
+    [isOpen, productCatalog]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (appendToRequest) {
+      setTitle(appendToRequest.title);
+      setCategory(appendToRequest.category);
+      setTargetShipDate(appendToRequest.target_ship_date || '');
+      setNotes(appendToRequest.notes || '');
+    }
+  }, [isOpen, appendToRequest]);
 
   if (!isOpen) return null;
 
@@ -133,32 +140,67 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
     setRecipients((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
   };
 
-  const addCatalogItem = (recIdx: number, product: ProductItem) => {
-    const sku = String(product.k || '').trim().toUpperCase();
-    if (!sku) return;
+  const addCatalogSku = (recIdx: number, rawSku: string) => {
+    const cleanSku = String(rawSku || '').trim().toUpperCase();
+    if (!cleanSku) return;
+
+    const master = lookupProductBySku(cleanSku, productLookupMap);
+    if (!master || !master.found) {
+      onShowToast(
+        `SKU "${cleanSku}" tidak ditemukan di Master Produk. Pilih dari daftar pencarian atau gunakan tab Non-Jualan.`,
+        'warning'
+      );
+      return;
+    }
+
+    const sku = String(master.sku || cleanSku).trim().toUpperCase();
+    const namaProduk = String(master.nama_produk || sku).trim();
+    const size = String(master.size || '-').trim();
+
     setRecipients((prev) =>
       prev.map((r, i) => {
         if (i !== recIdx) return r;
         const existIdx = r.items.findIndex(
-          (it) => it.item_type === 'catalog' && it.sku === sku
+          (it) => it.item_type === 'catalog' && it.sku.toUpperCase() === sku
         );
         if (existIdx >= 0) {
-          const nextItems = r.items.map((it, j) =>
-            j === existIdx ? { ...it, qty: it.qty + 1 } : it
-          );
-          return { ...r, items: nextItems };
+          return {
+            ...r,
+            items: r.items.map((it, j) => (j === existIdx ? { ...it, qty: it.qty + 1 } : it)),
+          };
         }
         const newItem: InternalRequestItem = {
           id: `itm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           item_type: 'catalog',
           sku,
-          nama_produk: String(product.n || product.p || sku).trim(),
-          size: String(product.s || '-').trim(),
+          nama_produk: namaProduk,
+          size,
           qty: 1,
           unit: 'pcs',
           item_status: 'ready',
         };
         return { ...r, items: [...r.items, newItem] };
+      })
+    );
+    onShowToast(`Ditambahkan: ${namaProduk}${size && size !== '-' ? ` (${size})` : ''}`, 'success');
+  };
+
+  const switchItemVariantSize = (
+    recIdx: number,
+    itemId: string,
+    variant: { sku: string; size: string; nama_produk: string }
+  ) => {
+    setRecipients((prev) =>
+      prev.map((r, i) => {
+        if (i !== recIdx) return r;
+        return {
+          ...r,
+          items: r.items.map((it) =>
+            it.id === itemId
+              ? { ...it, sku: variant.sku, size: variant.size, nama_produk: variant.nama_produk }
+              : it
+          ),
+        };
       })
     );
   };
@@ -222,7 +264,7 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
       id: `itm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     }));
     updateRecipient(targetIdx, { items: cloned });
-    onShowToast(`Menyalin ${cloned.length} item dari Penerima #1.`, 'success');
+    onShowToast(`Menyalin ${cloned.length} item dari Penerima #1. Klik size bila perlu menyesuaikan.`, 'success');
   };
 
   const handleExcelFileChange = async (file?: File | null) => {
@@ -233,9 +275,9 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
       const parsed = await parseInternalRequestExcelFile(file, productCatalog);
       setExcelResult(parsed);
       if (parsed.errors.length > 0) {
-        onShowToast(`Ditemukan ${parsed.errors.length} catatan perbaikan pada file Excel.`, 'warning');
+        onShowToast(`Ditemukan ${parsed.errors.length} kesalahan wajib diperbaiki pada file Excel.`, 'warning');
       } else {
-        onShowToast(`Berhasil membaca ${parsed.recipients.length} penerima.`, 'success');
+        onShowToast(`Berhasil membaca ${parsed.recipients.length} penerima. Simpan sebagai Draft lalu lengkapi produk di WMS.`, 'success');
       }
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal membaca file Excel.', 'error');
@@ -250,26 +292,25 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
     setNotes('');
     setTargetShipDate('');
     setRecipients([makeEmptyRecipient()]);
-    setSkuSearch('');
+    setCustomCourierModes({});
     setExcelResult(null);
     setExcelFileName('');
     setActivePickerRecIdx(0);
+    setMode('manual');
     onClose();
   };
 
-  const handleSubmit = async () => {
-    const cleanTitle = title.trim();
+  const handleSubmit = async (saveAsDraft: boolean) => {
+    const cleanTitle = appendToRequest ? appendToRequest.title : title.trim();
     if (!cleanTitle) {
       onShowToast('Judul permintaan wajib diisi.', 'warning');
       return;
     }
 
     const listToSubmit = mode === 'excel' ? excelResult?.recipients || [] : recipients;
-    if (mode === 'excel') {
-      if (!excelResult || excelResult.errors.length > 0) {
-        onShowToast('Perbaiki terlebih dahulu kesalahan pada file Excel sebelum menyimpan.', 'warning');
-        return;
-      }
+    if (mode === 'excel' && (!excelResult || excelResult.errors.length > 0)) {
+      onShowToast('Perbaiki terlebih dahulu kesalahan pada file Excel sebelum menyimpan.', 'warning');
+      return;
     }
 
     if (listToSubmit.length === 0) {
@@ -283,8 +324,15 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
         onShowToast(`Nama penerima #${i + 1} wajib diisi.`, 'warning');
         return;
       }
-      if (!r.items || r.items.length === 0) {
-        onShowToast(`Penerima "${r.recipient_name}" belum memiliki produk.`, 'warning');
+      if (!String(r.courier_name || '').trim()) {
+        onShowToast(`Isi nama jasa kirim untuk "${r.recipient_name}".`, 'warning');
+        return;
+      }
+      if (!saveAsDraft && (!r.items || r.items.length === 0)) {
+        onShowToast(
+          `Penerima "${r.recipient_name}" belum memiliki produk. Simpan sebagai Draft dulu untuk melengkapi produk di WMS.`,
+          'warning'
+        );
         return;
       }
     }
@@ -294,19 +342,22 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
       const res = await createInternalRequestBatch(
         {
           title: cleanTitle,
-          category,
-          target_ship_date: targetShipDate,
-          notes: notes.trim(),
+          category: appendToRequest ? appendToRequest.category : category,
+          target_ship_date: appendToRequest ? appendToRequest.target_ship_date : targetShipDate,
+          notes: appendToRequest ? appendToRequest.notes : notes.trim(),
         },
         listToSubmit,
-        session
+        session,
+        {
+          saveAsDraft,
+          appendToRequestId: appendToRequest?.id,
+        }
       );
-      const fallbackNote = res.usedFallback
-        ? ' (tersimpan sementara di penyimpanan cadangan — jalankan SQL Supabase B untuk tabel penuh)'
-        : '';
-      onCreated(
-        `Permintaan ${res.header.request_no} (${res.shipments.length} penerima) berhasil dikirim ke antrean gudang${fallbackNote}.`
-      );
+      const fallbackNote = res.usedFallback ? ' (penyimpanan cadangan aktif)' : '';
+      const msg = saveAsDraft
+        ? `${res.shipments.length} penerima disimpan ke Draft (${res.header.request_no})${fallbackNote}. Belum masuk antrean Warehouse.`
+        : `${res.shipments.length} penerima (${res.header.request_no}) berhasil dikirim ke Siap Diproses Warehouse${fallbackNote}.`;
+      onCreated(msg, saveAsDraft);
       resetAndClose();
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal menyimpan permintaan.', 'error');
@@ -316,6 +367,8 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
   };
 
   const totalPenerimaPreview = mode === 'excel' ? excelResult?.recipients.length || 0 : recipients.length;
+  const excelCanDirectSubmit =
+    mode === 'excel' && Boolean(excelResult) && excelResult!.recipientsWithoutItems === 0 && excelResult!.recipients.length > 0;
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-0 sm:p-4">
@@ -324,10 +377,12 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
         <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900">
           <div className="min-w-0">
             <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
-              Buat Internal Request
+              {appendToRequest ? `Tambah Penerima ke ${appendToRequest.request_no}` : 'Buat Internal Request'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Satu permintaan dapat berisi banyak penerima, alamat, & campuran produk jualan maupun non-jualan.
+              {appendToRequest
+                ? appendToRequest.title
+                : 'Simpan sebagai Draft dulu untuk persiapan, atau langsung kirim ke antrean Siap Diproses Warehouse.'}
             </p>
           </div>
           <button
@@ -343,63 +398,65 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {/* Header Kampanye */}
-          <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {!appendToRequest && (
+            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block h-5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Judul Permintaan <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Contoh: PR Package Koleksi Raya — 20 KOL"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 items-end">
+                  <div>
+                    <label className="block h-5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Kategori
+                    </label>
+                    <select
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value as InternalRequestCategory)}
+                      className="w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                    >
+                      {INTERNAL_REQUEST_CATEGORIES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block h-5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Target Kirim
+                    </label>
+                    <input
+                      type="date"
+                      value={targetShipDate}
+                      onChange={(e) => setTargetShipDate(e.target.value)}
+                      className="w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Judul Permintaan <span className="text-rose-500">*</span>
+                <label className="block h-5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Catatan Umum (Opsional)
                 </label>
                 <input
                   type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Contoh: PR Package Koleksi Raya — 20 KOL"
-                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Catatan singkat untuk tim gudang..."
+                  className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Kategori
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value as InternalRequestCategory)}
-                    className="w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
-                  >
-                    {INTERNAL_REQUEST_CATEGORIES.map((c) => (
-                      <option key={c.value} value={c.value}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Target Kirim
-                  </label>
-                  <input
-                    type="date"
-                    value={targetShipDate}
-                    onChange={(e) => setTargetShipDate(e.target.value)}
-                    className="w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Catatan Umum (Opsional)
-              </label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Catatan singkat untuk tim gudang..."
-                className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
-              />
-            </div>
-          </div>
+          )}
 
           {/* Mode Tabs */}
           <MobileExpandingTabs
@@ -410,7 +467,7 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
             onChange={(id) => setMode(id as 'manual' | 'excel')}
             items={[
               { id: 'manual', label: 'Form Multi-Penerima', shortLabel: 'Manual', icon: UserPlus },
-              { id: 'excel', label: 'Upload Excel Massal', shortLabel: 'Excel', icon: FileSpreadsheet },
+              { id: 'excel', label: 'Impor Daftar Penerima (Excel)', shortLabel: 'Excel', icon: FileSpreadsheet },
             ]}
           />
 
@@ -419,12 +476,14 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
             <div className="space-y-3">
               {recipients.map((rec, idx) => {
                 const isPickerActive = activePickerRecIdx === idx;
+                const isCustomCourier =
+                  Boolean(customCourierModes[idx]) || !defaultCourierLabels.has(rec.courier_name);
                 return (
                   <div
                     key={idx}
-                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden"
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-visible"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700 rounded-t-xl">
                       <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
                         Penerima #{idx + 1}
                         {rec.recipient_name ? ` — ${rec.recipient_name}` : ''}
@@ -463,9 +522,9 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                     </div>
 
                     <div className="p-3.5 space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                             Nama Penerima <span className="text-rose-500">*</span>
                           </label>
                           <input
@@ -477,7 +536,7 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                             Username Sosmed (Opsional)
                           </label>
                           <input
@@ -489,7 +548,7 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                             No. HP / WhatsApp
                           </label>
                           <input
@@ -502,9 +561,9 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
                         <div className="sm:col-span-2">
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                             Alamat Lengkap
                           </label>
                           <input
@@ -516,19 +575,27 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                             Jasa Kirim
                           </label>
                           <select
-                            value={rec.courier_name}
+                            value={isCustomCourier ? CUSTOM_COURIER_OPTION : rec.courier_name}
                             onChange={(e) => {
-                              const found = DEFAULT_INTERNAL_COURIERS.find(
-                                (c) => c.label === e.target.value
-                              );
-                              updateRecipient(idx, {
-                                courier_name: e.target.value,
-                                courier_type: (found?.type || 'expedition') as InternalRequestCourierType,
-                              });
+                              const val = e.target.value;
+                              if (val === CUSTOM_COURIER_OPTION) {
+                                setCustomCourierModes((prev) => ({ ...prev, [idx]: true }));
+                                updateRecipient(idx, {
+                                  courier_name: defaultCourierLabels.has(rec.courier_name) ? '' : rec.courier_name,
+                                  courier_type: 'expedition',
+                                });
+                              } else {
+                                setCustomCourierModes((prev) => ({ ...prev, [idx]: false }));
+                                const found = DEFAULT_INTERNAL_COURIERS.find((c) => c.label === val);
+                                updateRecipient(idx, {
+                                  courier_name: val,
+                                  courier_type: (found?.type || 'expedition') as InternalRequestCourierType,
+                                });
+                              }
                             }}
                             className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
                           >
@@ -537,119 +604,195 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                                 {c.label}
                               </option>
                             ))}
+                            <option value={CUSTOM_COURIER_OPTION}>Lainnya (Isi Manual)</option>
                           </select>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-center">
+                      {isCustomCourier && (
                         <div>
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                            Nama Jasa Kirim Manual <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={rec.courier_name}
+                            onChange={(e) =>
+                              updateRecipient(idx, {
+                                courier_name: e.target.value,
+                                courier_type: 'expedition',
+                              })
+                            }
+                            placeholder="Contoh: Paxel, Lalamove, Travel, J&T Cargo..."
+                            className="w-full h-9 px-2.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                        <div>
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                            Kota / Kecamatan (Opsional)
+                          </label>
                           <input
                             type="text"
                             value={rec.recipient_city || ''}
                             onChange={(e) => updateRecipient(idx, { recipient_city: e.target.value })}
-                            placeholder="Kota / Kecamatan (opsional)"
+                            placeholder="Contoh: Kemang, Jakarta Selatan"
                             className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
                           />
                         </div>
                         <div>
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                            Link Google Maps (Opsional)
+                          </label>
                           <input
                             type="text"
                             value={rec.maps_url || ''}
                             onChange={(e) => updateRecipient(idx, { maps_url: e.target.value })}
-                            placeholder="Link Google Maps (opsional)"
+                            placeholder="https://maps.google.com/..."
                             className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
                           />
                         </div>
-                        <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(rec.expect_return)}
-                            onChange={(e) => updateRecipient(idx, { expect_return: e.target.checked })}
-                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                          />
-                          Kemungkinan barang kembali
-                        </label>
                       </div>
 
-                      {/* Daftar item terpilih */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                        <div>
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                            Nama Pengirim (Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            value={rec.sender_name || ''}
+                            onChange={(e) => updateRecipient(idx, { sender_name: e.target.value })}
+                            placeholder="Default: Chocochips"
+                            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block h-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                            Catatan Paket / Kartu Ucapan (Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            value={rec.package_notes || ''}
+                            onChange={(e) => updateRecipient(idx, { package_notes: e.target.value })}
+                            placeholder="Contoh: Kartu ucapan 'Happy Raya!' / Jangan dilipat"
+                            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Daftar item terpilih + 1-klik ganti size */}
                       {rec.items.length > 0 && (
                         <div className="space-y-1.5 pt-1">
-                          {rec.items.map((it) => (
-                            <div
-                              key={it.id}
-                              className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                      it.item_type === 'catalog'
-                                        ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
-                                        : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
-                                    }`}
-                                  >
-                                    {it.item_type === 'catalog' ? 'Produk Jualan' : 'Non-Jualan'}
-                                  </span>
-                                  {it.item_type === 'catalog' && (
-                                    <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200">
-                                      {it.sku}
-                                    </span>
-                                  )}
-                                  <span className="text-xs font-medium text-slate-900 dark:text-white truncate">
-                                    {it.nama_produk}
-                                  </span>
-                                  {it.size && it.size !== '-' && (
-                                    <span className="text-[11px] font-mono text-slate-500">
-                                      ({it.size})
-                                    </span>
-                                  )}
+                          {rec.items.map((it) => {
+                            const sizeVariants =
+                              it.item_type === 'catalog'
+                                ? findSameModelSizeVariants(it.sku, productCatalog)
+                                : [];
+                            return (
+                              <div
+                                key={it.id}
+                                className="px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-1.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                          it.item_type === 'catalog'
+                                            ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
+                                            : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                                        }`}
+                                      >
+                                        {it.item_type === 'catalog' ? 'Produk Jualan' : 'Non-Jualan'}
+                                      </span>
+                                      {it.item_type === 'catalog' && (
+                                        <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200">
+                                          {it.sku}
+                                        </span>
+                                      )}
+                                      <span className="text-xs font-medium text-slate-900 dark:text-white truncate">
+                                        {it.nama_produk}
+                                      </span>
+                                      {it.size && it.size !== '-' && (
+                                        <span className="text-[11px] font-mono text-slate-500">
+                                          ({it.size})
+                                        </span>
+                                      )}
+                                    </div>
+                                    {it.photo_url && (
+                                      <a
+                                        href={it.photo_url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-[10px] text-indigo-600 dark:text-indigo-400 underline"
+                                      >
+                                        Lihat foto item
+                                      </a>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={it.qty}
+                                      onChange={(e) => {
+                                        const nextQty = Math.max(1, Math.floor(Number(e.target.value) || 1));
+                                        updateRecipient(idx, {
+                                          items: rec.items.map((x) =>
+                                            x.id === it.id ? { ...x, qty: nextQty } : x
+                                          ),
+                                        });
+                                      }}
+                                      className="w-16 h-7 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-center"
+                                    />
+                                    <span className="text-[11px] text-slate-500">{it.unit || 'pcs'}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateRecipient(idx, {
+                                          items: rec.items.filter((x) => x.id !== it.id),
+                                        })
+                                      }
+                                      className="p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded cursor-pointer"
+                                      title="Hapus item"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
                                 </div>
-                                {it.photo_url && (
-                                  <a
-                                    href={it.photo_url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="text-[10px] text-indigo-600 dark:text-indigo-400 underline"
-                                  >
-                                    Lihat foto item
-                                  </a>
+
+                                {sizeVariants.length > 1 && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="text-[10px] text-slate-500 mr-0.5">Ganti size:</span>
+                                    {sizeVariants.map((v) => {
+                                      const active = v.sku === it.sku;
+                                      return (
+                                        <button
+                                          key={v.sku}
+                                          type="button"
+                                          onClick={() => switchItemVariantSize(idx, it.id, v)}
+                                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border cursor-pointer ${
+                                            active
+                                              ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white'
+                                              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                                          }`}
+                                        >
+                                          {v.size}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
                                 )}
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <input
-                                  type="number"
-                                  min={1}
-                                  value={it.qty}
-                                  onChange={(e) => {
-                                    const nextQty = Math.max(1, Math.floor(Number(e.target.value) || 1));
-                                    updateRecipient(idx, {
-                                      items: rec.items.map((x) =>
-                                        x.id === it.id ? { ...x, qty: nextQty } : x
-                                      ),
-                                    });
-                                  }}
-                                  className="w-16 h-7 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-center"
-                                />
-                                <span className="text-[11px] text-slate-500">{it.unit || 'pcs'}</span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateRecipient(idx, {
-                                      items: rec.items.filter((x) => x.id !== it.id),
-                                    })
-                                  }
-                                  className="p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded cursor-pointer"
-                                  title="Hapus item"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
 
-                      {/* Tambah item panel */}
+                      {/* Panel Input Produk — Memakai PhysicalScanInput terbukti bekerja */}
                       {!isPickerActive ? (
                         <button
                           type="button"
@@ -660,7 +803,7 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                           Tambah Produk / Freegift
                         </button>
                       ) : (
-                        <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/30 dark:bg-indigo-950/20 space-y-2.5">
+                        <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/30 dark:bg-indigo-950/20 space-y-2.5 overflow-visible">
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
@@ -689,51 +832,13 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                           </div>
 
                           {itemTab === 'catalog' ? (
-                            <div className="space-y-2">
-                              <div className="relative">
-                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                                <input
-                                  type="text"
-                                  value={skuSearch}
-                                  onChange={(e) => setSkuSearch(e.target.value)}
-                                  placeholder="Cari nama produk atau SKU (minimal 2 karakter)..."
-                                  className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
-                                />
-                              </div>
-                              {matchedProducts.length > 0 && (
-                                <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-                                  {matchedProducts.map((p) => {
-                                    const skuCode = String(p.k || '').trim();
-                                    const prodName = String(p.n || p.p || skuCode).trim();
-                                    const prodSize = String(p.s || '').trim();
-                                    return (
-                                      <button
-                                        key={skuCode}
-                                        type="button"
-                                        onClick={() => addCatalogItem(idx, p)}
-                                        className="w-full px-3 py-2 text-left hover:bg-indigo-50/70 dark:hover:bg-indigo-900/20 flex items-center justify-between gap-2 cursor-pointer"
-                                      >
-                                        <div className="min-w-0">
-                                          <p className="text-xs font-medium text-slate-900 dark:text-white truncate">
-                                            {prodName}
-                                          </p>
-                                          <p className="text-[11px] font-mono text-slate-500">
-                                            {skuCode} {prodSize && prodSize !== '-' ? `· Size ${prodSize}` : ''}
-                                          </p>
-                                        </div>
-                                        <span className="shrink-0 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-                                          + Tambah
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                              {deferredSkuSearch.trim().length >= 2 && matchedProducts.length === 0 && (
-                                <p className="text-[11px] text-slate-500">
-                                  Produk tidak ditemukan di Master Produk. Untuk freegift/produk luar, gunakan tab &quot;Non-Jualan / Freegift&quot;.
-                                </p>
-                              )}
+                            <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-visible">
+                              <PhysicalScanInput
+                                autoFocus={false}
+                                onScan={(sku) => addCatalogSku(idx, sku)}
+                                products={productCatalog}
+                                placeholder="Ketik nama produk, SKU, atau scan barcode..."
+                              />
                             </div>
                           ) : (
                             <div className="space-y-2">
@@ -815,19 +920,19 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
             </div>
           )}
 
-          {/* MODE 2: UPLOAD EXCEL */}
+          {/* MODE 2: UPLOAD EXCEL DATA PENERIMA & NON-JUALAN (TANPA WAJIB SKU) */}
           {mode === 'excel' && (
             <div className="space-y-3">
               <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-1">
                   <p className="text-sm font-bold text-slate-800 dark:text-white">
-                    Upload Template Excel Multi-Penerima
+                    Impor Data Penerima & Item Non-Jualan (Tanpa SKU)
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    1 baris = 1 item produk per penerima. Baris tanpa SKU otomatis dianggap Non-Jualan (freegift/hamper).
+                    Tidak perlu hafal kode SKU. Unggah daftar nama & alamat (plus freegift opsional), simpan sebagai <strong>Draft</strong>, lalu pilih produk jualan langsung di WMS (bisa diterapkan massal!).
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={downloadInternalRequestExcelTemplate}
@@ -872,13 +977,33 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {excelResult.recipients.length} Penerima
                     </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-900/30 font-semibold text-indigo-800 dark:text-indigo-300">
-                      {excelResult.totalCatalogPcs} pcs Produk Jualan
-                    </span>
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 font-semibold text-amber-800 dark:text-amber-300">
-                      {excelResult.totalNonCatalogPcs} pcs Non-Jualan
-                    </span>
+                    {excelResult.totalNonCatalogPcs > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 font-semibold text-amber-800 dark:text-amber-300">
+                        {excelResult.totalNonCatalogPcs} pcs Non-Jualan
+                      </span>
+                    )}
+                    {excelResult.recipientsWithoutItems > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-sky-100 dark:bg-sky-900/30 font-semibold text-sky-800 dark:text-sky-300">
+                        {excelResult.recipientsWithoutItems} perlu pilih produk di Draft
+                      </span>
+                    )}
                   </div>
+
+                  {excelResult.duplicatePhones.length > 0 && (
+                    <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-200 space-y-1">
+                      <p className="font-bold inline-flex items-center gap-1.5">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        Terdeteksi {excelResult.duplicatePhones.length} No. HP duplikat:
+                      </p>
+                      <ul className="list-disc list-inside text-[11px]">
+                        {excelResult.duplicatePhones.map((d, i) => (
+                          <li key={i}>
+                            <span className="font-mono font-semibold">{d.phone}</span>: {d.names.join(', ')}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                   {excelResult.errors.length > 0 && (
                     <div className="p-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 space-y-1">
@@ -903,7 +1028,7 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                             <th className="px-3 py-2 text-left font-semibold">Penerima</th>
                             <th className="px-3 py-2 text-left font-semibold">Alamat</th>
                             <th className="px-3 py-2 text-left font-semibold">Kurir</th>
-                            <th className="px-3 py-2 text-left font-semibold">Isi Paket</th>
+                            <th className="px-3 py-2 text-left font-semibold">Isi Awal</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -924,7 +1049,13 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
                               </td>
                               <td className="px-3 py-2 whitespace-nowrap">{r.courier_name}</td>
                               <td className="px-3 py-2">
-                                {r.items.map((it) => `${it.qty}x ${it.item_type === 'catalog' ? it.sku : it.nama_produk}`).join(', ')}
+                                {r.items.length > 0 ? (
+                                  r.items.map((it) => `${it.qty}x ${it.item_type === 'catalog' ? it.sku : it.nama_produk}`).join(', ')
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                    Pilih di Draft
+                                  </span>
+                                )}
                               </td>
                             </tr>
                           ))}
@@ -938,28 +1069,43 @@ export const InternalRequestCreateModal: React.FC<InternalRequestCreateModalProp
           )}
         </div>
 
-        {/* Footer */}
+        {/* Footer: Simpan Draft vs Kirim ke Warehouse */}
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900">
           <span className="text-xs text-slate-500 dark:text-slate-400">
             Total: <strong className="text-slate-900 dark:text-white">{totalPenerimaPreview}</strong> penerima
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={resetAndClose}
-              className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               Batal
             </button>
             <button
               type="button"
               disabled={submitting}
-              onClick={handleSubmit}
-              className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+              onClick={() => handleSubmit(true)}
+              className={`h-9 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer ${
+                mode === 'excel' && !excelCanDirectSubmit
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                  : 'border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
             >
-              {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              Kirim Permintaan
+              {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              Simpan Draft
             </button>
+            {(mode === 'manual' || excelCanDirectSubmit) && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleSubmit(false)}
+                className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+              >
+                {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                Kirim ke Warehouse
+              </button>
+            )}
           </div>
         </div>
       </div>

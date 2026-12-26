@@ -108,16 +108,16 @@ Mematuhi aturan ketat **`GEMINI.md` §8B (Isolasi UI Berbasis Role & 0-Byte Egre
 
 ### 4.2 Dua Mode Tampilan (`Tabel` & `Kartu`) & Sub-Tab Status (`MobileExpandingTabs`)
 Mengikuti standar `wms-app-view-consistency` & `wms-table-card-split-views`:
-- **Filter Sub-Tab Status** (`MobileExpandingTabs`):
-  1. `Semua`
-  2. `Baru / Cek Stok` (`submitted` — khusus Warehouse mengecek stok & tarik store)
-  3. `Siap Diproses` (`ready` — siap cetak batch picking & label A6)
-  4. `Sedang Diproses` (`processing` — sedang dipicking/dipacking, + badge perubahan bila ada pengajuan revisi dari Marketing)
-  5. `Menunggu Pickup/Resi` (`ready_pickup` — selesai scan packing; menunggu resi ekspedisi atau pembagian tugas Kurir Internal)
-  6. `Dikirim / Selesai` (`shipped` / `delivered`)
-  7. `Info Retur / Kembali` (`return_flagged` — menampilkan seluruh paket yang ditandai Marketing/Admin akan diretur/dikembalikan atau sedang proses tukar)
+- **Filter Sub-Tab Status** (`MobileExpandingTabs` — diperbarui `v4.10.0` seragam alur Pesanan WMS):
+  1. `Draft` (`draft` — persiapan kolaboratif Marketing, **belum masuk antrean aktif Warehouse**; mendukung `Terapkan Produk` massal, submit parsial, & `Hapus Draft`)
+  2. `Semua` (hanya yang sudah dikirim ke Warehouse)
+  3. `Siap Diproses` (`ready` / legacy `submitted`)
+  4. `Sedang Diproses` (`processing` & `on_hold` `Perlu Konfirmasi` bila stok kosong dari Gudang)
+  5. `Dalam Pengiriman` (`ready_pickup` / `shipped`)
+  6. `Selesai` (`delivered`)
+  7. `Retur / Kembali` (`return_flagged`)
   8. `Batal` (`cancelled`)
-- **Mode Pengelompokan**: Toggle cepat **`Per Penerima (Paket)`** vs **`Per Kampanye (REQ-...)`** (0 byte egress, dikelompokkan di memori).
+- **Mode Pengelompokan**: Toggle cepat **`Per Penerima (Paket)`** vs **`Per Kampanye (REQ-...)`** (lengkap tombol `+ Tambah Penerima` ke `REQ-...` yang sama).
 
 ### 4.3 Input Permintaan Massal (Manual Multi-Penerima & Upload Excel)
 - **Form Manual Multi-Penerima**:

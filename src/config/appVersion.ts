@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.9.1",
-  "versionCode": 40901,
+  "version": "v4.10.0",
+  "versionCode": 41000,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40901-2205",
-  "releaseTitle": "WMS v4.9.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v41000-2238",
+  "releaseTitle": "WMS v4.10.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Hotfix crash blank screen (TDZ circular chunk wms-store-chat vs wms-services pada InternalRequestTab CATEGORY_MAP) dan pencatatan memori crash permanen"
+    "Upgrade Internal Request: pencarian produk PhysicalScanInput, sistem Draft & terapkan produk massal, Excel penerima non-SKU + deteksi duplikat HP, jasa kirim manual, tab standar Dalam Pengiriman, dan alur 2-arah stok kosong"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.9.1",
+    "versionCode": 40901,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v40901-2205",
+    "releaseTitle": "WMS v4.9.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Hotfix crash blank screen (TDZ circular chunk wms-store-chat vs wms-services pada InternalRequestTab CATEGORY_MAP) dan pencatatan memori crash permanen"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.9.0",
     "versionCode": 40900,
@@ -108,17 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Perapihan format seluruh pesan otomatis Live Chat (Manual Shipment, SPK Alterasi, Request Barcode & Layanan Store) menjadi 2 baris per produk tanpa teks teknis/tag berantakan",
       "Stiker thermal PEMBATAS OUTLET kini memisahkan nama Store (auto-fit) dan nomor tiket BRC sehingga tidak lagi terpotong",
       "PDF Bukti Bank Keluar (BBK) A4 Landscape kini menyesuaikan spasi vertikal otomatis agar tabel, keterangan & tanda tangan muat utuh 1 halaman"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.6.0",
-    "versionCode": 40600,
-    "buildDate": "25 Desember 2026",
-    "buildHash": "wms-261225-v40600-2116",
-    "releaseTitle": "WMS v4.6.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Modul Kasbon Karyawan End-to-End (Potong Full 1x atau Cicilan per Periode Gaji), terintegrasi otomatis ke Kalkulasi Gaji, Slip Gaji, Publish Slip, dan BBK Finance."
     ],
     "minSupportedVersion": "v2.0.0"
   }

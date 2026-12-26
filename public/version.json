@@ -1,11 +1,11 @@
 {
-  "version": "v4.9.1",
-  "versionCode": 40901,
+  "version": "v4.10.0",
+  "versionCode": 41000,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40901-2205",
-  "releaseTitle": "WMS v4.9.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v41000-2238",
+  "releaseTitle": "WMS v4.10.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Hotfix crash blank screen (TDZ circular chunk wms-store-chat vs wms-services pada InternalRequestTab CATEGORY_MAP) dan pencatatan memori crash permanen"
+    "Upgrade Internal Request: pencarian produk PhysicalScanInput, sistem Draft & terapkan produk massal, Excel penerima non-SKU + deteksi duplikat HP, jasa kirim manual, tab standar Dalam Pengiriman, dan alur 2-arah stok kosong"
   ],
   "minSupportedVersion": "v2.0.0"
 }

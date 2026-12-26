@@ -45,14 +45,15 @@ export type InternalRequestCategory =
   | 'lainnya';
 
 export type InternalRequestWmsStatus =
-  | 'submitted'      // Baru / Perlu Cek Stok
-  | 'ready'          // Siap Diproses Batch
+  | 'draft'          // Persiapan kolaboratif (belum masuk antrean Warehouse)
+  | 'submitted'      // Legacy alias → tampil di Siap Diproses
+  | 'ready'          // Siap Diproses di antrean Warehouse
   | 'processing'     // Sedang Diproses (Picking / Packing)
-  | 'ready_pickup'   // Menunggu Pickup / Resi
-  | 'shipped'        // Dikirim
-  | 'delivered'      // Diterima / Selesai
-  | 'on_hold'        // Ditahan (mis. menunggu stok/konfirmasi)
-  | 'cancelled';     // Dibatalkan
+  | 'ready_pickup'   // Dalam Pengiriman (sudah packing / menunggu serah)
+  | 'shipped'        // Dalam Pengiriman (sudah dikirim / ada resi)
+  | 'delivered'      // Selesai / Diterima
+  | 'on_hold'        // Perlu Konfirmasi (mis. stok kosong dari Gudang → minta ganti Marketing)
+  | 'cancelled';     // Batal
 
 export type InternalRequestCourierType =
   | 'expedition'
@@ -72,7 +73,7 @@ export interface InternalRequestItem {
   unit?: string;
   photo_url?: string;
   notes?: string;
-  source_warehouse?: string; // 'Warehouse' | 'Marketplace' | dst
+  source_warehouse?: string;
   no_sj_dealpos?: string;
   sj_updated_at?: string;
   sj_updated_by?: string;
@@ -132,7 +133,8 @@ export interface InternalRequestPrintFlags {
   packed_at?: string;
   handover_no?: string;
   _package_notes?: string;
-  _expect_return?: boolean;
+  _sender_name?: string;
+  _stock_issue_note?: string;
 }
 
 export interface InternalRequestPodSummary {
@@ -146,6 +148,7 @@ export interface InternalRequestPodSummary {
 
 export interface InternalRequestSummaryCounts {
   total: number;
+  draft: number;
   submitted: number;
   ready: number;
   processing: number;
@@ -167,7 +170,7 @@ export interface InternalRequestHeader {
   requester_name: string;
   requester_division: string;
   target_ship_date: string;
-  batch_sj_dealpos: Record<string, string>; // e.g. { Warehouse: 'SJ-001', Marketplace: 'SJ-002' }
+  batch_sj_dealpos: Record<string, string>;
   notes: string;
   summary_counts: InternalRequestSummaryCounts;
   status: 'active' | 'completed' | 'cancelled';
@@ -188,8 +191,9 @@ export interface InternalRequestShipment {
   recipient_address: string;
   recipient_city: string;
   maps_url: string;
+  sender_name?: string;
   package_notes?: string;
-  expect_return?: boolean;
+  stock_issue_note?: string;
   courier_type: InternalRequestCourierType;
   courier_name: string;
   tracking_no: string;
@@ -214,8 +218,8 @@ export interface InternalRequestRecipientInput {
   recipient_address?: string;
   recipient_city?: string;
   maps_url?: string;
+  sender_name?: string;
   package_notes?: string;
-  expect_return?: boolean;
   courier_type: InternalRequestCourierType;
   courier_name: string;
   items: InternalRequestItem[];
@@ -260,15 +264,18 @@ export const INTERNAL_REQUEST_STATUS_META: Record<
   InternalRequestWmsStatus,
   { label: string; shortLabel: string; badgeClass: string }
 > = {
-  submitted: { label: 'Baru / Cek Stok', shortLabel: 'Baru', badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
+  draft: { label: 'Draft', shortLabel: 'Draft', badgeClass: 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200' },
+  submitted: { label: 'Siap Diproses', shortLabel: 'Siap', badgeClass: 'bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300' },
   ready: { label: 'Siap Diproses', shortLabel: 'Siap', badgeClass: 'bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300' },
   processing: { label: 'Sedang Diproses', shortLabel: 'Proses', badgeClass: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300' },
-  ready_pickup: { label: 'Menunggu Pickup/Resi', shortLabel: 'Pickup', badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
-  shipped: { label: 'Dikirim', shortLabel: 'Dikirim', badgeClass: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300' },
-  delivered: { label: 'Diterima / Selesai', shortLabel: 'Selesai', badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
-  on_hold: { label: 'Ditahan', shortLabel: 'Tahan', badgeClass: 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300' },
-  cancelled: { label: 'Dibatalkan', shortLabel: 'Batal', badgeClass: 'bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300' },
+  on_hold: { label: 'Perlu Konfirmasi', shortLabel: 'Konfirmasi', badgeClass: 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300' },
+  ready_pickup: { label: 'Dalam Pengiriman', shortLabel: 'Dikirim', badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
+  shipped: { label: 'Dalam Pengiriman', shortLabel: 'Dikirim', badgeClass: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300' },
+  delivered: { label: 'Selesai', shortLabel: 'Selesai', badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
+  cancelled: { label: 'Batal', shortLabel: 'Batal', badgeClass: 'bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-300' },
 };
+
+export const CUSTOM_COURIER_OPTION = '__OTHER__';
 
 export const DEFAULT_INTERNAL_COURIERS: Array<{
   label: string;
@@ -372,6 +379,7 @@ function getActorInfo(session: UserSession | null): { id: string; name: string; 
 export function computeSummaryCounts(shipments: InternalRequestShipment[]): InternalRequestSummaryCounts {
   const c: InternalRequestSummaryCounts = {
     total: 0,
+    draft: 0,
     submitted: 0,
     ready: 0,
     processing: 0,
@@ -396,6 +404,49 @@ export function computeSummaryCounts(shipments: InternalRequestShipment[]): Inte
     }
   }
   return c;
+}
+
+/**
+ * Mencari varian ukuran saudara dari model produk yang sama di Master Produk
+ * agar user dapat mengganti size (XS/S/M/L/XL) dalam 1 klik tanpa mencari ulang.
+ */
+export function findSameModelSizeVariants(
+  sku: string,
+  productCatalog: ProductItem[]
+): Array<{ sku: string; size: string; nama_produk: string }> {
+  const cleanSku = String(sku || '').trim().toUpperCase();
+  if (!cleanSku || cleanSku === 'NON-CATALOG' || !Array.isArray(productCatalog) || productCatalog.length === 0) {
+    return [];
+  }
+  const target = productCatalog.find((p) => String(p.k || '').trim().toUpperCase() === cleanSku);
+  if (!target) return [];
+  const baseName = String(target.p || target.n || '').trim().toLowerCase();
+  if (!baseName) return [];
+
+  const SIZE_ORDER: Record<string, number> = {
+    XXS: 1, XS: 2, S: 3, M: 4, L: 5, XL: 6, XXL: 7, '2XL': 7, '3XL': 8, XXXL: 8, '4XL': 9,
+  };
+
+  const seen = new Set<string>();
+  const siblings: Array<{ sku: string; size: string; nama_produk: string }> = [];
+  for (const p of productCatalog) {
+    const pName = String(p.p || p.n || '').trim().toLowerCase();
+    if (pName !== baseName) continue;
+    const pSku = String(p.k || '').trim().toUpperCase();
+    const pSize = String(p.s || '-').trim();
+    if (!pSku || seen.has(pSku)) continue;
+    seen.add(pSku);
+    siblings.push({ sku: pSku, size: pSize, nama_produk: String(p.p || p.n || pSku).trim() });
+  }
+
+  siblings.sort((a, b) => {
+    const wa = SIZE_ORDER[a.size.toUpperCase()] ?? 50;
+    const wb = SIZE_ORDER[b.size.toUpperCase()] ?? 50;
+    if (wa !== wb) return wa - wb;
+    return a.size.localeCompare(b.size);
+  });
+
+  return siblings.length > 1 ? siblings : [];
 }
 
 function safeParseJson<T>(val: unknown, fallback: T): T {
@@ -430,7 +481,7 @@ function normalizeHeaderRow(row: Record<string, any>): InternalRequestHeader {
 }
 
 function normalizeShipmentRow(row: Record<string, any>): InternalRequestShipment {
-  const printFlags = safeParseJson<Record<string, any>>(row.print_flags, {});
+  const printFlags = safeParseJson<InternalRequestPrintFlags>(row.print_flags, {});
   return {
     id: String(row.id || ''),
     shipment_no: String(row.shipment_no || ''),
@@ -444,8 +495,9 @@ function normalizeShipmentRow(row: Record<string, any>): InternalRequestShipment
     recipient_address: String(row.recipient_address || ''),
     recipient_city: String(row.recipient_city || ''),
     maps_url: String(row.maps_url || ''),
-    package_notes: typeof printFlags._package_notes === 'string' ? printFlags._package_notes : (row.package_notes ? String(row.package_notes) : ''),
-    expect_return: Boolean(printFlags._expect_return ?? row.expect_return ?? false),
+    sender_name: typeof printFlags._sender_name === 'string' ? printFlags._sender_name : '',
+    package_notes: typeof printFlags._package_notes === 'string' ? printFlags._package_notes : '',
+    stock_issue_note: typeof printFlags._stock_issue_note === 'string' ? printFlags._stock_issue_note : '',
     courier_type: (row.courier_type || 'expedition') as InternalRequestCourierType,
     courier_name: String(row.courier_name || ''),
     tracking_no: String(row.tracking_no || ''),
@@ -453,7 +505,7 @@ function normalizeShipmentRow(row: Record<string, any>): InternalRequestShipment
     batch_id: String(row.batch_id || ''),
     daily_seq_no: row.daily_seq_no ?? null,
     daily_seq_date: String(row.daily_seq_date || ''),
-    wms_status: (row.wms_status || 'submitted') as InternalRequestWmsStatus,
+    wms_status: (row.wms_status || 'ready') as InternalRequestWmsStatus,
     pending_change_request: safeParseJson<InternalRequestPendingChange | null>(row.pending_change_request, null),
     return_notice: safeParseJson<InternalRequestReturnNotice | null>(row.return_notice, null),
     print_flags: printFlags,
@@ -484,11 +536,11 @@ function toDbHeaderPayload(h: InternalRequestHeader): Record<string, unknown> {
 }
 
 function toDbShipmentPayload(s: InternalRequestShipment): Record<string, unknown> {
-  // Simpan package_notes & expect_return di dalam print_flags agar 100% cocok dengan skema SQL Supabase B
-  const mergedPrintFlags = {
+  const mergedPrintFlags: InternalRequestPrintFlags = {
     ...(s.print_flags || {}),
     ...(s.package_notes !== undefined ? { _package_notes: s.package_notes } : {}),
-    ...(s.expect_return !== undefined ? { _expect_return: Boolean(s.expect_return) } : {}),
+    ...(s.sender_name !== undefined ? { _sender_name: s.sender_name } : {}),
+    ...(s.stock_issue_note !== undefined ? { _stock_issue_note: s.stock_issue_note } : {}),
   };
   return {
     id: s.id,
@@ -607,7 +659,6 @@ export async function fetchInternalRequestsData(
   const run = async (): Promise<InternalRequestDataset> => {
     const local = await readIdbCache();
 
-    // Watermark Gate (~150B per table)
     const [wmReq, wmShip] = await Promise.all([
       fetchFulfilmentWatermark(TABLE_INTERNAL_REQUESTS, 'updated_at'),
       fetchFulfilmentWatermark(TABLE_INTERNAL_SHIPMENTS, 'updated_at'),
@@ -706,14 +757,14 @@ export async function fetchInternalRequestsData(
 }
 
 // =========================================================================
-// PERSIST HELPERS (SUPABASE B + AUTOMATIC FALLBACK)
+// PERSIST HELPERS
 // =========================================================================
 
 async function upsertHeaderAndShipments(
   headersToSave: InternalRequestHeader[],
   shipmentsToSave: InternalRequestShipment[],
   actorName: string
-): Promise<boolean /* usedFallback */> {
+): Promise<boolean> {
   const cached = await readIdbCache();
   let useFallback = Boolean(cached?.tableMissing);
 
@@ -748,7 +799,6 @@ async function upsertHeaderAndShipments(
     }
   }
 
-  // Perbarui cache lokal secara sinkron
   const current = await readIdbCache();
   const nextReqMap = new Map<string, InternalRequestHeader>();
   for (const r of current?.requests || []) nextReqMap.set(r.id, r);
@@ -789,9 +839,8 @@ function recomputeHeaderSummary(
 ): InternalRequestHeader {
   const rel = allShipments.filter((s) => s.request_id === header.id);
   const counts = computeSummaryCounts(rel);
-  const allDone =
-    counts.total > 0 &&
-    counts.delivered + counts.cancelled === counts.total;
+  const nonDraft = counts.total - counts.draft;
+  const allDone = nonDraft > 0 && counts.draft === 0 && counts.delivered + counts.cancelled === counts.total;
   const allCancelled = counts.total > 0 && counts.cancelled === counts.total;
   return {
     ...header,
@@ -802,13 +851,14 @@ function recomputeHeaderSummary(
 }
 
 // =========================================================================
-// CREATE / UPDATE / WORKFLOW ACTIONS
+// CREATE / DRAFT / APPEND / SUBMIT / DELETE
 // =========================================================================
 
 export async function createInternalRequestBatch(
   headerInput: InternalRequestCreateHeaderInput,
   recipientInputs: InternalRequestRecipientInput[],
-  session: UserSession | null
+  session: UserSession | null,
+  options?: { saveAsDraft?: boolean; appendToRequestId?: string }
 ): Promise<{
   header: InternalRequestHeader;
   shipments: InternalRequestShipment[];
@@ -818,12 +868,38 @@ export async function createInternalRequestBatch(
     throw new Error('Minimal harus ada 1 penerima paket.');
   }
 
+  const saveAsDraft = Boolean(options?.saveAsDraft);
   const actor = getActorInfo(session);
   const nowIso = new Date().toISOString();
   const current = await fetchInternalRequestsData(false);
 
-  const requestNo = generateRequestNo(current.requests.map((r) => r.request_no));
-  const requestId = makeUuidLike('req');
+  let header: InternalRequestHeader;
+  if (options?.appendToRequestId) {
+    const existingHdr = current.requests.find((r) => r.id === options.appendToRequestId);
+    if (!existingHdr) {
+      throw new Error('Kampanye induk tidak ditemukan.');
+    }
+    header = existingHdr;
+  } else {
+    const requestNo = generateRequestNo(current.requests.map((r) => r.request_no));
+    header = {
+      id: makeUuidLike('req'),
+      request_no: requestNo,
+      title: String(headerInput.title || '').trim() || `Permintaan ${headerInput.category}`,
+      category: headerInput.category,
+      requester_id: actor.id,
+      requester_name: actor.name,
+      requester_division: String(session?.divisi || actor.role || 'Marketing'),
+      target_ship_date: String(headerInput.target_ship_date || '').trim(),
+      batch_sj_dealpos: {},
+      notes: String(headerInput.notes || '').trim(),
+      summary_counts: computeSummaryCounts([]),
+      status: 'active',
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+  }
+
   const existingShipNos = new Set(current.shipments.map((s) => s.shipment_no));
   const baseSeq = current.shipments.length + 1;
 
@@ -840,25 +916,30 @@ export async function createInternalRequestBatch(
         item_status: it.item_status || 'ready',
       }));
 
-    if (cleanedItems.length === 0) {
-      throw new Error(`Penerima "${rec.recipient_name}" belum memiliki item produk.`);
+    if (!saveAsDraft && cleanedItems.length === 0) {
+      throw new Error(`Penerima "${rec.recipient_name}" belum memiliki produk. Simpan sebagai Draft dulu bila ingin melengkapi nanti.`);
     }
+
+    const pkgNotes = String(rec.package_notes || '').trim();
+    const senderName = String(rec.sender_name || '').trim();
+    const initialStatus: InternalRequestWmsStatus = saveAsDraft ? 'draft' : 'ready';
 
     return {
       id: makeUuidLike('irq'),
       shipment_no: shipNo,
-      request_id: requestId,
-      request_no: requestNo,
+      request_id: header.id,
+      request_no: header.request_no,
       parent_shipment_id: '',
-      category: headerInput.category,
+      category: header.category,
       recipient_name: String(rec.recipient_name || '').trim(),
       social_handle: String(rec.social_handle || '').trim(),
       recipient_phone: String(rec.recipient_phone || '').trim(),
       recipient_address: String(rec.recipient_address || '').trim(),
       recipient_city: String(rec.recipient_city || '').trim(),
       maps_url: String(rec.maps_url || '').trim(),
-      package_notes: String(rec.package_notes || '').trim(),
-      expect_return: Boolean(rec.expect_return),
+      sender_name: senderName,
+      package_notes: pkgNotes,
+      stock_issue_note: '',
       courier_type: rec.courier_type || 'expedition',
       courier_name: String(rec.courier_name || 'JNE').trim(),
       tracking_no: '',
@@ -866,12 +947,13 @@ export async function createInternalRequestBatch(
       batch_id: '',
       daily_seq_no: null,
       daily_seq_date: '',
-      wms_status: 'submitted',
+      wms_status: initialStatus,
       pending_change_request: null,
       return_notice: null,
       print_flags: {
-        _package_notes: String(rec.package_notes || '').trim(),
-        _expect_return: Boolean(rec.expect_return),
+        _package_notes: pkgNotes,
+        _sender_name: senderName,
+        _stock_issue_note: '',
       },
       pod_summary: null,
       history_logs: [
@@ -879,8 +961,10 @@ export async function createInternalRequestBatch(
           at: nowIso,
           by: actor.name,
           role: actor.role,
-          action: 'created',
-          note: `Permintaan ${requestNo} dibuat (${cleanedItems.length} item).`,
+          action: saveAsDraft ? 'draft_created' : 'created',
+          note: saveAsDraft
+            ? `Disimpan sebagai Draft (${cleanedItems.length} item).`
+            : `Dikirim ke antrean Warehouse (${cleanedItems.length} item).`,
         },
       ],
       created_at: nowIso,
@@ -888,25 +972,187 @@ export async function createInternalRequestBatch(
     };
   });
 
-  const header: InternalRequestHeader = {
-    id: requestId,
-    request_no: requestNo,
-    title: String(headerInput.title || '').trim() || `Permintaan ${headerInput.category}`,
-    category: headerInput.category,
-    requester_id: actor.id,
-    requester_name: actor.name,
-    requester_division: String(session?.divisi || actor.role || 'Marketing'),
-    target_ship_date: String(headerInput.target_ship_date || '').trim(),
-    batch_sj_dealpos: {},
-    notes: String(headerInput.notes || '').trim(),
-    summary_counts: computeSummaryCounts(shipments),
-    status: 'active',
-    created_at: nowIso,
-    updated_at: nowIso,
-  };
+  const allNextShipments = [...current.shipments, ...shipments];
+  const updatedHeader = recomputeHeaderSummary(header, allNextShipments, nowIso);
+  const usedFallback = await upsertHeaderAndShipments([updatedHeader], shipments, actor.name);
+  return { header: updatedHeader, shipments, usedFallback };
+}
 
-  const usedFallback = await upsertHeaderAndShipments([header], shipments, actor.name);
-  return { header, shipments, usedFallback };
+export async function submitDraftShipmentsToWarehouse(
+  shipmentIds: string[],
+  session: UserSession | null
+): Promise<number> {
+  if (!shipmentIds.length) return 0;
+  const targetSet = new Set(shipmentIds);
+  const data = await fetchInternalRequestsData(false);
+  const actor = getActorInfo(session);
+  const nowIso = new Date().toISOString();
+
+  const updatedShipments: InternalRequestShipment[] = [];
+  for (const s of data.shipments) {
+    if (!targetSet.has(s.id) || s.wms_status !== 'draft') continue;
+    if (!s.recipient_name.trim()) {
+      throw new Error(`Paket ${s.shipment_no}: Nama penerima wajib diisi.`);
+    }
+    if (!s.items || s.items.length === 0) {
+      throw new Error(`Paket ${s.shipment_no} (${s.recipient_name}) belum memiliki produk.`);
+    }
+    updatedShipments.push({
+      ...s,
+      wms_status: 'ready',
+      history_logs: [
+        ...(s.history_logs || []),
+        {
+          at: nowIso,
+          by: actor.name,
+          role: actor.role,
+          action: 'submitted_to_warehouse',
+          note: `Draft dikirim ke antrean Warehouse (${s.items.length} item).`,
+        },
+      ],
+      updated_at: nowIso,
+    });
+  }
+
+  if (updatedShipments.length === 0) {
+    throw new Error('Tidak ada paket Draft siap kirim yang dipilih.');
+  }
+
+  const updMap = new Map(updatedShipments.map((s) => [s.id, s]));
+  const allNextShipments = data.shipments.map((s) => updMap.get(s.id) || s);
+  const affectedReqIds = new Set(updatedShipments.map((s) => s.request_id));
+  const updatedHeaders = data.requests
+    .filter((r) => affectedReqIds.has(r.id))
+    .map((r) => recomputeHeaderSummary(r, allNextShipments, nowIso));
+
+  await upsertHeaderAndShipments(updatedHeaders, updatedShipments, actor.name);
+  return updatedShipments.length;
+}
+
+export async function bulkApplyItemToDraftShipments(
+  shipmentIds: string[],
+  itemTemplate: Omit<InternalRequestItem, 'id'>,
+  session: UserSession | null
+): Promise<number> {
+  if (!shipmentIds.length) return 0;
+  const targetSet = new Set(shipmentIds);
+  const data = await fetchInternalRequestsData(false);
+  const actor = getActorInfo(session);
+  const nowIso = new Date().toISOString();
+
+  const updatedShipments: InternalRequestShipment[] = [];
+  for (const s of data.shipments) {
+    if (!targetSet.has(s.id) || s.wms_status !== 'draft') continue;
+    const nextItems = [...(s.items || [])];
+    if (itemTemplate.item_type === 'catalog' && itemTemplate.sku && itemTemplate.sku !== 'NON-CATALOG') {
+      const idx = nextItems.findIndex(
+        (it) => it.item_type === 'catalog' && it.sku.toUpperCase() === itemTemplate.sku.toUpperCase()
+      );
+      if (idx >= 0) {
+        nextItems[idx] = { ...nextItems[idx], qty: nextItems[idx].qty + Math.max(1, itemTemplate.qty) };
+      } else {
+        nextItems.push({ ...itemTemplate, id: makeUuidLike('itm') });
+      }
+    } else {
+      nextItems.push({ ...itemTemplate, id: makeUuidLike('itm') });
+    }
+    updatedShipments.push({
+      ...s,
+      items: nextItems,
+      history_logs: [
+        ...(s.history_logs || []),
+        {
+          at: nowIso,
+          by: actor.name,
+          role: actor.role,
+          action: 'bulk_item_added',
+          note: `Menambahkan ${itemTemplate.qty}x ${itemTemplate.item_type === 'catalog' ? itemTemplate.sku : itemTemplate.nama_produk}.`,
+        },
+      ],
+      updated_at: nowIso,
+    });
+  }
+
+  if (updatedShipments.length === 0) return 0;
+  await upsertHeaderAndShipments([], updatedShipments, actor.name);
+  return updatedShipments.length;
+}
+
+export async function deleteDraftShipments(
+  shipmentIds: string[],
+  session: UserSession | null
+): Promise<number> {
+  if (!shipmentIds.length) return 0;
+  const targetSet = new Set(shipmentIds);
+  const data = await fetchInternalRequestsData(false);
+  const toDelete = data.shipments.filter((s) => targetSet.has(s.id) && s.wms_status === 'draft');
+  if (toDelete.length === 0) return 0;
+
+  const delIds = new Set(toDelete.map((s) => s.id));
+  const actor = getActorInfo(session);
+  const cached = await readIdbCache();
+  const useFallback = Boolean(cached?.tableMissing);
+  const nowIso = new Date().toISOString();
+
+  if (!useFallback) {
+    try {
+      const idList = Array.from(delIds).map((id) => encodeURIComponent(id)).join(',');
+      await fulfilmentSupabaseFetch(
+        TABLE_INTERNAL_SHIPMENTS,
+        'DELETE',
+        undefined,
+        `id=in.(${idList})`
+      );
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+    }
+  }
+
+  const remainingShipments = data.shipments.filter((s) => !delIds.has(s.id));
+  const remainingCountByReq = new Map<string, number>();
+  for (const s of remainingShipments) {
+    remainingCountByReq.set(s.request_id, (remainingCountByReq.get(s.request_id) || 0) + 1);
+  }
+  const affectedReqIds = new Set(toDelete.map((s) => s.request_id));
+  const emptyReqIds = new Set<string>();
+  const remainingRequests: InternalRequestHeader[] = [];
+  for (const r of data.requests) {
+    if (affectedReqIds.has(r.id) && (remainingCountByReq.get(r.id) || 0) === 0) {
+      emptyReqIds.add(r.id);
+    } else if (affectedReqIds.has(r.id)) {
+      remainingRequests.push(recomputeHeaderSummary(r, remainingShipments, nowIso));
+    } else {
+      remainingRequests.push(r);
+    }
+  }
+
+  if (!useFallback && emptyReqIds.size > 0) {
+    try {
+      const reqIdList = Array.from(emptyReqIds).map((id) => encodeURIComponent(id)).join(',');
+      await fulfilmentSupabaseFetch(
+        TABLE_INTERNAL_REQUESTS,
+        'DELETE',
+        undefined,
+        `id=in.(${reqIdList})`
+      );
+    } catch {}
+  }
+
+  if (useFallback) {
+    await saveFallbackDocs(remainingRequests, remainingShipments, actor.name);
+  }
+
+  await persistIdbCache({
+    requests: remainingRequests,
+    shipments: remainingShipments,
+    watermarkReq: '',
+    watermarkShip: '',
+    ts: Date.now(),
+    tableMissing: useFallback,
+  });
+
+  emitInternalRequestsUpdated();
+  return toDelete.length;
 }
 
 export async function updateInternalRequestShipment(
@@ -920,8 +1166,9 @@ export async function updateInternalRequestShipment(
       | 'recipient_address'
       | 'recipient_city'
       | 'maps_url'
+      | 'sender_name'
       | 'package_notes'
-      | 'expect_return'
+      | 'stock_issue_note'
       | 'courier_type'
       | 'courier_name'
       | 'items'
@@ -938,8 +1185,14 @@ export async function updateInternalRequestShipment(
   const existing = data.shipments.find((s) => s.id === shipmentId);
   if (!existing) throw new Error('Paket Internal Request tidak ditemukan.');
 
-  // Lock Rule: Role Marketing hanya boleh edit langsung saat status masih 'submitted' (belum masuk batch picking)
-  if (isMarketingOnlySession(session) && existing.wms_status !== 'submitted') {
+  // Lock Rule: Marketing bebas edit selama di Draft / Siap Diproses / Perlu Konfirmasi; terkunci setelah Sedang Diproses
+  const editableStatusesForMarketing = new Set<InternalRequestWmsStatus>([
+    'draft',
+    'submitted',
+    'ready',
+    'on_hold',
+  ]);
+  if (isMarketingOnlySession(session) && !editableStatusesForMarketing.has(existing.wms_status)) {
     throw new Error(
       'Paket sudah diproses gudang sehingga tidak dapat diubah langsung. Gunakan tombol "Ajukan Perubahan / Batal".'
     );
@@ -954,7 +1207,8 @@ export async function updateInternalRequestShipment(
     print_flags: {
       ...(existing.print_flags || {}),
       ...(patch.package_notes !== undefined ? { _package_notes: patch.package_notes } : {}),
-      ...(patch.expect_return !== undefined ? { _expect_return: Boolean(patch.expect_return) } : {}),
+      ...(patch.sender_name !== undefined ? { _sender_name: patch.sender_name } : {}),
+      ...(patch.stock_issue_note !== undefined ? { _stock_issue_note: patch.stock_issue_note } : {}),
     },
     history_logs: [
       ...(existing.history_logs || []),
@@ -971,6 +1225,45 @@ export async function updateInternalRequestShipment(
 
   await upsertHeaderAndShipments(updatedHeaders, [updated], actor.name);
   return updated;
+}
+
+export async function flagShipmentOutOfStockToMarketing(
+  shipmentId: string,
+  note: string,
+  session: UserSession | null
+): Promise<InternalRequestShipment> {
+  if (!canProcessInternalRequestWarehouse(session)) {
+    throw new Error('Hanya Admin / Warehouse yang dapat menandai stok kosong.');
+  }
+  const cleanNote = String(note || '').trim();
+  if (!cleanNote) {
+    throw new Error('Tuliskan catatan item/size yang kosong agar tim Marketing tahu harus mengganti apa.');
+  }
+  return updateInternalRequestShipment(
+    shipmentId,
+    { wms_status: 'on_hold', stock_issue_note: cleanNote },
+    session,
+    'out_of_stock_notice',
+    `Minta ganti produk/size ke Marketing: ${cleanNote}`
+  );
+}
+
+export async function resubmitShipmentAfterRevision(
+  shipmentId: string,
+  nextItems: InternalRequestItem[],
+  note: string,
+  session: UserSession | null
+): Promise<InternalRequestShipment> {
+  if (!nextItems || nextItems.length === 0) {
+    throw new Error('Minimal harus ada 1 item produk sebelum dikirim ulang ke Warehouse.');
+  }
+  return updateInternalRequestShipment(
+    shipmentId,
+    { items: nextItems, stock_issue_note: '', wms_status: 'ready' },
+    session,
+    'revised_resubmitted',
+    note || 'Produk diperbarui & dikirim ulang ke antrean Warehouse.'
+  );
 }
 
 export async function cancelInternalRequestShipment(
@@ -1205,17 +1498,21 @@ export async function confirmInternalReturnReceivedWarehouse(
       recipient_address: existing.recipient_address,
       recipient_city: existing.recipient_city,
       maps_url: existing.maps_url,
+      sender_name: existing.sender_name || '',
       package_notes: `Kiriman pengganti dari ${existing.shipment_no}`,
-      expect_return: false,
+      stock_issue_note: '',
       courier_type: existing.courier_type,
       courier_name: existing.courier_name,
       tracking_no: '',
       items: repItems.length > 0 ? repItems : existing.items.map((it) => ({ ...it, id: makeUuidLike('itm'), no_sj_dealpos: '' })),
       batch_id: '',
-      wms_status: 'submitted',
+      wms_status: 'ready',
       pending_change_request: null,
       return_notice: null,
-      print_flags: { _package_notes: `Kiriman pengganti dari ${existing.shipment_no}` },
+      print_flags: {
+        _package_notes: `Kiriman pengganti dari ${existing.shipment_no}`,
+        _sender_name: existing.sender_name || '',
+      },
       pod_summary: null,
       history_logs: [
         {
@@ -1467,7 +1764,7 @@ export async function updateInternalShipmentResiAndCourier(
     session,
     'resi_updated',
     cleanResi
-      ? `Resi diperbarui: ${cleanResi}${nextStatus === 'shipped' ? ' (status → Dikirim)' : ''}.`
+      ? `Resi diperbarui: ${cleanResi}${nextStatus === 'shipped' ? ' (status → Dalam Pengiriman)' : ''}.`
       : 'Resi dikosongkan.'
   );
 }
@@ -1481,7 +1778,6 @@ export async function fetchInternalRequestLiveStockForAdmin(
   productCatalog: ProductItem[],
   session: UserSession | null
 ): Promise<Map<string, InternalRequestStockInfo>> {
-  // HARD GUARD: role Marketing & Store TIDAK PERNAH menembak query stok rak
   if (!canProcessInternalRequestWarehouse(session)) {
     return new Map();
   }
