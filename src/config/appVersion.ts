@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.8.0",
-  "versionCode": 40800,
+  "version": "v4.9.0",
+  "versionCode": 40900,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40800-1614",
-  "releaseTitle": "WMS v4.8.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v40900-2148",
+  "releaseTitle": "WMS v4.9.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Sinkronisasi penuh Prioritas Picking Multi-Gedung di semua 4 jalur (SJ Store, Refill, Peminjaman, Manual/Retur, Tugas Picking, & Katalog) + live event sync dan panduan 2-lapis Area vs Gedung"
+    "Tab Internal Request (Endorsement/KOL/Hamper/Event) di Pesanan Saya berbasis Supabase B, role Marketing kolaboratif tanpa indikator stok, input multi-penerima manual & Excel, cek stok ATP khusus Warehouse, SJ mutasi DealPOS batch/terpisah, dan notifikasi barang retur"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.8.0",
+    "versionCode": 40800,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v40800-1614",
+    "releaseTitle": "WMS v4.8.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Sinkronisasi penuh Prioritas Picking Multi-Gedung di semua 4 jalur (SJ Store, Refill, Peminjaman, Manual/Retur, Tugas Picking, & Katalog) + live event sync dan panduan 2-lapis Area vs Gedung"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.7.2",
     "versionCode": 40702,
@@ -108,17 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.5.2 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Selaraskan PDF & Excel Pengajuan Gaji Finance persis 3 bagian: Hal.1 BBK Landscape, Hal.2+ Surat Pengajuan & Tabel Perhitungan Gaji per Divisi (Portrait), serta Rincian Lembur per Karyawan dan penutup TTD."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.5.1",
-    "versionCode": 40501,
-    "buildDate": "25 Desember 2026",
-    "buildHash": "wms-261225-v40501-2058",
-    "releaseTitle": "WMS v4.5.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah tombol pintasan Riwayat & Naik Gaji langsung di dalam modal Edit Data Karyawan."
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -1,11 +1,11 @@
 {
-  "version": "v4.8.0",
-  "versionCode": 40800,
+  "version": "v4.9.0",
+  "versionCode": 40900,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40800-1614",
-  "releaseTitle": "WMS v4.8.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v40900-2148",
+  "releaseTitle": "WMS v4.9.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Sinkronisasi penuh Prioritas Picking Multi-Gedung di semua 4 jalur (SJ Store, Refill, Peminjaman, Manual/Retur, Tugas Picking, & Katalog) + live event sync dan panduan 2-lapis Area vs Gedung"
+    "Tab Internal Request (Endorsement/KOL/Hamper/Event) di Pesanan Saya berbasis Supabase B, role Marketing kolaboratif tanpa indikator stok, input multi-penerima manual & Excel, cek stok ATP khusus Warehouse, SJ mutasi DealPOS batch/terpisah, dan notifikasi barang retur"
   ],
   "minSupportedVersion": "v2.0.0"
 }

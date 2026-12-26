@@ -264,6 +264,8 @@ export const PERMISSION_GROUPS = [
       { key: 'tab_ops_pesanan_website', label: 'Tab Website', description: 'Data pesanan Website', isSuperadminOnly: false },
       { key: 'tab_ops_pesanan_woocommerce', label: 'Tab Woocommerce', description: 'Data pesanan Woocommerce', isSuperadminOnly: false },
       { key: 'tab_ops_pesanan_lazada', label: 'Tab Lazada', description: 'Data pesanan Lazada', isSuperadminOnly: false },
+      { key: 'tab_ops_pesanan_internal_request', label: 'Tab Internal Request', description: 'Ajukan & pantau pengiriman Endorsement/Affiliate/KOL/Hamper/Event', isSuperadminOnly: false },
+      { key: 'action_ops_internal_request_process', label: 'Proses Gudang Internal Request', description: 'Cek stok ATP, tarik store, input SJ DealPOS, batch picking & resi Internal Request', isSuperadminOnly: false },
     ]
   },
   {
@@ -448,6 +450,8 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     tab_ops_pesanan_website: true,
     tab_ops_pesanan_woocommerce: true,
     tab_ops_pesanan_lazada: true,
+    tab_ops_pesanan_internal_request: true,
+    action_ops_internal_request_process: true,
     menu_ops_resolusi: true,
     tab_ops_resolusi_retur: true,
     tab_ops_resolusi_refund: true,
@@ -514,6 +518,8 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     tab_ops_pesanan_website: true,
     tab_ops_pesanan_woocommerce: true,
     tab_ops_pesanan_lazada: true,
+    tab_ops_pesanan_internal_request: true,
+    action_ops_internal_request_process: true,
     menu_ops_resolusi: true,
     tab_ops_resolusi_retur: true,
     tab_ops_resolusi_refund: true,
@@ -601,6 +607,8 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     tab_ops_pesanan_dashboard: true,
     tab_ops_pesanan_manual_shipment: true,
     tab_ops_pesanan_transfer_order: true,
+    tab_ops_pesanan_internal_request: true,
+    action_ops_internal_request_process: true,
     menu_ops_picking: true,
     menu_ops_putaway: true,
     menu_ops_loading_dock: true,
@@ -702,6 +710,11 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     action_cetak_label: true,
     action_export_data: true,
   },
+  Marketing: {
+    menu_ops_live_chat: true,
+    menu_ops_pesanan_saya: true,
+    tab_ops_pesanan_internal_request: true,
+  },
 };
 
 export const INITIAL_ROLE_DETAILS: Record<string, { badge: string; icon: string; name: string }> = {
@@ -715,6 +728,7 @@ export const INITIAL_ROLE_DETAILS: Record<string, { badge: string; icon: string;
   Produk: { badge: 'bg-pink-500', icon: '📖', name: 'Produk' },
   Fulfillment: { badge: 'bg-teal-500', icon: '🚚', name: 'Fulfillment' },
   Packing: { badge: 'bg-amber-500', icon: '📦', name: 'Packing' },
+  Marketing: { badge: 'bg-pink-600', icon: '🎁', name: 'Marketing' },
   HR: { badge: 'bg-emerald-500', icon: '👥', name: 'HR' },
   'HR & Admin': { badge: 'bg-emerald-500', icon: '👥', name: 'HR & Admin' },
   'QC/Repair': { badge: 'bg-rose-500', icon: '🔧', name: 'QC/Repair' },
@@ -985,7 +999,7 @@ export const canAccessPage = (session: UserSession | null, page: ActivePage): bo
       return isSuperadmin(session) || hasPermission(session, 'menu_ops_csv_barcode') || hasPermission(session, 'menu_ops_cetak_barcode') || hasPermission(session, 'menu_ops_inventory');
     case 'csv_distribusi':
       return isSuperadmin(session) || hasPermission(session, 'menu_ops_csv_distribusi') || hasPermission(session, 'menu_ops_inventory') || hasPermission(session, 'menu_ops_picking');
-    case 'pesanan_saya': return hasPermission(session, 'menu_ops_pesanan_saya') || hasPermission(session, 'tab_ops_pesanan_dashboard') || hasPermission(session, 'tab_ops_pesanan_manual_shipment') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'tab_ops_pesanan_shopee') || hasPermission(session, 'tab_ops_pesanan_tiktok') || hasPermission(session, 'tab_ops_pesanan_website') || hasPermission(session, 'tab_ops_pesanan_woocommerce') || hasPermission(session, 'tab_ops_pesanan_lazada');
+    case 'pesanan_saya': return hasPermission(session, 'menu_ops_pesanan_saya') || hasPermission(session, 'tab_ops_pesanan_dashboard') || hasPermission(session, 'tab_ops_pesanan_manual_shipment') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'tab_ops_pesanan_shopee') || hasPermission(session, 'tab_ops_pesanan_tiktok') || hasPermission(session, 'tab_ops_pesanan_website') || hasPermission(session, 'tab_ops_pesanan_woocommerce') || hasPermission(session, 'tab_ops_pesanan_lazada') || hasPermission(session, 'tab_ops_pesanan_internal_request');
     case 'manual_shipment': return hasPermission(session, 'tab_ops_pesanan_manual_shipment');
     case 'katalog_produk': return hasPermission(session, 'menu_ops_katalog_produk');
     case 'roadmap': return hasPermission(session, 'menu_ops_roadmap');
@@ -1081,7 +1095,7 @@ export const getDefaultPageForSession = (session: UserSession | null): ActivePag
 
   if (hasPermission(session, 'menu_ops_dashboard')) return 'dashboard';
   
-  if (hasPermission(session, 'menu_ops_pesanan_saya') || hasPermission(session, 'tab_ops_pesanan_dashboard') || hasPermission(session, 'tab_ops_pesanan_manual_shipment') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'tab_ops_pesanan_shopee') || hasPermission(session, 'tab_ops_pesanan_tiktok') || hasPermission(session, 'tab_ops_pesanan_website') || hasPermission(session, 'tab_ops_pesanan_woocommerce') || hasPermission(session, 'tab_ops_pesanan_lazada')) return 'pesanan_saya';
+  if (hasPermission(session, 'menu_ops_pesanan_saya') || hasPermission(session, 'tab_ops_pesanan_dashboard') || hasPermission(session, 'tab_ops_pesanan_manual_shipment') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'tab_ops_pesanan_shopee') || hasPermission(session, 'tab_ops_pesanan_tiktok') || hasPermission(session, 'tab_ops_pesanan_website') || hasPermission(session, 'tab_ops_pesanan_woocommerce') || hasPermission(session, 'tab_ops_pesanan_lazada') || hasPermission(session, 'tab_ops_pesanan_internal_request')) return 'pesanan_saya';
   
   if (hasPermission(session, 'menu_ops_loading_dock') || hasPermission(session, 'tab_ops_loading_produksi') || hasPermission(session, 'tab_ops_loading_penerimaan') || hasPermission(session, 'tab_ops_loading_pengiriman') || hasPermission(session, 'tab_ops_loading_transfer_order') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'menu_ops_picking')) return 'loading_dock';
 
@@ -1725,6 +1739,33 @@ export const canAccessStudioMixMatchTab = (session: UserSession | null): boolean
   }
 
   return false;
+};
+
+export const canAccessInternalRequestTab = (session: UserSession | null): boolean => {
+  if (!session || isStoreAccountSession(session)) return false;
+  if (isSuperadmin(session)) return true;
+  if (
+    hasPermission(session, 'tab_ops_pesanan_internal_request') ||
+    hasPermission(session, 'action_ops_internal_request_process')
+  ) {
+    return true;
+  }
+  const role = String(session.role || '').trim().toLowerCase();
+  if (role === 'marketing' || role.includes('marketing')) return true;
+  return false;
+};
+
+export const canProcessInternalRequestWarehouse = (session: UserSession | null): boolean => {
+  if (!session || isStoreAccountSession(session)) return false;
+  if (isSuperadmin(session)) return true;
+  return (
+    hasPermission(session, 'action_ops_internal_request_process') ||
+    hasPermission(session, 'menu_ops_picking')
+  );
+};
+
+export const isMarketingOnlySession = (session: UserSession | null): boolean => {
+  return canAccessInternalRequestTab(session) && !canProcessInternalRequestWarehouse(session);
 };
 
 export const TOTAL_PERMISSIONS_COUNT = PERMISSION_GROUPS.reduce(

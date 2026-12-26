@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useMemo, startTransition } from 'react';
 import { 
   Package, Store, ShoppingBag, 
-  Globe, ShoppingCart, Tag, Radio, FileSpreadsheet, Layers, BarChart3 
+  Globe, ShoppingCart, Tag, Radio, FileSpreadsheet, Layers, BarChart3, Gift 
 } from 'lucide-react';
 import { UserSession, ProductItem } from '../../types';
 import { ManualShipmentTab } from './ManualShipmentTab';
 import { IGLiveTab } from './IGLiveTab';
+import { InternalRequestTab } from './InternalRequestTab';
 import { AllOrdersUnifiedTab } from './AllOrdersUnifiedTab';
 import { OrderAnalyticsDashboardTab } from './OrderAnalyticsDashboardTab';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
@@ -30,9 +31,9 @@ interface PesananSayaViewProps {
   isDesktopViewport?: boolean;
 }
 
-type TabType = 'all_orders' | 'analisa' | 'manual_shipment' | 'shopee' | 'iglive' | 'tiktok' | 'website' | 'woocommerce' | 'lazada';
+type TabType = 'all_orders' | 'analisa' | 'manual_shipment' | 'internal_request' | 'shopee' | 'iglive' | 'tiktok' | 'website' | 'woocommerce' | 'lazada';
 
-import { hasPermission, isSuperadmin, isStoreAccountSession } from '../../services/permissions';
+import { canAccessInternalRequestTab, hasPermission, isSuperadmin, isStoreAccountSession } from '../../services/permissions';
 import { ShopeeTab } from './ShopeeTab';
 import { TikTokTab } from './TikTokTab';
 import { WebsiteTab } from './WebsiteTab';
@@ -71,9 +72,15 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
     [session]
   );
 
+  const canShowInternalRequestTab = useMemo(
+    () => canAccessInternalRequestTab(session),
+    [session]
+  );
+
   const tabs = useMemo(() => {
     const channelTabs: TabConfig[] = [
       { id: 'manual_shipment', label: 'Store', shortLabel: 'Store', icon: Store, color: 'bg-indigo-600 shadow-indigo-600/25 ring-indigo-500/50', permissionKey: 'tab_ops_pesanan_manual_shipment' },
+      { id: 'internal_request', label: 'Internal Request', shortLabel: 'Internal', icon: Gift, color: 'bg-pink-600 shadow-pink-600/25 ring-pink-500/50', permissionKey: 'tab_ops_pesanan_internal_request' },
       { id: 'shopee', label: 'Shopee', shortLabel: 'Shopee', icon: ShoppingBag, color: 'bg-orange-600 shadow-orange-600/25 ring-orange-500/50', permissionKey: 'tab_ops_pesanan_shopee' },
       { id: 'website', label: 'Website', shortLabel: 'Website', icon: Globe, color: 'bg-cyan-600 shadow-cyan-600/25 ring-cyan-500/50', permissionKey: 'tab_ops_pesanan_website' },
       { id: 'iglive', label: 'IG Live', shortLabel: 'IG Live', icon: Radio, color: 'bg-gradient-to-r from-pink-600 to-rose-600 shadow-pink-600/25 ring-pink-500/50', permissionKey: 'tab_ops_pesanan_iglive' },
@@ -81,9 +88,10 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
       { id: 'woocommerce', label: 'WooCommerce', shortLabel: 'Woo', icon: ShoppingCart, color: 'bg-purple-600 shadow-purple-600/25 ring-purple-500/50', permissionKey: 'tab_ops_pesanan_woocommerce' },
       { id: 'lazada', label: 'Lazada', shortLabel: 'Lazada', icon: Tag, color: 'bg-sky-700 shadow-sky-700/25 ring-sky-600/50', isComingSoon: true, permissionKey: 'tab_ops_pesanan_lazada' },
     ];
-    const permittedChannelTabs = channelTabs.filter(tab =>
-      userIsAdmin || !tab.permissionKey || hasPermission(session, tab.permissionKey)
-    );
+    const permittedChannelTabs = channelTabs.filter(tab => {
+      if (tab.id === 'internal_request') return canShowInternalRequestTab;
+      return userIsAdmin || !tab.permissionKey || hasPermission(session, tab.permissionKey);
+    });
 
     const leadingTabs: TabConfig[] = [];
     if (canShowAllOrdersTab) {
@@ -105,7 +113,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
       });
     }
     return [...leadingTabs, ...permittedChannelTabs];
-  }, [session, userIsAdmin, canShowAllOrdersTab, canShowAnalyticsTab]);
+  }, [session, userIsAdmin, canShowAllOrdersTab, canShowAnalyticsTab, canShowInternalRequestTab]);
 
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (typeof window !== 'undefined') {
@@ -328,6 +336,14 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
                   onRefreshCatalog={onRefreshCatalog}
+                  isTabActive={isTabActive}
+                />
+              )}
+              {tab.id === 'internal_request' && canShowInternalRequestTab && (
+                <InternalRequestTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  onShowToast={onShowToast}
                   isTabActive={isTabActive}
                 />
               )}
