@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { lookupProductBySku } from '../../utils/productLookup';
 import {
+  ImportProcessingOverlay,
+  ImportProcessingState,
+  yieldForPaint,
+} from '../common/ImportProcessingOverlay';
+import {
   Upload,
   RefreshCw,
   Search,
@@ -424,6 +429,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const [archiveDaysLimit, setArchiveDaysLimit] = useState<number | null>(null);
   const [pendingPreview, setPendingPreview] = useState<OnlineImportPreview | null>(null);
   const [savingImport, setSavingImport] = useState(false);
+  const [importProgress, setImportProgress] = useState<ImportProcessingState | null>(null);
+  const isImportingFileRef = useRef(false);
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [setupModalInitialTab, setSetupModalInitialTab] = useState<SetupTab>('umum');
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -1079,12 +1086,36 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFiles = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (rawFiles.length === 0) return;
+    if (rawFiles.length === 0 || isImportingFileRef.current) return;
+
+    const initialLabel =
+      rawFiles.length === 1 ? rawFiles[0].name : `${rawFiles.length} file dipilih`;
+    isImportingFileRef.current = true;
+    setImportProgress({
+      title: 'Mengimpor Pesanan Shopee',
+      stage: 'Menyiapkan & membaca file...',
+      fileName: initialLabel,
+      step: 1,
+      totalSteps: 4,
+    });
+    await yieldForPaint();
 
     try {
       const expanded = await expandImportFilesWithArchives(rawFiles);
       const parsedList: ParsedShopeeWorkbookResult[] = [];
-      for (const f of expanded.files) {
+      for (let i = 0; i < expanded.files.length; i++) {
+        const f = expanded.files[i];
+        setImportProgress({
+          title: 'Mengimpor Pesanan Shopee',
+          stage:
+            expanded.files.length > 1
+              ? `Membaca spreadsheet ${i + 1} dari ${expanded.files.length}...`
+              : 'Membaca & memvalidasi isi spreadsheet...',
+          fileName: f.name,
+          step: 2,
+          totalSteps: 4,
+        });
+        await yieldForPaint();
         const buf = await f.arrayBuffer();
         parsedList.push(parseShopeeArrayBuffer(buf, setup, productCatalog));
       }
@@ -1096,6 +1127,13 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           'info'
         );
       }
+      setImportProgress({
+        title: 'Mengimpor Pesanan Shopee',
+        stage: 'Menyinkronkan data terbaru dari server...',
+        fileName: expanded.displayFileName,
+        step: 3,
+        totalSteps: 4,
+      });
       // Pre-import server delta sync (~150B jika tak ada perubahan) agar data admin lain tidak tertimpa
       const synced = await syncLatestOrdersBeforeImport(
         parsed.orders.map((o) => o.order_no),
@@ -1108,6 +1146,14 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         syncArchiveCountsFromOrders(latestOrders, synced.archiveCounts);
         setStorageMode(synced.storageMode);
       }
+      setImportProgress({
+        title: 'Mengimpor Pesanan Shopee',
+        stage: 'Menyusun ringkasan & deteksi perubahan...',
+        fileName: expanded.displayFileName,
+        step: 4,
+        totalSteps: 4,
+      });
+      await yieldForPaint();
       setLastParsedFile({ fileName: expanded.displayFileName, parsed });
       const preview = buildOnlineImportPreview(parsed, latestOrders, {
         fileName: expanded.displayFileName,
@@ -1119,6 +1165,9 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     } catch (err: any) {
       playErrorBeep();
       onShowToast(err?.message || 'Gagal membaca file ekspor Shopee', 'error');
+    } finally {
+      isImportingFileRef.current = false;
+      setImportProgress(null);
     }
   };
 
@@ -1905,11 +1954,16 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
               <button
                 type="button"
+                disabled={Boolean(importProgress) || savingImport}
                 onClick={() => fileInputRef.current?.click()}
-                className="py-1.5 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs flex items-center gap-1.5 h-9 whitespace-nowrap cursor-pointer"
+                className="py-1.5 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 disabled:cursor-not-allowed text-white shadow-xs flex items-center gap-1.5 h-9 whitespace-nowrap cursor-pointer transition-colors"
               >
-                <Upload className="w-3.5 h-3.5 shrink-0" />
-                <span>Impor Excel/CSV</span>
+                {importProgress || savingImport ? (
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{importProgress ? 'Memproses...' : savingImport ? 'Menyimpan...' : 'Impor Excel/CSV'}</span>
               </button>
 
               <button
@@ -4743,6 +4797,18 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           onClose={() => setPrintPayload(null)}
         />
       )}
+      <ImportProcessingOverlay
+        state={
+          importProgress ||
+          (savingImport
+            ? {
+                title: 'Menyimpan Pesanan Shopee',
+                stage: 'Menyimpan hasil impor ke WMS...',
+                fileName: pendingPreview?.fileName,
+              }
+            : null)
+        }
+      />
     </div>
   );
 };

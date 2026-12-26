@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { lookupProductBySku } from '../../../utils/productLookup';
 import {
+  ImportProcessingOverlay,
+  ImportProcessingState,
+  yieldForPaint,
+} from '../../common/ImportProcessingOverlay';
+import {
   Upload,
   RefreshCw,
   Search,
@@ -480,6 +485,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [archiveDaysLimit, setArchiveDaysLimit] = useState<number | null>(null);
   const [pendingPreview, setPendingPreview] = useState<OnlineImportPreview | null>(null);
   const [savingImport, setSavingImport] = useState(false);
+  const [importProgress, setImportProgress] = useState<ImportProcessingState | null>(null);
+  const isImportingFileRef = useRef(false);
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [setupModalInitialTab, setSetupModalInitialTab] = useState<SetupTab>('umum');
   const [showHistoryModal, setShowHistoryModal] = useState(false);
@@ -1213,20 +1220,51 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const handleAddressFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFiles = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (rawFiles.length === 0) return;
+    if (rawFiles.length === 0 || isImportingFileRef.current) return;
+    isImportingFileRef.current = true;
+    setImportProgress({
+      title: 'Mengimpor Alamat Website',
+      stage: 'Membaca & menggabungkan alamat pengiriman...',
+      fileName: rawFiles.length === 1 ? rawFiles[0].name : `${rawFiles.length} file dipilih`,
+      step: 1,
+      totalSteps: 2,
+    });
+    await yieldForPaint();
     try {
       const expanded = await expandImportFilesWithArchives(rawFiles);
+      setImportProgress({
+        title: 'Mengimpor Alamat Website',
+        stage: 'Melengkapi alamat & no. HP pesanan...',
+        fileName: expanded.displayFileName,
+        step: 2,
+        totalSteps: 2,
+      });
       await applyAddressEnrichmentFile(expanded.files);
     } catch (err: any) {
       playErrorBeep();
       onShowToast(err?.message || 'Gagal membaca file alamat Website', 'error');
+    } finally {
+      isImportingFileRef.current = false;
+      setImportProgress(null);
     }
   };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFiles = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (rawFiles.length === 0) return;
+    if (rawFiles.length === 0 || isImportingFileRef.current) return;
+
+    const initialLabel =
+      rawFiles.length === 1 ? rawFiles[0].name : `${rawFiles.length} file dipilih`;
+    isImportingFileRef.current = true;
+    setImportProgress({
+      title: `Mengimpor Pesanan ${meta.label}`,
+      stage: 'Menyiapkan & membaca file...',
+      fileName: initialLabel,
+      step: 1,
+      totalSteps: 5,
+    });
+    await yieldForPaint();
 
     try {
       const expanded = await expandImportFilesWithArchives(rawFiles);
@@ -1262,6 +1300,18 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
 
       if (orderFiles.length === 0) return;
 
+      setImportProgress({
+        title: `Mengimpor Pesanan ${meta.label}`,
+        stage:
+          orderFiles.length > 1
+            ? `Membaca ${orderFiles.length} spreadsheet pesanan...`
+            : 'Membaca & memvalidasi isi spreadsheet...',
+        fileName: expanded.displayFileName,
+        step: 2,
+        totalSteps: 5,
+      });
+      await yieldForPaint();
+
       const parsedList = orderFiles.map((item) =>
         marketplace === 'website'
           ? parseWebsiteArrayBuffer(item.buf, setup, productCatalog, item.file.name)
@@ -1291,6 +1341,13 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         }
       }
 
+      setImportProgress({
+        title: `Mengimpor Pesanan ${meta.label}`,
+        stage: 'Menyinkronkan data terbaru dari server...',
+        fileName: expanded.displayFileName,
+        step: 3,
+        totalSteps: 5,
+      });
       // Pre-import server delta sync (~150B jika tak ada perubahan) agar data admin lain tidak tertimpa
       const synced = await syncLatestOrdersBeforeImport(
         parsed.orders.map((o) => o.order_no),
@@ -1304,6 +1361,13 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         setStorageMode(synced.storageMode);
       }
 
+      setImportProgress({
+        title: `Mengimpor Pesanan ${meta.label}`,
+        stage: 'Memeriksa aturan promo & freegift...',
+        fileName: expanded.displayFileName,
+        step: 4,
+        totalSteps: 5,
+      });
       // Evaluasi promo freegift khusus Website & WooCommerce (0-egress bila tidak ada promo aktif / tidak ada pesanan syarat)
       const promoRes = await evaluatePromoFreegiftForImport(
         parsed,
@@ -1313,6 +1377,15 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       );
       parsed = promoRes.parsed;
       const promoGiftApplied = promoRes.promoGiftApplied;
+
+      setImportProgress({
+        title: `Mengimpor Pesanan ${meta.label}`,
+        stage: 'Menyusun ringkasan & deteksi perubahan...',
+        fileName: expanded.displayFileName,
+        step: 5,
+        totalSteps: 5,
+      });
+      await yieldForPaint();
 
       setLastParsedFile({ fileName: expanded.displayFileName, parsed, promoGiftApplied });
       const preview = buildOnlineImportPreview(parsed, latestOrders, {
@@ -1326,6 +1399,9 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     } catch (err: any) {
       playErrorBeep();
       onShowToast(err?.message || `Gagal membaca file ekspor ${meta.label}`, 'error');
+    } finally {
+      isImportingFileRef.current = false;
+      setImportProgress(null);
     }
   };
 
@@ -2307,11 +2383,16 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
               <button
                 type="button"
+                disabled={Boolean(importProgress) || savingImport}
                 onClick={() => fileInputRef.current?.click()}
-                className="py-1.5 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs flex items-center gap-1.5 h-9 whitespace-nowrap cursor-pointer"
+                className="py-1.5 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 disabled:cursor-not-allowed text-white shadow-xs flex items-center gap-1.5 h-9 whitespace-nowrap cursor-pointer transition-colors"
               >
-                <Upload className="w-3.5 h-3.5 shrink-0" />
-                <span>Impor Excel/CSV</span>
+                {importProgress || savingImport ? (
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{importProgress ? 'Memproses...' : savingImport ? 'Menyimpan...' : 'Impor Excel/CSV'}</span>
               </button>
 
               <button
@@ -5523,6 +5604,18 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           </form>
         </div>
       )}
+      <ImportProcessingOverlay
+        state={
+          importProgress ||
+          (savingImport
+            ? {
+                title: `Menyimpan Pesanan ${meta.label}`,
+                stage: 'Menyimpan hasil impor ke WMS...',
+                fileName: pendingPreview?.fileName,
+              }
+            : null)
+        }
+      />
     </div>
   );
 };

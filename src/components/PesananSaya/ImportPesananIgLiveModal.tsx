@@ -1,4 +1,9 @@
 import React, { useState, useRef } from 'react';
+import {
+  ImportProcessingOverlay,
+  ImportProcessingState,
+  yieldForPaint,
+} from '../common/ImportProcessingOverlay';
 import { X, Download, UploadCloud, CheckCircle2, Link as LinkIcon, RefreshCw } from 'lucide-react';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
@@ -187,11 +192,21 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
     });
   };
 
+  const [importProgress, setImportProgress] = useState<ImportProcessingState | null>(null);
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawFiles = e.target.files ? Array.from(e.target.files) : [];
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (rawFiles.length === 0) return;
     setLoading(true);
+    setImportProgress({
+      title: 'Mengimpor Pesanan IG Live',
+      stage: 'Menyiapkan & membaca file...',
+      fileName: rawFiles.length === 1 ? rawFiles[0].name : `${rawFiles.length} file dipilih`,
+      step: 1,
+      totalSteps: 3,
+    });
+    await yieldForPaint();
 
     try {
       const expanded = await expandImportFilesWithArchives(rawFiles, {
@@ -199,7 +214,19 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
       });
       const combinedRows: any[][] = [];
       let headerCaptured = false;
-      for (const f of expanded.files) {
+      for (let idx = 0; idx < expanded.files.length; idx++) {
+        const f = expanded.files[idx];
+        setImportProgress({
+          title: 'Mengimpor Pesanan IG Live',
+          stage:
+            expanded.files.length > 1
+              ? `Membaca file ${idx + 1} dari ${expanded.files.length}...`
+              : 'Membaca isi spreadsheet pesanan...',
+          fileName: f.name,
+          step: 2,
+          totalSteps: 3,
+        });
+        await yieldForPaint();
         const rows = await readSpreadsheetRows(f);
         let headerIdx = -1;
         for (let i = 0; i < Math.min(rows.length, 10); i++) {
@@ -223,10 +250,20 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
           'info'
         );
       }
+      setImportProgress({
+        title: 'Mengimpor Pesanan IG Live',
+        stage: 'Menyusun daftar pesanan...',
+        fileName: expanded.displayFileName,
+        step: 3,
+        totalSteps: 3,
+      });
+      await yieldForPaint();
       processCsvData(combinedRows);
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal membaca file pesanan IG Live', 'error');
       setLoading(false);
+    } finally {
+      setImportProgress(null);
     }
   };
 
@@ -308,10 +345,14 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   disabled={loading}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer shadow-sm"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all cursor-pointer shadow-sm"
                 >
-                  <UploadCloud className="w-5 h-5 text-emerald-500" />
-                  Upload File CSV / Excel / ZIP / RAR
+                  {loading ? (
+                    <RefreshCw className="w-5 h-5 text-emerald-500 animate-spin" />
+                  ) : (
+                    <UploadCloud className="w-5 h-5 text-emerald-500" />
+                  )}
+                  {loading ? 'Memproses file...' : 'Upload File CSV / Excel / ZIP / RAR'}
                 </button>
                 <p className="text-xs text-slate-500 mt-2">
                   Mendukung file .csv, .xlsx, .xls, serta arsip .zip dan .rar langsung tanpa perlu ekstrak manual.
@@ -400,6 +441,7 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
           )}
         </div>
       </div>
+      <ImportProcessingOverlay state={importProgress} />
     </div>
   );
 };

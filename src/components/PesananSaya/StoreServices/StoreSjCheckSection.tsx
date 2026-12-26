@@ -41,6 +41,11 @@ import { lookupProductBySku } from '../../../utils/productLookup';
 import { playErrorBeep, playSuccessBeep } from '../../../services/audio';
 import { getUserPersonName } from '../../../utils/userResolver';
 import { PhotoLightboxModal } from '../PhotoLightboxModal';
+import {
+  ImportProcessingOverlay,
+  ImportProcessingState,
+  yieldForPaint,
+} from '../../common/ImportProcessingOverlay';
 
 interface StoreSjCheckSectionProps {
   session: UserSession | null;
@@ -67,6 +72,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   const [records, setRecords] = useState<StoreSjCheckRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [importProgress, setImportProgress] = useState<ImportProcessingState | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [sendingChatId, setSendingChatId] = useState<string | null>(null);
 
@@ -149,11 +155,39 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     ).trim();
 
     setSaving(true);
+    setImportProgress({
+      title: 'Mengimpor Surat Jalan Store',
+      stage: 'Menyiapkan & membaca file...',
+      fileName: files.length === 1 ? files[0].name : `${files.length} file dipilih`,
+      step: 1,
+      totalSteps: 3,
+    });
+    await yieldForPaint();
     try {
       const created: StoreSjCheckRecord[] = [];
-      for (const file of files) {
+      for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx];
+        setImportProgress({
+          title: 'Mengimpor Surat Jalan Store',
+          stage:
+            files.length > 1
+              ? `Membaca file ${idx + 1} dari ${files.length}...`
+              : 'Membaca & memvalidasi isi Surat Jalan...',
+          fileName: file.name,
+          step: 2,
+          totalSteps: 3,
+        });
+        await yieldForPaint();
         const groups = await parseStoreSjFile(file, productCatalog);
-        for (const g of groups) {
+        for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+          const g = groups[gIdx];
+          setImportProgress({
+            title: 'Mengimpor Surat Jalan Store',
+            stage: `Menyimpan dokumen ${g.no_sj} (${gIdx + 1}/${groups.length})...`,
+            fileName: g.file_name || file.name,
+            step: 3,
+            totalSteps: 3,
+          });
           const totals = computeStoreSjTotals(g.items);
           const nowIso = new Date().toISOString();
           const rec: StoreSjCheckRecord = {
@@ -194,6 +228,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       onShowToast(err?.message || 'Gagal membaca file CSV/Excel Surat Jalan.', 'error');
     } finally {
       setSaving(false);
+      setImportProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -461,7 +496,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
               className="h-9 px-3.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              <span>Import SJ (CSV / Excel)</span>
+              <span>{saving ? 'Mengimpor...' : 'Import SJ (CSV / Excel)'}</span>
             </button>
           </div>
         </div>
@@ -953,6 +988,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
           onClose={() => setLightboxPhotos(null)}
         />
       )}
+      <ImportProcessingOverlay state={importProgress} />
     </div>
   );
 };
