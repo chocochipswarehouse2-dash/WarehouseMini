@@ -1,11 +1,11 @@
 {
-  "version": "v4.10.0",
-  "versionCode": 41000,
+  "version": "v4.10.1",
+  "versionCode": 41001,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v41000-2238",
-  "releaseTitle": "WMS v4.10.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v41001-2319",
+  "releaseTitle": "WMS v4.10.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Upgrade Internal Request: pencarian produk PhysicalScanInput, sistem Draft & terapkan produk massal, Excel penerima non-SKU + deteksi duplikat HP, jasa kirim manual, tab standar Dalam Pengiriman, dan alur 2-arah stok kosong"
+    "Pesanan Manual/Alter dianggap selesai bila salah satu bukti pengiriman (No. Resi atau Jadwal Kirim Store) sudah terisi, mendukung perubahan jasa kirim di tengah proses"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -4,6 +4,11 @@
 
 ---
 
+## v4.10.1 — 26 Desember 2026
+- **Unifikasi Aturan Selesai Manual Shipment / Alter: Salah Satu Bukti Pengiriman (`No. Resi` ATAU `Jadwal Kirim Store`) (`src/utils/alterationUtils.ts`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/RekapOrderViews.tsx`, `src/services/gasManualShipment.ts`)**:
+  - **Root Cause**: Pada pesanan tujuan Store berjasa kirim ekspedisi (mis. `JNE Regular`) yang kemudian berubah dikirim via armada internal/GoSend dengan mengisi `Jadwal Store`, `isOrderSelesai` & tombol kanan (`Input Resi`) hanya memeriksa `no_resi`, sedangkan kolom tengah hanya memeriksa `isKirimKeStore` sehingga muncul ganda **`Jadwal Store` + tombol `Input Resi`**.
+  - **Fix**: Menambahkan single source of truth `isOrderDeliveryFulfilled(order)` di `alterationUtils.ts` (`true` jika `no_resi` **atau** `tgl_jadwal_kirim_store` terisi; atau `!orderNeedsResi && status in ['dikirim','selesai']`), lalu menerapkannya di seluruh 5 titik (`ManualShipmentTab.isOrderSelesai`, `gasManualShipment` `parseManualShipmentRow`/`editManualShipment`/`updateOrderPrintStatus`/`updateAlterationFlowStage`/`commitManualBatchPicking`), serta menyelaraskan tampilan kolom tengah & tombol utama di `RekapOrderViews.tsx`.
+
 ## v4.10.0 — 26 Desember 2026
 - **Upgrade `Internal Request`: `PhysicalScanInput`, Sistem `Draft`, Excel Penerima Non-SKU, Jasa Kirim Manual, Tab Standar (`Dalam Pengiriman`) & Workflow 2-Arah (`src/components/PhysicalScanInput.tsx`, `src/services/internalRequestService.ts`, `src/utils/internalRequestExcel.ts`, `src/components/PesananSaya/InternalRequestCreateModal.tsx`, `src/components/PesananSaya/InternalRequestModals.tsx`, `src/components/PesananSaya/InternalRequestTab.tsx`)**:
   - **Fix Pencarian Produk Macet**: Mengganti pencarian manual (sebelumnya salah key `nama`/`kategori` pada `rankProductPartialMatches` yang mengharapkan `name`/`category`) dengan **`PhysicalScanInput`** (`autoFocus={false}` opsional agar tidak mencuri fokus di modal) — terbukti bekerja di `ManualShipmentTab` & `PeminjamanView` lengkap dengan live fallback & scan barcode.

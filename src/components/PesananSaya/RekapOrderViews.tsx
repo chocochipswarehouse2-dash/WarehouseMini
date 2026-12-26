@@ -42,6 +42,7 @@ import {
   isRealAlterItem,
   getItemAlterationSummary,
   getOrderAlterationPhotos,
+  isOrderDeliveryFulfilled,
   orderNeedsResi,
 } from '../../utils/alterationUtils';
 import { lookupProductBySku } from '../../utils/productLookup';
@@ -385,7 +386,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
       if (!isStoreUser) {
         const isPackedReady = Boolean(isOrderMenungguPickup?.(order));
         const needsResi = orderNeedsResi(order);
-        if (isPackedReady && userIsAdmin && needsResi && !order.no_resi) {
+        const deliveryFulfilled = isOrderDeliveryFulfilled(order);
+        if (isPackedReady && userIsAdmin && needsResi && !deliveryFulfilled) {
           return {
             label: 'Input Resi',
             shortLabel: 'Input Resi',
@@ -394,7 +396,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
             onClick: () => (onSaveInlineResi ? startInlineEditResi(order) : onInputResi(order)),
           };
         }
-        if (isPackedReady && userIsAdmin && !needsResi && !order.tgl_jadwal_kirim_store) {
+        if (isPackedReady && userIsAdmin && !needsResi && !deliveryFulfilled) {
           return {
             label: 'Atur Jadwal',
             shortLabel: 'Jadwal',
@@ -421,7 +423,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
             onClick: () => onPrintLabel(order),
           };
         }
-        if (userIsAdmin && !order.no_resi && !isKirimKeStore(order)) {
+        if (userIsAdmin && !deliveryFulfilled && (!isKirimKeStore(order) || needsResi)) {
           return {
             label: 'Input Resi',
             shortLabel: 'Input Resi',
@@ -430,7 +432,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
             onClick: () => (onSaveInlineResi ? startInlineEditResi(order) : onInputResi(order)),
           };
         }
-        if (userIsAdmin && isKirimKeStore(order) && !order.tgl_jadwal_kirim_store) {
+        if (userIsAdmin && isKirimKeStore(order) && !needsResi && !deliveryFulfilled) {
           return {
             label: 'Atur Jadwal',
             shortLabel: 'Jadwal',
@@ -1263,7 +1265,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                               })()}
 
                               {/* Resi or Jadwal Kirim Store */}
-                              {isKirimKeStore(order) ? (
+                              {order.tgl_jadwal_kirim_store || (isKirimKeStore(order) && !orderNeedsResi(order) && !order.no_resi) ? (
                                 <div className="text-[10.5px]">
                                   <div className="flex items-center justify-between gap-1">
                                     <span className="text-[9.5px] font-semibold uppercase text-slate-400">

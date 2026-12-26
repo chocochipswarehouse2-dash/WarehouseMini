@@ -32,7 +32,7 @@ import { SopPresentationModal } from './SopPresentationModal';
 import { StoreHelpModal } from './StoreHelpModal';
 import { SuperadminKnowledgeHubModal } from './SuperadminKnowledgeHubModal';
 import { fetchStoreHelpTickets } from '../../services/storeHelpService';
-import { isRealAlterItem, hasRealAlterItems, getRealAlterItems, hasValidArData, isStandaloneArOrder, orderNeedsResi, isKirimKeStoreOrder, isExternalCourier, getItemAlterationSummary, getOrderAlterationPhotos, getHighResPhotoUrl } from '../../utils/alterationUtils';
+import { isRealAlterItem, hasRealAlterItems, getRealAlterItems, hasValidArData, isStandaloneArOrder, isOrderDeliveryFulfilled, orderNeedsResi, isKirimKeStoreOrder, isExternalCourier, getItemAlterationSummary, getOrderAlterationPhotos, getHighResPhotoUrl } from '../../utils/alterationUtils';
 import {
   fetchOutlets,
   fetchManualShipments,
@@ -4725,17 +4725,10 @@ _WMS Warehouse System_`;
   };
 
   // Helper: Tahap Selesai
-  // Selesai = Sudah terisi resi paket untuk paket yang memerlukan resi (ke customer / store via ekspedisi) | Opsi kirim drop di toko tanpa jasa kirim tidak memerlukan resi paket
+  // Selesai jika salah satu bukti pengiriman sudah terisi (No. Resi ATAU Jadwal Kirim Store),
+  // sehingga perubahan jasa kirim di tengah proses (mis. JNE -> Kurir Internal / GoSend) tetap dianggap selesai.
   const isOrderSelesai = (order: ManualShipmentOrder): boolean => {
-    if (order.status === 'batal') return false;
-
-    if (!orderNeedsResi(order)) {
-      // Drop di toko tanpa jasa kirim eksternal: tidak wajib isi resi paket
-      return !!(order.tgl_jadwal_kirim_store && order.tgl_jadwal_kirim_store.trim()) || order.status === 'dikirim' || order.status === 'selesai';
-    } else {
-      // Kirim ke Customer atau Kirim ke Store via Ekspedisi: WAJIB sudah ada No. Resi!
-      return !!(order.no_resi && order.no_resi.trim());
-    }
+    return isOrderDeliveryFulfilled(order);
   };
 
   // Helper: Resolve info packing dari metadata [STORE_METADATA] manual_shipment atau indeks Scan Packing Universal

@@ -20,6 +20,7 @@ import {
 } from './supabase';
 import {
   hasValidArData,
+  isOrderDeliveryFulfilled,
   orderNeedsResi,
   isKirimKeStoreOrder,
   isRealAlterItem,
@@ -1562,12 +1563,13 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
   const hasResi = Boolean(item.no_resi && String(item.no_resi).trim());
   const hasJadwalStore = Boolean(effectiveTglJadwalStore && String(effectiveTglJadwalStore).trim());
 
-  // ATURAN KETAT: Pesanan yang wajib resi (Ekspedisi ke Customer / Store) HANYA dianggap Dikirim/Selesai jika No. Resi sudah terisi!
+  // Salah satu bukti pengiriman (No. Resi ATAU Jadwal Kirim Store) dianggap sudah dikirim/selesai
+  // agar perubahan jasa kirim di tengah jalan (mis. JNE -> Kurir Internal / GoSend) tetap sinkron.
   const isOrderShippedOrDone =
     rawOrderStatus !== 'batal' &&
-    (needsResi
-      ? hasResi
-      : hasJadwalStore || rawOrderStatus === 'dikirim' || rawOrderStatus === 'selesai');
+    (hasResi ||
+      hasJadwalStore ||
+      (!needsResi && (rawOrderStatus === 'dikirim' || rawOrderStatus === 'selesai')));
 
   const flowStageStr = String(alteration_repair_data?.status_flow || '').toLowerCase().trim();
   const isOrderWarehouseReceived =
@@ -2065,7 +2067,8 @@ export async function editManualShipment(payload: ManualShipmentOrder): Promise<
       if (
         patchPayload.status === 'dikirim' &&
         orderNeedsResi(payload) &&
-        !(payload.no_resi && String(payload.no_resi).trim())
+        !(payload.no_resi && String(payload.no_resi).trim()) &&
+        !(payload.tgl_jadwal_kirim_store && String(payload.tgl_jadwal_kirim_store).trim())
       ) {
         patchPayload.status =
           payload.is_picking_printed && payload.is_label_printed ? 'diproses' : 'diterima';
@@ -2315,11 +2318,7 @@ export async function updateOrderPrintStatus(
             ['diterima_warehouse', 'dalam_pengerjaan', 'selesai_qc', 'siap_dikirim'].includes(flowStr);
           const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
           const needsResi = orderNeedsResi(targetOrder);
-          const isAlreadyShipped = needsResi
-            ? !!(targetOrder.no_resi && targetOrder.no_resi.trim())
-            : !!(targetOrder.tgl_jadwal_kirim_store && targetOrder.tgl_jadwal_kirim_store.trim()) ||
-              currentStatus === 'dikirim' ||
-              currentStatus === 'selesai';
+          const isAlreadyShipped = isOrderDeliveryFulfilled(targetOrder);
 
           let nextStatus: ManualShipmentOrder['status'] = targetOrder.status;
           if (currentStatus !== 'batal' && !isAlreadyShipped) {
@@ -2428,8 +2427,10 @@ export async function updateAlterationFlowStage(
       newStatus = 'diproses';
     } else if (newStage === 'dikirim_kembali' || newStage === 'selesai') {
       const needsResi = orderNeedsResi(order);
-      const hasResi = !!(order.no_resi && order.no_resi.trim());
-      newStatus = !needsResi || hasResi ? 'dikirim' : 'diproses';
+      const hasDeliveryProof =
+        Boolean(order.no_resi && order.no_resi.trim()) ||
+        Boolean(order.tgl_jadwal_kirim_store && order.tgl_jadwal_kirim_store.trim());
+      newStatus = !needsResi || hasDeliveryProof ? 'dikirim' : 'diproses';
     }
 
     const updatedOrder: ManualShipmentOrder = {
@@ -4214,10 +4215,7 @@ export async function commitManualBatchPicking(params: {
             }${hasBlokFSplit ? ` (+ Blok F: ${getBlokFSjCode(block.batchNoSj)})` : ''}.`,
           };
 
-          const needsResi = orderNeedsResi(ord);
-          const hasResi = Boolean(ord.no_resi && String(ord.no_resi).trim());
-          const hasJadwal = Boolean(ord.tgl_jadwal_kirim_store && String(ord.tgl_jadwal_kirim_store).trim());
-          const isDone = needsResi ? hasResi : hasJadwal || ord.status === 'dikirim' || ord.status === 'selesai';
+          const isDone = isOrderDeliveryFulfilled(ord);
           const bothDone = Boolean(ord.is_label_printed); // picking menjadi true pada blok ini
           const flowStr = String(ord.alteration_repair_data?.status_flow || '').toLowerCase();
           const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);

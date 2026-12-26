@@ -350,3 +350,22 @@ export function orderNeedsResi(order: any): boolean {
   return true;
 }
 
+/**
+ * Single source of truth penyelesaian pengiriman Manual/Alter.
+ * Karena di operasional jasa kirim bisa berubah di tengah jalan (mis. JNE -> Kurir Internal / GoSend),
+ * pesanan dianggap selesai jika SALAH SATU bukti pengiriman sudah terisi:
+ * No. Resi ATAU Jadwal Kirim Store.
+ */
+export function isOrderDeliveryFulfilled(order: any): boolean {
+  if (!order) return false;
+  const st = String(order.status || '').toLowerCase().trim();
+  if (st === 'batal') return false;
+  const hasResi = Boolean(order.no_resi && String(order.no_resi).trim());
+  const hasJadwalStore = Boolean(order.tgl_jadwal_kirim_store && String(order.tgl_jadwal_kirim_store).trim());
+  if (hasResi || hasJadwalStore) return true;
+  if (!orderNeedsResi(order)) {
+    return st === 'dikirim' || st === 'selesai';
+  }
+  return false;
+}
+

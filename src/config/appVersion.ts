@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.10.0",
-  "versionCode": 41000,
+  "version": "v4.10.1",
+  "versionCode": 41001,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v41000-2238",
-  "releaseTitle": "WMS v4.10.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v41001-2319",
+  "releaseTitle": "WMS v4.10.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Upgrade Internal Request: pencarian produk PhysicalScanInput, sistem Draft & terapkan produk massal, Excel penerima non-SKU + deteksi duplikat HP, jasa kirim manual, tab standar Dalam Pengiriman, dan alur 2-arah stok kosong"
+    "Pesanan Manual/Alter dianggap selesai bila salah satu bukti pengiriman (No. Resi atau Jadwal Kirim Store) sudah terisi, mendukung perubahan jasa kirim di tengah proses"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.10.0",
+    "versionCode": 41000,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v41000-2238",
+    "releaseTitle": "WMS v4.10.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Upgrade Internal Request: pencarian produk PhysicalScanInput, sistem Draft & terapkan produk massal, Excel penerima non-SKU + deteksi duplikat HP, jasa kirim manual, tab standar Dalam Pengiriman, dan alur 2-arah stok kosong"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.9.1",
     "versionCode": 40901,
@@ -105,20 +116,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Seluruh helper primaryLokasi pesanan online, manual/alter, IG Live, delta sync & picking lanjutan kini memakai urutan gedung aktif (Warehouse 1 -> Warehouse 2 -> Head Office) dari sortLocationsByChannelStrategy",
       "Menghentikan bug komparator lama (priority -> qty terbanyak) yang memilih F045 (11 pcs, WH 2) di atas C008 (9 pcs, WH 1)",
       "SJ Store tetap mengutamakan Warehouse 2 -> Warehouse 1 sesuai strategi masing-masing kanal"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.6.1",
-    "versionCode": 40601,
-    "buildDate": "25 Desember 2026",
-    "buildHash": "wms-261225-v40601-2143",
-    "releaseTitle": "WMS v4.6.1 — Klik Order ID di Live Chat, Format Pesan Rapi, Pembatas Barcode & PDF BBK 1 Halaman",
-    "releaseNotes": [
-      "Klik badge ORDER/SJ/SKU maupun nomor pesanan/tiket di Live Chat kini langsung membuka halaman & memfilter pesanan terkait (termasuk BRC/RQS/BUY Layanan Store, Manual/Alter & Retur)",
-      "Perapihan format seluruh pesan otomatis Live Chat (Manual Shipment, SPK Alterasi, Request Barcode & Layanan Store) menjadi 2 baris per produk tanpa teks teknis/tag berantakan",
-      "Stiker thermal PEMBATAS OUTLET kini memisahkan nama Store (auto-fit) dan nomor tiket BRC sehingga tidak lagi terpotong",
-      "PDF Bukti Bank Keluar (BBK) A4 Landscape kini menyesuaikan spasi vertikal otomatis agar tabel, keterangan & tanda tangan muat utuh 1 halaman"
     ],
     "minSupportedVersion": "v2.0.0"
   }
