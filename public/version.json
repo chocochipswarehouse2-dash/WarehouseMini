@@ -1,11 +1,11 @@
 {
-  "version": "v4.7.1",
-  "versionCode": 40701,
+  "version": "v4.7.2",
+  "versionCode": 40702,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40701-1354",
-  "releaseTitle": "WMS v4.7.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v40702-1505",
+  "releaseTitle": "WMS v4.7.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah filter sumber picking WH 1, WH 2 & Rak WH 2 (F-I) di Keranjang Order Picking dan Distribusi Picking Modal"
+    "Fix cetak SJ A4 & Tugas Picking agar ketat mengikuti Area Sumber Picking (WH 1 / WH 2 / Rak WH 2) dan tidak bocor ke rak A-E"
   ],
   "minSupportedVersion": "v2.0.0"
 }

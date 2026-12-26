@@ -4,6 +4,11 @@
 
 ---
 
+## v4.7.2 — 26 Desember 2026
+- **Fix Cetak SJ A4 & Tugas Picking Wajib Patuh ke `source_area` (`WH 1` / `WH 2` / `Rak WH 2`) (`src/services/stockReservationService.ts`, `src/services/supabase.ts`, `src/components/PesananSaya/DistribusiPickingModal.tsx`)**:
+  - **Root Cause**: Pratinjau `DistribusiPickingModal` sudah benar memfilter lokasi berdasarkan `source_area = 'WH_2'`, namun saat klik **Cetak Kertas (A4)** atau **Kirim ke Tugas Picking App**, `ensurePickingInvoiceForSjSupabase` dan `createPickingSuratJalanSupabase` dipanggil **tanpa meneruskan `d.source_area`**. Akibatnya `buildCandidateLocationsForPickingItems` menyusun kandidat lintas gedung mulai dari rak WH 1 (`A003`, `A007`, `B002`, `B006`...) dan RPC/fallback mengunci rak WH 1 ke Surat Jalan WH 2.
+  - **Fix**: Menambahkan helper `isSpecificPickingSourceArea` & `matchesPickingSourceArea` di `stockReservationService.ts`, memfilter kandidat stok, `explicitParts`, dan fallback reroute/katalog di `buildCandidateLocationsForPickingItems`, `resolveLocationsWithLevel1ReservationFallback`, `createPickingSuratJalanSupabase`, dan `ensurePickingInvoiceForSjSupabase` saat `options?.sourceArea` spesifik (`WH_1`, `WH_2`, `Warehouse`, `Warehouse 2`, `Kolian`, `Blok F`, dll.), serta meneruskan `{ sourceArea: d.source_area }` (dan `'-'` untuk item kosong) dari `DistribusiPickingModal`.
+
 ## v4.7.1 — 26 Desember 2026
 - **Tambah Filter Sumber Picking `WH 1`, `WH 2`, & `Rak WH 2 (F–I)` di Keranjang Order Picking (`src/components/inventory/InventoryPickingCartDrawer.tsx`, `src/components/InventoryView.tsx`, `src/components/PesananSaya/DistribusiPickingModal.tsx`)**:
   - Menambahkan filter tingkat gedung **`WH 1`** (`gudang_1`: Rak A–E, Aksesoris & Transit) dan **`WH 2`** (`gudang_3_wh_new`: Rak F–I & Kolian) serta filter area rak eksplisit **`Rak WH 1 (A–E)`** (`Warehouse`) dan **`Rak WH 2 (F–I)`** (`Warehouse 2`) ke bar **`AREA SUMBER PICKING`** menggunakan `loadLocalRackCapacityConfig` & `resolveWarehouseIdForLocation` (**0 byte egress**, 1x baca config di luar loop `useMemo`).

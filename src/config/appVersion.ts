@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.7.1",
-  "versionCode": 40701,
+  "version": "v4.7.2",
+  "versionCode": 40702,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40701-1354",
-  "releaseTitle": "WMS v4.7.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v40702-1505",
+  "releaseTitle": "WMS v4.7.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah filter sumber picking WH 1, WH 2 & Rak WH 2 (F-I) di Keranjang Order Picking dan Distribusi Picking Modal"
+    "Fix cetak SJ A4 & Tugas Picking agar ketat mengikuti Area Sumber Picking (WH 1 / WH 2 / Rak WH 2) dan tidak bocor ke rak A-E"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.7.1",
+    "versionCode": 40701,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v40701-1354",
+    "releaseTitle": "WMS v4.7.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tambah filter sumber picking WH 1, WH 2 & Rak WH 2 (F-I) di Keranjang Order Picking dan Distribusi Picking Modal"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.7.0",
     "versionCode": 40700,
@@ -108,17 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.5.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Riwayat Gaji Permanen bertanggal efektif (tengah siklus hitung penuh), lampiran Form Pengajuan & Rincian Pembayaran Gaji pada PDF/Excel BBK, serta aturan minimal lembur 30 menit (<20 menit tidak dihitung)."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.4.0",
-    "versionCode": 40400,
-    "buildDate": "25 Desember 2026",
-    "buildHash": "wms-261225-v40400-1945",
-    "releaseTitle": "WMS v4.4.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Fitur Rekap Pengajuan Pembayaran Gaji (BBK Finance) & Nomor Rekening Karyawan, penyatuan halaman Presensi+Roster dan Karyawan+Rekap Gaji sesuai role akses, serta proteksi Slip Gaji karyawan agar tidak dapat dicetak."
     ],
     "minSupportedVersion": "v2.0.0"
   }

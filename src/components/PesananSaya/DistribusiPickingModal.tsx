@@ -707,17 +707,30 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
             lockedSummary.rows.length > 0 &&
             lockedSummary.canRegenerate
           ) {
-            const regenPayload = group.items.map((it) => ({
-              sku: it.sku,
-              nama_produk: it.nama_produk,
-              size: it.size,
-              lokasi: it.primaryLokasi && it.primaryLokasi !== 'Belum Ada Rak' ? it.primaryLokasi : it.lokasi,
-              qty_req: it.qty,
-            }));
+            const regenPayload = group.items.map((it) => {
+              const allValidCodes = (it.locList || [])
+                .filter((l) => (l.qty || 0) > 0)
+                .map((l) => l.lokasi)
+                .join(', ');
+              return {
+                sku: it.sku,
+                nama_produk: it.nama_produk,
+                size: it.size,
+                lokasi:
+                  allValidCodes ||
+                  (it.isKosong
+                    ? '-'
+                    : it.primaryLokasi && it.primaryLokasi !== 'Belum Ada Rak'
+                    ? it.primaryLokasi
+                    : it.lokasi),
+                qty_req: it.qty,
+              };
+            });
             const regenRes = await createPickingSuratJalanSupabase(
               d.no_sj,
               d.destination || 'Store',
-              regenPayload
+              regenPayload,
+              { sourceArea: d.source_area }
             );
             invCode = regenRes.invoice_picking || lockedSummary.invoicePicking || '';
             if (Array.isArray(regenRes.createdItems) && regenRes.createdItems.length > 0) {
@@ -763,13 +776,26 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
             const ensured = await ensurePickingInvoiceForSjSupabase(
               d.no_sj,
               d.destination || 'Store',
-              group.items.map((it) => ({
-                sku: it.sku,
-                nama_produk: it.nama_produk,
-                size: it.size,
-                lokasi: it.primaryLokasi && it.primaryLokasi !== 'Belum Ada Rak' ? it.primaryLokasi : it.lokasi,
-                qty_req: it.qty,
-              }))
+              group.items.map((it) => {
+                const allValidCodes = (it.locList || [])
+                  .filter((l) => (l.qty || 0) > 0)
+                  .map((l) => l.lokasi)
+                  .join(', ');
+                return {
+                  sku: it.sku,
+                  nama_produk: it.nama_produk,
+                  size: it.size,
+                  lokasi:
+                    allValidCodes ||
+                    (it.isKosong
+                      ? '-'
+                      : it.primaryLokasi && it.primaryLokasi !== 'Belum Ada Rak'
+                      ? it.primaryLokasi
+                      : it.lokasi),
+                  qty_req: it.qty,
+                };
+              }),
+              { sourceArea: d.source_area }
             );
             invCode = ensured.invoice_picking || lockedSummary?.invoicePicking || '';
             if (ensured.created && Array.isArray(ensured.createdItems) && ensured.createdItems.length > 0) {
@@ -1194,7 +1220,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
             sku: it.sku,
             nama_produk: it.nama_produk,
             size: it.size,
-            lokasi: allValidCodes || it.primaryLokasi || it.lokasi,
+            lokasi: allValidCodes || (it.isKosong ? '-' : it.primaryLokasi || it.lokasi),
             qty_req: it.qty,
           };
         });
@@ -1202,7 +1228,8 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         const res = await createPickingSuratJalanSupabase(
           d.no_sj,
           d.destination || 'Gudang',
-          itemsForApp
+          itemsForApp,
+          { sourceArea: d.source_area }
         );
 
         if (res.success) {

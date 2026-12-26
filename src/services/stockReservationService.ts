@@ -7,7 +7,12 @@ import {
   normalizeLokasi,
   supabaseFetch,
 } from './supabase';
-import { loadLocalRackCapacityConfig, type PickingChannelId } from './rackCapacityService';
+import {
+  loadLocalRackCapacityConfig,
+  resolveWarehouseIdForLocation,
+  type PickingChannelId,
+  type RackCapacityConfig,
+} from './rackCapacityService';
 import {
   inferPickingChannelFromCode,
   sortLocationsByChannelStrategy,
@@ -965,12 +970,71 @@ export interface AtomicPickingRpcResult {
 
 let atomicRpcAvailability: 'unknown' | 'available' | 'missing' = 'unknown';
 
+export function isSpecificPickingSourceArea(sourceArea?: string): boolean {
+  const clean = String(sourceArea || '').trim().toUpperCase();
+  return Boolean(clean && clean !== 'ALL' && clean !== 'ALL_NORMAL');
+}
+
+export function matchesPickingSourceArea(
+  loc: string,
+  area: string | undefined,
+  sourceArea: string | undefined,
+  cfg?: RackCapacityConfig
+): boolean {
+  const rawLoc = String(loc || '').trim().toUpperCase();
+  const cleanLoc = normalizeLokasi(rawLoc) || rawLoc;
+  if (!cleanLoc || cleanLoc === '-' || cleanLoc === '--' || cleanLoc === 'KOSONG') {
+    return false;
+  }
+  if (!isSpecificPickingSourceArea(sourceArea)) {
+    return true;
+  }
+  const cleanSource = String(sourceArea).trim();
+  const upper = cleanSource.toUpperCase();
+  const detectedArea = getAreaFromLokasi(cleanLoc, area);
+  const rackCfg = cfg || loadLocalRackCapacityConfig();
+
+  if (upper === 'ALL_INCLUDING_PERBAIKAN') {
+    return detectedArea !== 'Anomali' && detectedArea !== 'Staging' && detectedArea !== 'Sortir';
+  }
+  if (upper === 'WH_1' || upper === 'WAREHOUSE 1') {
+    return (
+      detectedArea !== 'Perbaikan' &&
+      detectedArea !== 'Anomali' &&
+      detectedArea !== 'Staging' &&
+      detectedArea !== 'Sortir' &&
+      resolveWarehouseIdForLocation(cleanLoc, rackCfg) === 'gudang_1'
+    );
+  }
+  if (upper === 'WH_2') {
+    return (
+      detectedArea !== 'Perbaikan' &&
+      detectedArea !== 'Anomali' &&
+      detectedArea !== 'Staging' &&
+      detectedArea !== 'Sortir' &&
+      resolveWarehouseIdForLocation(cleanLoc, rackCfg) === 'gudang_3_wh_new'
+    );
+  }
+  if (upper === 'STUDIO' || upper === 'SHOPEE' || upper === 'TIKTOK') {
+    return cleanLoc.includes(upper);
+  }
+  if (upper === 'IGLIVE' || upper === 'IG LIVE') {
+    return cleanLoc.includes('IGLIVE') || cleanLoc.includes('IG LIVE');
+  }
+
+  const normalizedTarget = cleanSource.toLowerCase() === 'koli' ? 'kolian' : cleanSource.toLowerCase();
+  const normalizedDetected = detectedArea.toLowerCase() === 'koli' ? 'kolian' : detectedArea.toLowerCase();
+  return normalizedDetected === normalizedTarget;
+}
+
 export function buildCandidateLocationsForPickingItems(
   items: Array<{ sku: string; lokasi?: string }>,
   noSj: string,
-  tujuan?: string
+  tujuan?: string,
+  sourceArea?: string
 ): Map<string, string[]> {
   const cfg = loadLocalRackCapacityConfig();
+  const hasSpecificSource = isSpecificPickingSourceArea(sourceArea);
   const channelId = inferPickingChannelFromCode(noSj, tujuan);
   const stockCache = getMemoryStokFisikCache() || [];
   const bySku = new Map<string, Array<{ lokasi: string; qty: number; area?: string }>>();
@@ -981,6 +1045,7 @@ export function buildCandidateLocationsForPickingItems(
     const rawLok = String(r?.lokasi || '').trim().toUpperCase();
     const lok = normalizeLokasi(rawLok) || rawLok;
     if (!s || !lok || q <= 0) continue;
+    if (hasSpecificSource && !matchesPickingSourceArea(lok, r.area, sourceArea, cfg)) continue;
     let list = bySku.get(s);
     if (!list) {
       list = [];
@@ -994,15 +1059,28 @@ export function buildCandidateLocationsForPickingItems(
     const cleanSku = String(it.sku || '').trim().toUpperCase();
     if (!cleanSku || out.has(cleanSku)) continue;
     const rawList = bySku.get(cleanSku) || [];
-    const sorted = sortLocationsByChannelStrategy(rawList, channelId, cfg);
-    const ordered = sorted.primaryLocs.map((l) => l.lokasi);
+    const ordered = hasSpecificSource
+      ? [...rawList]
+          .sort((a, b) => {
+            const pA = getPickingPriority(a.lokasi, a.area);
+            const pB = getPickingPriority(b.lokasi, b.area);
+            if (pA !== pB) return pA - pB;
+            const qtyDiff = (b.qty || 0) - (a.qty || 0);
+            if (qtyDiff !== 0) return qtyDiff;
+            return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+          })
+          .map((l) => l.lokasi)
+      : sortLocationsByChannelStrategy(rawList, channelId, cfg).primaryLocs.map((l) => l.lokasi);
     const explicitParts = String(it.lokasi || '')
       .split(/[,/;\n|]+/)
       .map((part) => {
         const up = part.trim().toUpperCase();
         return up ? normalizeLokasi(up) || up : '';
       })
-      .filter((p) => p && p !== '-' && p !== 'KOSONG' && p !== 'ONLINE' && p !== 'OFFLINE');
+      .filter((p) => {
+        if (!p || p === '-' || p === 'KOSONG' || p === 'ONLINE' || p === 'OFFLINE') return false;
+        return hasSpecificSource ? matchesPickingSourceArea(p, undefined, sourceArea, cfg) : true;
+      });
     for (let i = explicitParts.length - 1; i >= 0; i--) {
       const ep = explicitParts[i];
       if (!ordered.includes(ep)) {
@@ -1081,11 +1159,12 @@ export async function tryAtomicPickingBatchRpc(params: {
  */
 export async function resolveLocationsWithLevel1ReservationFallback<
   T extends { sku: string; lokasi: string; qty_req: number }
->(items: T[], noSj: string, tujuan?: string): Promise<T[]> {
+>(items: T[], noSj: string, tujuan?: string, sourceArea?: string): Promise<T[]> {
   if (!Array.isArray(items) || items.length === 0) return items;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return items;
 
   const cfg = loadLocalRackCapacityConfig();
+  const hasSpecificSource = isSpecificPickingSourceArea(sourceArea);
   const ttlHours = Math.max(1, Math.min(168, Number(cfg.reservationTtlHours) || 24));
   const resSummary = await fetchActiveBinReservations(ttlHours, { forceRefresh: true }).catch(
     () => null
@@ -1103,6 +1182,7 @@ export async function resolveLocationsWithLevel1ReservationFallback<
     const l = normalizeLokasi(rawL) || rawL;
     const q = Math.max(0, Number(r?.sisa_stok) || 0);
     if (!s || !l || q <= 0) continue;
+    if (hasSpecificSource && !matchesPickingSourceArea(l, r.area, sourceArea, cfg)) continue;
     const k = buildSkuLocReservationKey(s, l);
     physBySkuLoc.set(k, (physBySkuLoc.get(k) || 0) + q);
     let list = allLocsBySku.get(s);
@@ -1144,7 +1224,10 @@ export async function resolveLocationsWithLevel1ReservationFallback<
         const up = part.trim().toUpperCase();
         return up ? normalizeLokasi(up) || up : '';
       })
-      .filter((p) => p && p !== '-' && p !== 'KOSONG' && p !== 'ONLINE' && p !== 'OFFLINE');
+      .filter((p) => {
+        if (!p || p === '-' || p === 'KOSONG' || p === 'ONLINE' || p === 'OFFLINE') return false;
+        return hasSpecificSource ? matchesPickingSourceArea(p, undefined, sourceArea, cfg) : true;
+      });
 
     let anyCacheMatch = false;
     for (const partLok of explicitParts) {
@@ -1164,13 +1247,22 @@ export async function resolveLocationsWithLevel1ReservationFallback<
 
     // If local stock cache isn't loaded for this SKU, preserve single normalized location without overriding blindly
     if (!anyCacheMatch && !allLocsBySku.has(cleanSku)) {
-      const firstClean = explicitParts[0] || rawCurrentLok;
+      const firstClean = explicitParts[0] || (hasSpecificSource ? '-' : rawCurrentLok);
       return firstClean === it.lokasi ? it : { ...it, lokasi: firstClean };
     }
 
-    // Current rack is already claimed by another active picking task -> reroute along Multi-Building strategy
-    const sorted = sortLocationsByChannelStrategy(allLocsBySku.get(cleanSku) || [], channelId, cfg);
-    for (const cand of sorted.primaryLocs) {
+    // Current rack is already claimed by another active picking task -> reroute along Multi-Building strategy (or within sourceArea)
+    const rerouteCandidates = hasSpecificSource
+      ? [...(allLocsBySku.get(cleanSku) || [])].sort((a, b) => {
+          const pA = getPickingPriority(a.lokasi, a.area);
+          const pB = getPickingPriority(b.lokasi, b.area);
+          if (pA !== pB) return pA - pB;
+          const qtyDiff = (b.qty || 0) - (a.qty || 0);
+          if (qtyDiff !== 0) return qtyDiff;
+          return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+        })
+      : sortLocationsByChannelStrategy(allLocsBySku.get(cleanSku) || [], channelId, cfg).primaryLocs;
+    for (const cand of rerouteCandidates) {
       const ck = buildSkuLocReservationKey(cleanSku, cand.lokasi);
       const cPhys = physBySkuLoc.get(ck) || cand.qty;
       const rawCRes = resSummary.bySkuLoc.get(ck)?.totalQty || 0;
