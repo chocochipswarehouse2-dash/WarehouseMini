@@ -244,6 +244,15 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       const detected = getAreaFromLokasi(cleanLoc, area);
       return isWarehouseLocation(cleanLoc, area) || detected === 'Perbaikan';
     }
+    // Gedung spesifik: WH 1 (Warehouse 1) / WH 2 (Warehouse 2)
+    if (upperSource === 'WH_1' || upperSource === 'WAREHOUSE 1') {
+      const cfg = loadLocalRackCapacityConfig();
+      return isWarehouseLocation(cleanLoc, area) && resolveWarehouseIdForLocation(cleanLoc, cfg) === 'gudang_1';
+    }
+    if (upperSource === 'WH_2') {
+      const cfg = loadLocalRackCapacityConfig();
+      return isWarehouseLocation(cleanLoc, area) && resolveWarehouseIdForLocation(cleanLoc, cfg) === 'gudang_3_wh_new';
+    }
     // Sub-lokasi spesifik Blok F: STUDIO, SHOPEE, TIKTOK, IGLIVE
     if (upperSource === 'STUDIO') return cleanLoc.includes('STUDIO');
     if (upperSource === 'SHOPEE') return cleanLoc.includes('SHOPEE');
@@ -260,8 +269,12 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
   const formatSourceAreaBadge = (sourceArea?: string): string => {
     const map: Record<string, string> = {
-      ALL_NORMAL: 'Semua Area (incl. Blok F & OnProgress)',
+      ALL_NORMAL: 'Semua Area (WH 1, WH 2, Blok F & OnProgress)',
       ALL_INCLUDING_PERBAIKAN: 'Semua Area + Perbaikan',
+      WH_1: 'Gedung WH 1 (Warehouse 1)',
+      WH_2: 'Gedung WH 2 (Warehouse 2)',
+      Warehouse: 'Rak WH 1 (A–E)',
+      'Warehouse 2': 'Rak WH 2 (F–I)',
       OnProgress: 'OnProgress (Virtual)',
       STUDIO: 'Studio (Blok F)',
       SHOPEE: 'Shopee (Blok F)',

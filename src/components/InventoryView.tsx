@@ -870,15 +870,19 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     const rawSourceArea = String(details.source_area || 'ALL').trim();
     const activeSourceArea = rawSourceArea === 'ALL' ? 'ALL_NORMAL' : rawSourceArea;
     const sourceAreaLabelMap: Record<string, string> = {
-      ALL_NORMAL: 'Semua Area (incl. Blok F)',
+      ALL_NORMAL: 'Semua Area (WH 1, WH 2 & Blok F)',
       ALL_INCLUDING_PERBAIKAN: 'Semua Area + Perbaikan',
+      WH_1: 'Gedung WH 1 (Warehouse 1)',
+      WH_2: 'Gedung WH 2 (Warehouse 2)',
+      Warehouse: 'Rak WH 1 (A–E)',
+      'Warehouse 2': 'Rak WH 2 (F–I)',
+      OnProgress: 'OnProgress (Virtual)',
       STUDIO: 'Studio (Blok F)',
       SHOPEE: 'Shopee (Blok F)',
       TIKTOK: 'TikTok (Blok F)',
       IGLIVE: 'IG Live (Blok F)',
       'Blok F': 'Blok F',
       Perbaikan: 'Perbaikan',
-      Warehouse: 'Warehouse',
       Kolian: 'Kolian',
       Aksesoris: 'Aksesoris',
       Transit: 'Transit',

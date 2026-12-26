@@ -4,6 +4,11 @@
 
 ---
 
+## v4.7.1 — 26 Desember 2026
+- **Tambah Filter Sumber Picking `WH 1`, `WH 2`, & `Rak WH 2 (F–I)` di Keranjang Order Picking (`src/components/inventory/InventoryPickingCartDrawer.tsx`, `src/components/InventoryView.tsx`, `src/components/PesananSaya/DistribusiPickingModal.tsx`)**:
+  - Menambahkan filter tingkat gedung **`WH 1`** (`gudang_1`: Rak A–E, Aksesoris & Transit) dan **`WH 2`** (`gudang_3_wh_new`: Rak F–I & Kolian) serta filter area rak eksplisit **`Rak WH 1 (A–E)`** (`Warehouse`) dan **`Rak WH 2 (F–I)`** (`Warehouse 2`) ke bar **`AREA SUMBER PICKING`** menggunakan `loadLocalRackCapacityConfig` & `resolveWarehouseIdForLocation` (**0 byte egress**, 1x baca config di luar loop `useMemo`).
+  - Memperbaiki inisialisasi hitungan badge `OnProgress` yang sebelumnya terlewat di `areaSkuCounts`, menambahkan normalisasi area `'Warehouse 2'` (`wh 2`/`wh2`), serta menyelaraskan pencocokan `source_area` (`WH_1`, `WH_2`, `Warehouse`, `Warehouse 2`) dan label badge di `InventoryView` & `DistribusiPickingModal`.
+
 ## v4.7.0 — 26 Desember 2026
 - **Tampilan Tabel Otomatis & Salin 1-Klik (Excel/Sheets & WA) di Live Chat (`src/utils/chatMessageTableParser.ts`, `src/components/LiveChat/LiveChatWorkspace.tsx`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)**:
   - Menambahkan parser client-side `parseChatMessageBlocks` (**0 byte egress**) yang otomatis merender daftar produk operasional terstruktur (Selisih Cek SJ 2-baris maupun legacy 1-baris, Request Barcode, Manual Shipment, SPK Alterasi, Request Produk, Inter-Store) serta tabel Markdown (`| ... |`) & Excel TSV di dalam bubble Live Chat sebagai **kartu tabel rapi kontras tinggi** (`No | SKU | Nama Produk | Size | SJ/Fisik/Selisih` atau `Qty/Sumber/Layanan`).

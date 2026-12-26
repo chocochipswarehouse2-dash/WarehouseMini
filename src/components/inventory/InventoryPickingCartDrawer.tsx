@@ -26,6 +26,11 @@ import {
 import * as XLSX from 'xlsx';
 import type { ProductItem } from '../../types';
 import { getAreaFromLokasi } from '../../services/supabase';
+import {
+  loadLocalRackCapacityConfig,
+  resolveWarehouseIdForLocation,
+  type RackCapacityConfig,
+} from '../../services/rackCapacityService';
 import { rankProductPartialMatches } from '../../utils/sortUtils';
 
 export interface InventoryCartItem {
@@ -68,33 +73,38 @@ export interface InventoryPickingCartDrawerProps {
 }
 
 const SOURCE_AREA_OPTIONS = [
-  { id: 'ALL', label: 'Semua Area Normal', shortLabel: 'Semua Area', desc: 'Warehouse, Kolian, Aksesoris, Transit, Blok F & OnProgress' },
-  { id: 'Warehouse', label: 'Warehouse', shortLabel: 'Warehouse', desc: 'Hanya rak A/B/C/D/E' },
+  { id: 'ALL', label: 'Semua Area Normal', shortLabel: 'Semua Area', desc: 'WH 1, WH 2, Kolian, Aksesoris, Transit, Blok F & OnProgress' },
+  { id: 'WH_1', label: 'Gedung WH 1 (Warehouse 1)', shortLabel: 'WH 1', desc: 'Seluruh stok normal Gedung Warehouse 1 (Rak A–E, Aksesoris & Transit)' },
+  { id: 'WH_2', label: 'Gedung WH 2 (Warehouse 2)', shortLabel: 'WH 2', desc: 'Seluruh stok normal Gedung Warehouse 2 (Rak F–I & Kolian)' },
+  { id: 'Warehouse', label: 'Rak WH 1 (A–E)', shortLabel: 'Rak WH 1', desc: 'Khusus rak utama A/B/C/D/E di WH 1' },
+  { id: 'Warehouse 2', label: 'Rak WH 2 (F–I)', shortLabel: 'Rak WH 2', desc: 'Khusus rak utama F/G/H/I di WH 2' },
+  { id: 'Kolian', label: 'Kolian / Koli', shortLabel: 'Kolian', desc: 'Rak R0, V0, Z0 & KOLI' },
   { id: 'Blok F', label: 'Semua Blok F', shortLabel: 'Blok F', desc: 'STUDIO, SHOPEE, TIKTOK, IGLIVE' },
   { id: 'STUDIO', label: 'Studio (Blok F)', shortLabel: 'Studio', desc: 'Khusus stok di rak STUDIO' },
   { id: 'SHOPEE', label: 'Shopee (Blok F)', shortLabel: 'Shopee', desc: 'Khusus stok di rak SHOPEE' },
   { id: 'TIKTOK', label: 'TikTok (Blok F)', shortLabel: 'TikTok', desc: 'Khusus stok di rak TIKTOK' },
   { id: 'IGLIVE', label: 'IG Live (Blok F)', shortLabel: 'IG Live', desc: 'Khusus stok di rak IGLIVE' },
   { id: 'OnProgress', label: 'OnProgress (Virtual)', shortLabel: 'OnProgress', desc: 'Stok virtual NEW001–999 & BIS001–999 (tanpa batas kapasitas)' },
-  { id: 'Perbaikan', label: 'Perbaikan', shortLabel: 'Perbaikan', desc: 'CC (Cuci), PMK (Permak), DF (Defect), SORTIR' },
-  { id: 'ALL_INCLUDING_PERBAIKAN', label: 'Semua + Perbaikan', shortLabel: 'Semua + Perbaikan', desc: 'Gabungan seluruh area termasuk Blok F & Perbaikan' },
-  { id: 'Kolian', label: 'Kolian / Koli', shortLabel: 'Kolian', desc: 'Rak R0, V0, Z0 & KOLI' },
   { id: 'Aksesoris', label: 'Aksesoris', shortLabel: 'Aksesoris', desc: 'BELT, CARD, GIFT, BOX' },
   { id: 'Transit', label: 'Transit', shortLabel: 'Transit', desc: 'Area X / TRANSIT' },
+  { id: 'Perbaikan', label: 'Perbaikan', shortLabel: 'Perbaikan', desc: 'CC (Cuci), PMK (Permak), DF (Defect), SORTIR' },
+  { id: 'ALL_INCLUDING_PERBAIKAN', label: 'Semua + Perbaikan', shortLabel: 'Semua + Perbaikan', desc: 'Gabungan seluruh area termasuk Blok F & Perbaikan' },
   { id: 'Anomali', label: 'Anomali', shortLabel: 'Anomali', desc: 'Lokasi non-standar / perlu verifikasi' },
 ];
 
 function normalizeLocArea(loc: { lokasi: string; area?: string }): string {
   const rawArea = String(loc.area || '').trim();
   if (rawArea) {
-    if (rawArea.toLowerCase() === 'koli' || rawArea.toLowerCase() === 'kolian') return 'Kolian';
-    if (rawArea.toLowerCase() === 'warehouse') return 'Warehouse';
-    if (rawArea.toLowerCase() === 'blok f') return 'Blok F';
-    if (rawArea.toLowerCase() === 'aksesoris') return 'Aksesoris';
-    if (rawArea.toLowerCase() === 'transit') return 'Transit';
-    if (rawArea.toLowerCase() === 'onprogress') return 'OnProgress';
-    if (rawArea.toLowerCase() === 'perbaikan') return 'Perbaikan';
-    if (rawArea.toLowerCase() === 'anomali') return 'Anomali';
+    const low = rawArea.toLowerCase();
+    if (low === 'koli' || low === 'kolian') return 'Kolian';
+    if (low === 'warehouse 2' || low === 'wh 2' || low === 'wh2') return 'Warehouse 2';
+    if (low === 'warehouse') return 'Warehouse';
+    if (low === 'blok f') return 'Blok F';
+    if (low === 'aksesoris') return 'Aksesoris';
+    if (low === 'transit') return 'Transit';
+    if (low === 'onprogress') return 'OnProgress';
+    if (low === 'perbaikan') return 'Perbaikan';
+    if (low === 'anomali') return 'Anomali';
   }
   return getAreaFromLokasi(loc.lokasi, loc.area);
 }
@@ -111,13 +121,32 @@ function detectBlokFSubLocation(lokasi: string): 'STUDIO' | 'SHOPEE' | 'TIKTOK' 
 function matchesCartSourceArea(
   loc: { lokasi: string; area?: string },
   locArea: string,
-  selectedSourceArea: string
+  selectedSourceArea: string,
+  rackCfg: RackCapacityConfig
 ): boolean {
   if (selectedSourceArea === 'ALL') {
     return locArea !== 'Perbaikan' && locArea !== 'Anomali';
   }
   if (selectedSourceArea === 'ALL_INCLUDING_PERBAIKAN') {
     return locArea !== 'Anomali';
+  }
+  if (selectedSourceArea === 'WH_1') {
+    return (
+      locArea !== 'Perbaikan' &&
+      locArea !== 'Anomali' &&
+      locArea !== 'Staging' &&
+      locArea !== 'Sortir' &&
+      resolveWarehouseIdForLocation(loc.lokasi, rackCfg) === 'gudang_1'
+    );
+  }
+  if (selectedSourceArea === 'WH_2') {
+    return (
+      locArea !== 'Perbaikan' &&
+      locArea !== 'Anomali' &&
+      locArea !== 'Staging' &&
+      locArea !== 'Sortir' &&
+      resolveWarehouseIdForLocation(loc.lokasi, rackCfg) === 'gudang_3_wh_new'
+    );
   }
   if (
     selectedSourceArea === 'STUDIO' ||
@@ -242,15 +271,20 @@ export const InventoryPickingCartDrawer: React.FC<InventoryPickingCartDrawerProp
 
   // Hitung jumlah SKU aktif per area & susun daftar produk terfilter sesuai Area Sumber Picking
   const { scopedAvailableRows, areaSkuCounts, allPositiveLocsBySku } = useMemo(() => {
+    const rackCfg = loadLocalRackCapacityConfig();
     const counts: Record<string, number> = {
       ALL: 0,
       ALL_INCLUDING_PERBAIKAN: 0,
+      WH_1: 0,
+      WH_2: 0,
       Warehouse: 0,
+      'Warehouse 2': 0,
       'Blok F': 0,
       STUDIO: 0,
       SHOPEE: 0,
       TIKTOK: 0,
       IGLIVE: 0,
+      OnProgress: 0,
       Kolian: 0,
       Aksesoris: 0,
       Transit: 0,
@@ -267,6 +301,7 @@ export const InventoryPickingCartDrawer: React.FC<InventoryPickingCartDrawerProp
       if (validLocs.length === 0) continue;
 
       const areasPresent = new Set<string>();
+      const buildingsPresent = new Set<string>();
       const blokFSubsPresent = new Set<string>();
       const matchedLocs: Array<{ lokasi: string; qty: number; area?: string }> = [];
       const allPosLocs: Array<{ lokasi: string; qty: number; area: string }> = [];
@@ -285,12 +320,17 @@ export const InventoryPickingCartDrawer: React.FC<InventoryPickingCartDrawerProp
           if (locArea !== 'Perbaikan') {
             hasNormalArea = true;
           }
+          if (locArea !== 'Perbaikan' && locArea !== 'Staging' && locArea !== 'Sortir') {
+            const whId = resolveWarehouseIdForLocation(l.lokasi, rackCfg);
+            if (whId === 'gudang_1') buildingsPresent.add('WH_1');
+            else if (whId === 'gudang_3_wh_new') buildingsPresent.add('WH_2');
+          }
         }
 
         const sub = detectBlokFSubLocation(l.lokasi);
         if (sub) blokFSubsPresent.add(sub);
 
-        if (matchesCartSourceArea(l, locArea, selectedSourceArea)) {
+        if (matchesCartSourceArea(l, locArea, selectedSourceArea, rackCfg)) {
           matchedLocs.push({ lokasi: l.lokasi, qty: lQty, area: locArea });
           matchedQty += lQty;
         }
@@ -300,6 +340,9 @@ export const InventoryPickingCartDrawer: React.FC<InventoryPickingCartDrawerProp
 
       if (hasNormalArea) counts.ALL++;
       if (hasNonAnomalyArea) counts.ALL_INCLUDING_PERBAIKAN++;
+      buildingsPresent.forEach((b) => {
+        if (counts[b] !== undefined) counts[b]++;
+      });
       areasPresent.forEach((a) => {
         if (counts[a] !== undefined) counts[a]++;
       });

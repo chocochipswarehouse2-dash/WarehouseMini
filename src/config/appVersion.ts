@@ -15,20 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.7.0",
-  "versionCode": 40700,
+  "version": "v4.7.1",
+  "versionCode": 40701,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40700-1349",
-  "releaseTitle": "WMS v4.7.0 — Tabel Otomatis & Salin 1-Klik di Live Chat",
+  "buildHash": "wms-261226-v40701-1354",
+  "releaseTitle": "WMS v4.7.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Daftar produk operasional di Live Chat (Selisih Cek SJ, Request Barcode, Manual Shipment, SPK Alterasi, Request Produk) serta tempelan tabel Excel TSV & Markdown kini otomatis tampil sebagai tabel HTML rapi kontras tinggi",
-    "Tombol 1-klik Salin Tabel (format TSV siap tempel ke Excel / Google Sheets) dan Salin WA pada setiap tabel",
-    "Tombol Salin ditambahkan di footer setiap pesan Live Chat tanpa mengubah pesan biasa"
+    "Tambah filter sumber picking WH 1, WH 2 & Rak WH 2 (F-I) di Keranjang Order Picking dan Distribusi Picking Modal"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.7.0",
+    "versionCode": 40700,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v40700-1349",
+    "releaseTitle": "WMS v4.7.0 — Tabel Otomatis & Salin 1-Klik di Live Chat",
+    "releaseNotes": [
+      "Daftar produk operasional di Live Chat (Selisih Cek SJ, Request Barcode, Manual Shipment, SPK Alterasi, Request Produk) serta tempelan tabel Excel TSV & Markdown kini otomatis tampil sebagai tabel HTML rapi kontras tinggi",
+      "Tombol 1-klik Salin Tabel (format TSV siap tempel ke Excel / Google Sheets) dan Salin WA pada setiap tabel",
+      "Tombol Salin ditambahkan di footer setiap pesan Live Chat tanpa mengubah pesan biasa"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.6.2",
     "versionCode": 40602,
@@ -108,17 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.4.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Fitur Rekap Pengajuan Pembayaran Gaji (BBK Finance) & Nomor Rekening Karyawan, penyatuan halaman Presensi+Roster dan Karyawan+Rekap Gaji sesuai role akses, serta proteksi Slip Gaji karyawan agar tidak dapat dicetak."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.3.4",
-    "versionCode": 40304,
-    "buildDate": "25 Desember 2026",
-    "buildHash": "wms-261225-v40304-1848",
-    "releaseTitle": "WMS v4.3.4 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Hapus blok TTD dari PDF Kargo, rapikan lampiran foto (default 1 foto penuh/halaman + opsi 2 adaptif) & tambah pratinjau putar foto di modal Export"
     ],
     "minSupportedVersion": "v2.0.0"
   }
