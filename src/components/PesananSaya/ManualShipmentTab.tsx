@@ -8896,6 +8896,106 @@ _WMS Warehouse System_`;
           </div>
         </div>
       )}
+      {duplicateConfirmData && (
+        <div
+          className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="duplicate-order-modal-title"
+        >
+          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="flex items-start justify-between gap-3 px-4 sm:px-5 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="duplicate-order-modal-title" className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                    Pesanan Serupa Sudah Ada
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Ditemukan {duplicateConfirmData.matches.length} pesanan aktif dengan customer, produk, atau nomor DealPOS yang sama dalam 3 hari terakhir.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmittingOrder}
+                onClick={() => setDuplicateConfirmData(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-64 overflow-y-auto px-4 sm:px-5 py-3 space-y-2.5">
+              {duplicateConfirmData.matches.map((match) => {
+                const dealposStr = Array.isArray(match.no_transaksi_pengirim)
+                  ? match.no_transaksi_pengirim.filter(Boolean).join(', ')
+                  : String(match.no_transaksi_pengirim || '').trim();
+                const itemsSummary = (match.items || [])
+                  .map((it) => `${it.nama_produk || it.sku}${it.size ? ` · ${it.size}` : ''} (x${it.qty || 1})`)
+                  .join(', ');
+                return (
+                  <div
+                    key={match.no_pesanan || (match as any).id}
+                    className="rounded-xl border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        #{match.no_pesanan || '-'}
+                      </span>
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                        {match.status || 'diterima'}
+                      </span>
+                    </div>
+                    <div className="text-slate-700 dark:text-slate-300 mt-1">
+                      {match.nama_tujuan || '-'} · {match.no_telp_tujuan || '-'}
+                    </div>
+                    {dealposStr && (
+                      <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px] mt-0.5">
+                        DealPOS: {dealposStr}
+                      </div>
+                    )}
+                    {itemsSummary && (
+                      <div className="text-slate-600 dark:text-slate-400 text-[11px] mt-1 line-clamp-2">
+                        {itemsSummary}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSubmittingOrder}
+                onClick={() => {
+                  setDuplicateConfirmData(null);
+                  setActiveTab('rekap');
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Batal &amp; Cek Rekap
+              </button>
+              <button
+                type="button"
+                disabled={isSubmittingOrder}
+                onClick={() => {
+                  const pendingOrder = duplicateConfirmData.orderData;
+                  setDuplicateConfirmData(null);
+                  void executeOrderSubmit(pendingOrder, false);
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isSubmittingOrder ? 'Menyimpan...' : 'Tetap Buat Pesanan Baru'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };
