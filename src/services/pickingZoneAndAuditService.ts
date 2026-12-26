@@ -1877,6 +1877,7 @@ export async function deltaSyncLiveStockForSkus<T extends PickableAvailabilityLi
   currentStockMap: Map<string, T>;
   sinceIso?: string | null;
   channelKey?: string;
+  channelId?: PickingChannelId;
   forceFullForSkus?: boolean;
   alsoRefreshReservations?: boolean;
   excludeBatchIds?: string[];
@@ -1887,6 +1888,7 @@ export async function deltaSyncLiveStockForSkus<T extends PickableAvailabilityLi
     currentStockMap,
     sinceIso,
     channelKey,
+    channelId,
     forceFullForSkus = false,
     alsoRefreshReservations = false,
     excludeBatchIds = [],
@@ -2011,12 +2013,17 @@ export async function deltaSyncLiveStockForSkus<T extends PickableAvailabilityLi
       bySkuLocs.get(sku)!.push({ lokasi: lok, qty, area, priority });
     }
 
+    const effectiveChannelId: PickingChannelId =
+      channelId || (channelKey === 'manual' ? 'manual_retur' : 'online');
+
     for (const sku of refetchList) {
-      const locs = (bySkuLocs.get(sku) || []).sort((a, b) => {
-        if (a.priority !== b.priority) return a.priority - b.priority;
-        if (b.qty !== a.qty) return b.qty - a.qty;
-        return a.lokasi.localeCompare(b.lokasi);
-      });
+      const sortedPool = sortLocationsByChannelStrategy(bySkuLocs.get(sku) || [], effectiveChannelId);
+      const locs = sortedPool.primaryLocs.map((l) => ({
+        lokasi: l.lokasi,
+        qty: l.qty,
+        area: l.area,
+        priority: l.effectivePriority,
+      }));
       const nextWhTotal = locs.reduce((s, l) => s + l.qty, 0);
       const nextPrimary = locs.length > 0 ? locs[0].lokasi : '-';
 

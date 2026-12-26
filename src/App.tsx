@@ -83,6 +83,7 @@ import { CsvBarcodeView } from './components/tools/CsvBarcodeView';
 import { CsvDistribusiView } from './components/tools/CsvDistribusiView';
 import { fetchAiConfig } from './services/wmsAiService';
 import { fetchRackCapacityConfig } from './services/rackCapacityService';
+import { sortLocationsByChannelStrategy } from './utils/pickingAllocationEngine';
 import { OfflineProtectionBar } from './components/OfflineProtectionBar';
 import { ScannerPopupModal, ScannerPopupLayoutMode } from './components/ScannerPopupModal';
 import { ProduksiInputPopupModal } from './components/ProduksiInputPopupModal';
@@ -2188,13 +2189,21 @@ export default function App() {
                 else locMap.set(loc, { lokasi: loc, qty, area });
               }
             });
-            const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
-              const pA = getPickingPriority(a.lokasi, a.area);
-              const pB = getPickingPriority(b.lokasi, b.area);
-              if (pA !== pB) return pA - pB;
-              if (b.qty !== a.qty) return b.qty - a.qty;
-              return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-            });
+            const rawLocs = Array.from(locMap.values());
+            const sortedPool = sortLocationsByChannelStrategy(rawLocs, 'online');
+            const seenSorted = new Set(sortedPool.primaryLocs.map((l) => l.lokasi));
+            const sortedLocs = [
+              ...sortedPool.primaryLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty, area: l.area })),
+              ...rawLocs
+                .filter((l) => !seenSorted.has(l.lokasi))
+                .sort((a, b) => {
+                  const pA = getPickingPriority(a.lokasi, a.area);
+                  const pB = getPickingPriority(b.lokasi, b.area);
+                  if (pA !== pB) return pA - pB;
+                  if (b.qty !== a.qty) return b.qty - a.qty;
+                  return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+                }),
+            ];
             const nextLocList = sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
             const nextLokasi = sortedLocs.map((l) => l.lokasi).join(', ');
             const prevLokasi = String(prod.lokasi || '');

@@ -53,6 +53,7 @@ import {
   WrongSkuAlertEntry,
   PickingObstacleResolutionsMap,
 } from './pickingZoneAndAuditService';
+import { sortLocationsByChannelStrategy } from '../utils/pickingAllocationEngine';
 
 export const DEFAULT_MANUAL_SHIPMENT_GAS_URL = '';
 
@@ -3591,11 +3592,13 @@ export async function fetchManualLiveAvailability(
   const defaultStores = ['MKG', 'BTS', 'CPJ', 'PIM', 'LMP', 'NSJ', 'GST', 'LVT', 'LWS', 'PHB', 'TP', 'PMS', 'CWS'];
 
   for (const sku of uniqueSkus) {
-    const locs = (bySkuLocs.get(sku) || []).sort((a, b) => {
-      if (a.priority !== b.priority) return a.priority - b.priority;
-      if (b.qty !== a.qty) return b.qty - a.qty;
-      return a.lokasi.localeCompare(b.lokasi);
-    });
+    const sortedPool = sortLocationsByChannelStrategy(bySkuLocs.get(sku) || [], 'manual_retur');
+    const locs = sortedPool.primaryLocs.map((l) => ({
+      lokasi: l.lokasi,
+      qty: l.qty,
+      area: l.area,
+      priority: l.effectivePriority,
+    }));
 
     const lookup = lookupProductBySku(sku, productCatalog);
     const masterAny = lookup.masterItem as any;

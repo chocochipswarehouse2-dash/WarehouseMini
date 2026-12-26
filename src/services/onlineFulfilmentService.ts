@@ -54,6 +54,7 @@ import {
   applyPromoFreegiftRulesToOrders,
   type PromoGiftPreviewEntry,
 } from '../utils/promoFreegiftUtils';
+import { sortLocationsByChannelStrategy } from '../utils/pickingAllocationEngine';
 
 export type OnlineMarketplace =
   | 'shopee'
@@ -5883,11 +5884,14 @@ export async function fetchLiveWarehouseAndStoreAvailability(
   }
 
   for (const sku of uniqueSkus) {
-    const locs = (bySkuLocs.get(sku) || []).sort((a, b) => {
-      if (a.priority !== b.priority) return a.priority - b.priority;
-      if (b.qty !== a.qty) return b.qty - a.qty;
-      return a.lokasi.localeCompare(b.lokasi);
-    });
+    const rawLocs = bySkuLocs.get(sku) || [];
+    const sortedPool = sortLocationsByChannelStrategy(rawLocs, 'online');
+    const locs = sortedPool.primaryLocs.map((l) => ({
+      lokasi: l.lokasi,
+      qty: l.qty,
+      area: l.area,
+      priority: l.effectivePriority,
+    }));
 
     const lookup = lookupProductBySku(sku, productCatalog);
     const storeStocks = computeDisplayStoreStocksForSku(sku, setup, productCatalog);

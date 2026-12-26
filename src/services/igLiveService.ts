@@ -22,6 +22,7 @@ import {
   fetchPickingRowsForOnlineBatches,
   sortPickingItemsByLocationPriority,
 } from './onlineFulfilmentService';
+import { sortLocationsByChannelStrategy } from '../utils/pickingAllocationEngine';
 
 export {
   generateUUID,
@@ -189,7 +190,7 @@ export function lookupMasterProduct(sku: string, catalog: ProductItem[]): {
   if (match) {
     let rawLokasi = match.lokasi || '-';
     if (Array.isArray(match.locList) && match.locList.length > 0) {
-      const validLocs = match.locList
+      const rawValidLocs = match.locList
         .map((l: any) => {
           if (typeof l === 'string') return { lokasi: l.trim().toUpperCase(), qty: 0 };
           return { lokasi: String(l?.lokasi || '').trim().toUpperCase(), qty: Number(l?.qty) || 0 };
@@ -198,13 +199,9 @@ export function lookupMasterProduct(sku: string, catalog: ProductItem[]): {
           if (!l.lokasi || l.lokasi === '-' || l.qty <= 0) return false;
           const locArea = getAreaFromLokasi(l.lokasi);
           return locArea !== 'Perbaikan' && locArea !== 'Anomali' && locArea !== 'Sortir' && getPickingPriority(l.lokasi, locArea) <= 4;
-        })
-        .sort((a, b) => {
-          const pA = getPickingPriority(a.lokasi);
-          const pB = getPickingPriority(b.lokasi);
-          if (pA !== pB) return pA - pB;
-          return b.qty - a.qty;
         });
+      const sortedPool = sortLocationsByChannelStrategy(rawValidLocs, 'online');
+      const validLocs = sortedPool.primaryLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
       if (validLocs.length > 0) {
         rawLokasi = validLocs.map((l) => (l.qty > 0 ? `${l.lokasi} (${l.qty} pcs)` : l.lokasi)).join(', ');
       }

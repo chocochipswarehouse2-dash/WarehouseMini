@@ -253,3 +253,15 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - `l === 'ONLINE' || l === 'OFFLINE'` → `'Staging'`
 - **Log Insiden & Pembersihan (`2026-12-22`, `v2.92.12`)**:
   - Scan WA untuk rak `F/G/H` sebelumnya tercatat sebagai `area='Anomali'` (`822` baris `log_produk`: `F: 554`, `G: 95`, `H: 173`, `339` baris terpecah di `stok_real_fisik`). Diperbaiki dengan menambahkan aturan `Warehouse 2` & `Staging` di `gas/fonnte_handler.js` + `gas/Code.js` (deploy GAS) serta koreksi label `area='Warehouse 2'` pada `822` baris `log_produk` (**nol `ADJ_IN`/`ADJ_OUT`**). Verifikasi akhir: `0` baris `F/G/H/I` berlabel `Anomali`, dan `BF26LTN64MRE@F007` menyatu menjadi `2` (`Warehouse 2`).
+
+---
+
+## 14. Invarian Pengurutan `primaryLokasi` Wajib Memakai `sortLocationsByChannelStrategy` (`v4.6.2`)
+
+- **Akar Masalah (`2026-12-26`, `F26GTN766YL`)**: `Warehouse` (Warehouse 1, mis. `C008`, `9 pcs`) dan `Warehouse 2` (mis. `F045`, `11 pcs`) sama-sama bernilai `getPickingPriority(...) === 1`. Ketika 6 helper ketersediaan stok (`onlineFulfilmentService.ts`, `pickingZoneAndAuditService.ts`, `gasManualShipment.ts`, `igLiveService.ts`, `stockReservationService.ts`, `supabase.ts`, & `App.tsx`) masih memakai komparator lama `a.priority - b.priority || b.qty - a.qty`, `F045` (`11 pcs`, Warehouse 2) menang atas `C008` (`9 pcs`, Warehouse 1) sebagai `primaryLokasi` pesanan online (`ShopeeTab`/`TikTokTab`/`OnlineMarketplaceTab`, Checklist A4, `online_orders.items[].lokasi`, dan fallback `reopenRemainingPickingSJSupabase`).
+- **Invarian Wajib**:
+  - **DILARANG** mengurutkan kandidat lokasi picking / `primaryLokasi` dengan `a.priority - b.priority || b.qty - a.qty`.
+  - Seluruh pembangun `primaryLokasi` & `locations` WAJIB memakai **`sortLocationsByChannelStrategy(locs, channelId)`** dari `src/utils/pickingAllocationEngine.ts` (urutan: **Building Rank aktif per kanal → Area Priority → `rackSortOrder`**).
+  - Untuk patch cache umum `productCatalog` (`supabase.ts` `fetchStockForSkus` & `App.tsx` `handleSkuPatched`), urutkan memakai `sortLocationsByChannelStrategy(rawLocs, 'online')` lalu **tempelkan sisa lokasi gudang valid yang tidak ikut `primaryLocs`** di bagian belakang agar `InventoryView` tidak pernah menyembunyikan stok bila ada gedung yang dinonaktifkan pada strategi `online`.
+  - Di `src/services/supabase.ts`, gunakan `await import('../utils/pickingAllocationEngine')` (bukan import statis) untuk mencegah circular dependency.
+  - **Fallback Bawaan `Warehouse 2`**: `getAreaFromLokasi` (`F/G/H/I`) dan `getPickingPriority` (`Warehouse 2` -> `1`) di `src/services/supabase.ts` kini juga memiliki fallback bawaan (di bawah override/zona kustom `0A`/`0B` & `dynRule`) agar tidak pernah jatuh ke `Anomali` / priority `5` sebelum config dinamis termuat.

@@ -483,6 +483,9 @@ export function getAreaFromLokasi(lokasi: string, _area?: string): string {
   // 1. Warehouse: A001-A100, B001-B100, C001-C100, D001-D100, E001-E100 (supports 1-4 digits or dash e.g. A01, A-01, B005, E001)
   if (/^[ABCDE]-?\d{1,4}$/.test(l)) return 'Warehouse';
 
+  // 1B. Warehouse 2 fallback (parity with GAS getArea & Setup Area & Lokasi): F001-I100
+  if (/^[FGHI]-?\d{1,4}$/.test(l)) return 'Warehouse 2';
+
   // 2. Aksesoris: BELT..., CARD..., GIFT..., BOX... (e.g. BELT, BELT001, CARD002, BOX01)
   if (/^(BELT|CARD|GIFT|BOX)(\d*|-?\d+)$/.test(l) || l === 'BELT' || l === 'CARD' || l === 'GIFT' || l === 'BOX') return 'Aksesoris';
 
@@ -606,7 +609,7 @@ export function getPickingPriority(lokasi: string, area?: string): number {
     return dynRule.pickingPriority;
   }
 
-  if (locArea === 'Warehouse' || locArea === 'Aksesoris' || locArea === 'Transit') return 1;
+  if (locArea === 'Warehouse' || locArea === 'Warehouse 2' || locArea === 'Aksesoris' || locArea === 'Transit') return 1;
   if (locArea === 'Kolian' || locArea === 'Koli') return 2;
   if (locArea === 'Blok F') return 3;
   if (locArea === 'OnProgress') return 4;
@@ -1566,6 +1569,7 @@ export async function fetchStockForSkus(
           if (stockBySku.has(clean)) stockBySku.get(clean)!.push(r);
         });
 
+        const { sortLocationsByChannelStrategy } = await import('../utils/pickingAllocationEngine');
         const mutatedSkus: string[] = [];
         for (const prod of memoryProductCache) {
           const clean = String(prod.k || (prod as any).sku || '').trim().toUpperCase();
@@ -1582,13 +1586,21 @@ export async function fetchStockForSkus(
               else locMap.set(loc, { lokasi: loc, qty, area });
             }
           });
-          const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
-            const pA = getPickingPriority(a.lokasi, a.area);
-            const pB = getPickingPriority(b.lokasi, b.area);
-            if (pA !== pB) return pA - pB;
-            if (b.qty !== a.qty) return b.qty - a.qty;
-            return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-          });
+          const rawLocs = Array.from(locMap.values());
+          const sortedPool = sortLocationsByChannelStrategy(rawLocs, 'online');
+          const seenSorted = new Set(sortedPool.primaryLocs.map((l) => l.lokasi));
+          const sortedLocs = [
+            ...sortedPool.primaryLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty, area: l.area })),
+            ...rawLocs
+              .filter((l) => !seenSorted.has(l.lokasi))
+              .sort((a, b) => {
+                const pA = getPickingPriority(a.lokasi, a.area);
+                const pB = getPickingPriority(b.lokasi, b.area);
+                if (pA !== pB) return pA - pB;
+                if (b.qty !== a.qty) return b.qty - a.qty;
+                return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+              }),
+          ];
           const nextLocList = sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
           const nextLokasi = sortedLocs.map((l) => l.lokasi).join(', ');
           const prevLokasi = String(prod.lokasi || '');
@@ -7209,7 +7221,10 @@ export async function savePickingPriorBaselineForSj(
 
 function pickPrimaryFreshWarehouseLocation(
   stocks: StockRealtimeItem[],
-  excludeLocations?: Iterable<string>
+  excludeLocations?: Iterable<string>,
+  strategySorter?: (
+    locations: Array<{ lokasi: string; qty: number; area?: string }>
+  ) => Array<{ lokasi: string; qty: number; area: string }>
 ): string {
   if (!Array.isArray(stocks) || stocks.length === 0) return '-';
   const excludeSet = new Set<string>();
@@ -7238,13 +7253,16 @@ function pickPrimaryFreshWarehouseLocation(
       else locMap.set(loc, { lokasi: loc, qty, area });
     }
   }
-  const sorted = Array.from(locMap.values()).sort((a, b) => {
-    const pA = getPickingPriority(a.lokasi, a.area);
-    const pB = getPickingPriority(b.lokasi, b.area);
-    if (pA !== pB) return pA - pB;
-    if (b.qty !== a.qty) return b.qty - a.qty;
-    return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-  });
+  const rawLocs = Array.from(locMap.values());
+  const sorted = strategySorter
+    ? strategySorter(rawLocs)
+    : rawLocs.sort((a, b) => {
+        const pA = getPickingPriority(a.lokasi, a.area);
+        const pB = getPickingPriority(b.lokasi, b.area);
+        if (pA !== pB) return pA - pB;
+        if (b.qty !== a.qty) return b.qty - a.qty;
+        return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+      });
   if (sorted.length === 0) return '-';
   if (excludeSet.size > 0) {
     const alt = sorted.find((l) => !excludeSet.has(l.lokasi));
@@ -7343,6 +7361,9 @@ export async function reopenRemainingPickingSJSupabase(
       remainingIdOrSkuSet.add(`sku:${String(r.sku || '').trim().toUpperCase()}`);
     });
 
+    const { inferPickingChannelFromCode, sortLocationsByChannelStrategy } = await import(
+      '../utils/pickingAllocationEngine'
+    );
     const priorPickedBySku: Record<string, number> = {};
     const updatedLocationsBySku: Record<string, { prevLokasi: string; nextLokasi: string; isAlternate: boolean }> = {};
     const updatedRows: PickingListItem[] = [];
@@ -7375,13 +7396,20 @@ export async function reopenRemainingPickingSJSupabase(
       const isStoreOnly = !isWarehouseTujuan && /store|toko|outlet/i.test(row.tujuan || '');
       const prevLokasiClean = String(row.lokasi || '-').trim().toUpperCase() || '-';
       const explicitPref = String(preferredMap[skuKey] || '').trim().toUpperCase();
+      const rowChannelId = inferPickingChannelFromCode(row.no_sj || cleanNoSj, row.tujuan);
       const freshLokasi = isStoreOnly
         ? (row.lokasi && row.lokasi !== '-' && row.lokasi !== 'KOSONG' ? row.lokasi : (row.tujuan || 'STORE'))
         : explicitPref && explicitPref !== '-' && explicitPref !== 'KOSONG'
           ? explicitPref
           : pickPrimaryFreshWarehouseLocation(
               freshStocksBySku[skuKey] || [],
-              preferAlt && prevLokasiClean !== '-' && prevLokasiClean !== 'KOSONG' ? [prevLokasiClean] : undefined
+              preferAlt && prevLokasiClean !== '-' && prevLokasiClean !== 'KOSONG' ? [prevLokasiClean] : undefined,
+              (candidates) =>
+                sortLocationsByChannelStrategy(candidates, rowChannelId).primaryLocs.map((l) => ({
+                  lokasi: l.lokasi,
+                  qty: l.qty,
+                  area: l.area,
+                }))
             );
 
       if (skuKey) {

@@ -7,7 +7,7 @@ import {
   normalizeLokasi,
   supabaseFetch,
 } from './supabase';
-import { loadLocalRackCapacityConfig } from './rackCapacityService';
+import { loadLocalRackCapacityConfig, type PickingChannelId } from './rackCapacityService';
 import {
   inferPickingChannelFromCode,
   sortLocationsByChannelStrategy,
@@ -492,7 +492,8 @@ export function buildLockedAvailabilityMapFromPickingRows<
   T extends { storeStocks?: Array<{ store: string; qty: number }> }
 >(
   rows: Array<{ sku: string; lokasi: string; qty_req: number }>,
-  fallbackMap?: Map<string, T>
+  fallbackMap?: Map<string, T>,
+  channelId: PickingChannelId = 'online'
 ): Map<string, LockedAvailabilityMapEntry> {
   const bySku = new Map<string, Array<{ lokasi: string; qty: number }>>();
   for (const r of rows || []) {
@@ -512,7 +513,7 @@ export function buildLockedAvailabilityMapFromPickingRows<
 
   const out = new Map<string, LockedAvailabilityMapEntry>();
   bySku.forEach((locs, sku) => {
-    const validLocs = locs
+    const rawValidLocs = locs
       .filter((l) => l.lokasi !== '-' && l.lokasi !== 'KOSONG')
       .map((l) => {
         const area = getAreaFromLokasi(l.lokasi);
@@ -522,8 +523,20 @@ export function buildLockedAvailabilityMapFromPickingRows<
           area,
           priority: getPickingPriority(l.lokasi, area),
         };
-      })
-      .sort((a, b) => a.priority - b.priority || a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true }));
+      });
+    const sortedPool = sortLocationsByChannelStrategy(rawValidLocs, channelId);
+    const seenLoc = new Set(sortedPool.primaryLocs.map((l) => l.lokasi));
+    const validLocs = [
+      ...sortedPool.primaryLocs.map((l) => ({
+        lokasi: l.lokasi,
+        qty: l.qty,
+        area: l.area,
+        priority: l.effectivePriority,
+      })),
+      ...rawValidLocs
+        .filter((l) => !seenLoc.has(l.lokasi))
+        .sort((a, b) => a.priority - b.priority || a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true })),
+    ];
 
     const fallback = fallbackMap?.get(sku);
     out.set(sku, {
