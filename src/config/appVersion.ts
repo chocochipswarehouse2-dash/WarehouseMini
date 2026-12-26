@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.10.1",
-  "versionCode": 41001,
+  "version": "v4.11.0",
+  "versionCode": 41100,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v41001-2319",
-  "releaseTitle": "WMS v4.10.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v41100-2344",
+  "releaseTitle": "WMS v4.11.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Pesanan Manual/Alter dianggap selesai bila salah satu bukti pengiriman (No. Resi atau Jadwal Kirim Store) sudah terisi, mendukung perubahan jasa kirim di tengah proses"
+    "Dashboard Utama WMS Modular Widget: pasang/sembunyikan, drag & drop / geser urutan, ubah ukuran lebar & tinggi, plus 5 widget baru lazy-load (Marketplace, Internal Request, Retur, Mini Analisa Pesanan & Balancing Stok)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.10.1",
+    "versionCode": 41001,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v41001-2319",
+    "releaseTitle": "WMS v4.10.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Pesanan Manual/Alter dianggap selesai bila salah satu bukti pengiriman (No. Resi atau Jadwal Kirim Store) sudah terisi, mendukung perubahan jasa kirim di tengah proses"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.10.0",
     "versionCode": 41000,
@@ -103,19 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Daftar produk operasional di Live Chat (Selisih Cek SJ, Request Barcode, Manual Shipment, SPK Alterasi, Request Produk) serta tempelan tabel Excel TSV & Markdown kini otomatis tampil sebagai tabel HTML rapi kontras tinggi",
       "Tombol 1-klik Salin Tabel (format TSV siap tempel ke Excel / Google Sheets) dan Salin WA pada setiap tabel",
       "Tombol Salin ditambahkan di footer setiap pesan Live Chat tanpa mengubah pesan biasa"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.6.2",
-    "versionCode": 40602,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v40602-0838",
-    "releaseTitle": "WMS v4.6.2 — Fix Prioritas Lokasi Picking (Warehouse 1 Dulu Sebelum Warehouse 2)",
-    "releaseNotes": [
-      "Seluruh helper primaryLokasi pesanan online, manual/alter, IG Live, delta sync & picking lanjutan kini memakai urutan gedung aktif (Warehouse 1 -> Warehouse 2 -> Head Office) dari sortLocationsByChannelStrategy",
-      "Menghentikan bug komparator lama (priority -> qty terbanyak) yang memilih F045 (11 pcs, WH 2) di atas C008 (9 pcs, WH 1)",
-      "SJ Store tetap mengutamakan Warehouse 2 -> Warehouse 1 sesuai strategi masing-masing kanal"
     ],
     "minSupportedVersion": "v2.0.0"
   }

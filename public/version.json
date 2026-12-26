@@ -1,11 +1,11 @@
 {
-  "version": "v4.10.1",
-  "versionCode": 41001,
+  "version": "v4.11.0",
+  "versionCode": 41100,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v41001-2319",
-  "releaseTitle": "WMS v4.10.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v41100-2344",
+  "releaseTitle": "WMS v4.11.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Pesanan Manual/Alter dianggap selesai bila salah satu bukti pengiriman (No. Resi atau Jadwal Kirim Store) sudah terisi, mendukung perubahan jasa kirim di tengah proses"
+    "Dashboard Utama WMS Modular Widget: pasang/sembunyikan, drag & drop / geser urutan, ubah ukuran lebar & tinggi, plus 5 widget baru lazy-load (Marketplace, Internal Request, Retur, Mini Analisa Pesanan & Balancing Stok)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

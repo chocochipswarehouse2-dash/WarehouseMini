@@ -4,6 +4,12 @@
 
 ---
 
+## v4.11.0 — 26 Desember 2026
+- **Dashboard Utama WMS Modular Widget (Pasang/Sembunyikan, Drag & Drop / Geser Urutan, Ubah Lebar & Tinggi, Anti-Slop, 0-Egress Opt-In) (`src/services/dashboardWidgetService.ts`, `src/components/dashboard/DashboardWidgetFrame.tsx`, `src/components/dashboard/DashboardWidgetGalleryModal.tsx`, `src/components/dashboard/DashboardExtraWidgets.tsx`, `src/components/DashboardView.tsx`)**:
+  - **Engine Widget 12-Kolom Per Akun (`localStorage`, 0 byte egress)**: Pengguna dapat menekan **`Atur Widget`** untuk memasang/menyembunyikan widget lewat **Galeri Widget** (terkelompok & terfilter otomatis per izin role), menyeret urutan (**Drag & Drop** Desktop + tombol `▲ / ▼` HP), mengubah lebar (**`1/3` / `1/2` / `2/3` / `Penuh`** di Desktop; 1 kolom penuh di HP), mengubah tinggi (**`Ringkas` / `Standar` / `Luas`**), maupun **`Reset`** ke bawaan.
+  - **Header Anti-Collision & Anti-Slop**: Merapikan header `DashboardView` dengan `flex-wrap`, `min-w-[240px] flex-1`, tanpa `shrink-0` pada grup tombol, serta memindahkan panduan widget ke **`<PageInfoButton>`**.
+  - **16 Widget Tersedia (11 Blok Eksisting + 5 Widget Baru Lazy-Load Opt-In)**: Widget baru default tersembunyi (`0 byte` egress ekstra saat upgrade) — **`Pesanan Marketplace`**, **`Internal Request`**, **`Pusat Resolusi & Retur`**, **`Analisa Pesanan (7 Hari)`** (grafik SVG datar dari snapshot gzip **Supabase C**), dan **`Balancing Stok`** (100% Qty-Only dari snapshot **Supabase C**). Widget yang disembunyikan tidak di-mount dan tidak menarik data.
+
 ## v4.10.1 — 26 Desember 2026
 - **Unifikasi Aturan Selesai Manual Shipment / Alter: Salah Satu Bukti Pengiriman (`No. Resi` ATAU `Jadwal Kirim Store`) (`src/utils/alterationUtils.ts`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/RekapOrderViews.tsx`, `src/services/gasManualShipment.ts`)**:
   - **Root Cause**: Pada pesanan tujuan Store berjasa kirim ekspedisi (mis. `JNE Regular`) yang kemudian berubah dikirim via armada internal/GoSend dengan mengisi `Jadwal Store`, `isOrderSelesai` & tombol kanan (`Input Resi`) hanya memeriksa `no_resi`, sedangkan kolom tengah hanya memeriksa `isKirimKeStore` sehingga muncul ganda **`Jadwal Store` + tombol `Input Resi`**.

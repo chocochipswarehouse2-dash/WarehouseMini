@@ -31,6 +31,8 @@ import {
   User,
   Copy,
   Check,
+  SlidersHorizontal,
+  Plus,
 } from 'lucide-react';
 import {
   UserSession,
@@ -83,6 +85,26 @@ import {
 } from '../services/scannerOutboxService';
 import { InventoryAnomalyModal } from './InventoryAnomalyModal';
 import { DashboardWorkToolsGrid } from './DashboardWorkToolsGrid';
+import { PageInfoButton } from './common/PageInfoButton';
+import { DashboardWidgetFrame } from './dashboard/DashboardWidgetFrame';
+import { DashboardWidgetGalleryModal } from './dashboard/DashboardWidgetGalleryModal';
+import {
+  BalancingStockMiniWidget,
+  InternalRequestWidget,
+  MarketplaceOrdersWidget,
+  OrderAnalyticsMiniWidget,
+  ResolusiReturWidget,
+} from './dashboard/DashboardExtraWidgets';
+import {
+  DashboardWidgetHeight,
+  DashboardWidgetId,
+  DashboardWidgetLayoutItem,
+  DashboardWidgetSpan,
+  getAllowedWidgetsForSession,
+  loadDashboardWidgetLayout,
+  resetDashboardWidgetLayout,
+  saveDashboardWidgetLayout,
+} from '../services/dashboardWidgetService';
 import { AreaBadge } from './inventory/InventoryList';
 import { getLogSource } from './MutasiLogView';
 import { resolveProductName, resolveProductDisplaySize } from '../utils/sortUtils';
@@ -633,6 +655,127 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [rackConfig, setRackConfig] = useState<RackCapacityConfig>(() => getDefaultRackCapacityConfig());
   const [isAnomalyModalOpen, setIsAnomalyModalOpen] = useState(false);
 
+  // Modular Widget State (per-user localStorage, 0 byte egress)
+  const allowedWidgets = useMemo(() => getAllowedWidgetsForSession(session || null), [session]);
+  const allowedWidgetMetaMap = useMemo(
+    () => new Map(allowedWidgets.map((w) => [w.id, w])),
+    [allowedWidgets]
+  );
+  const [widgetLayout, setWidgetLayout] = useState<DashboardWidgetLayoutItem[]>(() =>
+    loadDashboardWidgetLayout(session || null)
+  );
+  const [isWidgetEditMode, setIsWidgetEditMode] = useState(false);
+  const [showWidgetGallery, setShowWidgetGallery] = useState(false);
+  const [draggedWidgetId, setDraggedWidgetId] = useState<DashboardWidgetId | null>(null);
+  const [dragOverWidgetId, setDragOverWidgetId] = useState<DashboardWidgetId | null>(null);
+  const [widgetRefreshToken, setWidgetRefreshToken] = useState(0);
+
+  useEffect(() => {
+    setWidgetLayout(loadDashboardWidgetLayout(session || null));
+  }, [session?.username]);
+
+  const updateAndSaveLayout = useCallback(
+    (updater: (prev: DashboardWidgetLayoutItem[]) => DashboardWidgetLayoutItem[]) => {
+      setWidgetLayout((prev) => {
+        const next = updater(prev);
+        saveDashboardWidgetLayout(session || null, next);
+        return next;
+      });
+    },
+    [session]
+  );
+
+  const handleToggleWidget = useCallback(
+    (id: DashboardWidgetId) => {
+      updateAndSaveLayout((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, visible: !it.visible } : it))
+      );
+    },
+    [updateAndSaveLayout]
+  );
+
+  const handleHideWidget = useCallback(
+    (id: DashboardWidgetId) => {
+      updateAndSaveLayout((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, visible: false } : it))
+      );
+    },
+    [updateAndSaveLayout]
+  );
+
+  const handleResizeWidgetSpan = useCallback(
+    (id: DashboardWidgetId, span: DashboardWidgetSpan) => {
+      updateAndSaveLayout((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, span } : it))
+      );
+    },
+    [updateAndSaveLayout]
+  );
+
+  const handleResizeWidgetHeight = useCallback(
+    (id: DashboardWidgetId, height: DashboardWidgetHeight) => {
+      updateAndSaveLayout((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, height } : it))
+      );
+    },
+    [updateAndSaveLayout]
+  );
+
+  const handleMoveVisibleWidget = useCallback(
+    (id: DashboardWidgetId, direction: -1 | 1) => {
+      updateAndSaveLayout((prev) => {
+        const visIndices = prev
+          .map((it, idx) => (it.visible && allowedWidgetMetaMap.has(it.id) ? idx : -1))
+          .filter((idx) => idx >= 0);
+        const curIdx = prev.findIndex((it) => it.id === id);
+        const posInVis = visIndices.indexOf(curIdx);
+        if (posInVis < 0) return prev;
+        const targetPos = posInVis + direction;
+        if (targetPos < 0 || targetPos >= visIndices.length) return prev;
+        const swapIdx = visIndices[targetPos];
+        const next = [...prev];
+        const temp = next[curIdx];
+        next[curIdx] = next[swapIdx];
+        next[swapIdx] = temp;
+        return next;
+      });
+    },
+    [updateAndSaveLayout, allowedWidgetMetaMap]
+  );
+
+  const handleDropWidget = useCallback(
+    (targetId: DashboardWidgetId) => {
+      if (!draggedWidgetId || draggedWidgetId === targetId) {
+        setDraggedWidgetId(null);
+        setDragOverWidgetId(null);
+        return;
+      }
+      updateAndSaveLayout((prev) => {
+        const fromIdx = prev.findIndex((it) => it.id === draggedWidgetId);
+        const toIdx = prev.findIndex((it) => it.id === targetId);
+        if (fromIdx < 0 || toIdx < 0) return prev;
+        const next = [...prev];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        return next;
+      });
+      setDraggedWidgetId(null);
+      setDragOverWidgetId(null);
+    },
+    [draggedWidgetId, updateAndSaveLayout]
+  );
+
+  const handleResetWidgets = useCallback(() => {
+    const defaults = resetDashboardWidgetLayout(session || null);
+    setWidgetLayout(defaults);
+    onShowToast?.('Susunan widget dikembalikan ke bawaan.', 'info');
+  }, [session, onShowToast]);
+
+  const visibleWidgets = useMemo(
+    () => widgetLayout.filter((it) => it.visible && allowedWidgetMetaMap.has(it.id)),
+    [widgetLayout, allowedWidgetMetaMap]
+  );
+
   const [produksiDraft, setProduksiDraft] = useState(() => getActiveProduksiInputDraftSummary());
   const [recountDraft, setRecountDraft] = useState(() => getActiveRecountDraftSummary());
   const [offlineProduksiCount, setOfflineProduksiCount] = useState<number>(() =>
@@ -1156,40 +1299,111 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="w-full max-w-full px-2 sm:px-4 lg:px-6 py-2 sm:py-4 space-y-3 sm:space-y-4 pb-24">
-      {/* 1. Header Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 sm:p-4 lg:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs">
-        <div className="space-y-0.5 min-w-0">
+      {/* 1. Header Toolbar (Anti-Collision Flexbox + Modular Widget Controls) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 sm:p-4 lg:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <div className="space-y-0.5 min-w-[240px] flex-1">
           <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
             <h1 className="text-base sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
               Dashboard Operasional
             </h1>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60">
-              Ringkasan Operasional
-            </span>
+            <PageInfoButton title="Dashboard Widget">
+              <p>
+                Klik <strong>Atur Widget</strong> untuk memasang, menyembunyikan, memindahkan posisi (seret atau tombol panah), dan mengubah ukuran kartu. Widget yang disembunyikan tidak menarik data.
+              </p>
+            </PageInfoButton>
           </div>
           <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
             Halo, <span className="font-bold text-slate-700 dark:text-slate-200">{operatorName}</span> ({operatorRole}) · {formattedToday}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => fetchLeanMetrics(true)}
-            disabled={isRefreshing}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 active:scale-98 transition-all cursor-pointer shadow-2xs disabled:opacity-60"
-            title="Segarkan seluruh metrik Dashboard"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isRefreshing ? 'animate-spin text-indigo-600 dark:text-indigo-400' : ''}`} />
-            <span className="hidden sm:inline">{isRefreshing ? 'Memperbarui...' : 'Segarkan'}</span>
-            <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500 sm:pl-1.5 sm:border-l sm:border-slate-200 sm:dark:border-slate-700">
-              {timeAgoStr}
-            </span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {!isWidgetEditMode ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  fetchLeanMetrics(true);
+                  setWidgetRefreshToken((t) => t + 1);
+                }}
+                disabled={isRefreshing}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all cursor-pointer shadow-2xs disabled:opacity-60 whitespace-nowrap"
+                title="Segarkan seluruh metrik Dashboard"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isRefreshing ? 'animate-spin text-indigo-600 dark:text-indigo-400' : ''}`} />
+                <span className="hidden sm:inline">{isRefreshing ? 'Memperbarui...' : 'Segarkan'}</span>
+                <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500 sm:pl-1.5 sm:border-l sm:border-slate-200 sm:dark:border-slate-700">
+                  {timeAgoStr}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsWidgetEditMode(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+                title="Atur widget Dashboard"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                <span>Atur Widget</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowWidgetGallery(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah Widget</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetWidgets}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsWidgetEditMode(false);
+                  setDraggedWidgetId(null);
+                  setDragOverWidgetId(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer whitespace-nowrap shadow-xs"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Selesai</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* 1B. Alat Bantu Kerja (Shortcut Operasional 1 Klik) */}
+      {/* Modular 12-Col Widget Grid */}
+      {visibleWidgets.length === 0 ? (
+        <div className="py-14 px-4 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-center space-y-3">
+          <p className="text-sm font-bold text-slate-800 dark:text-white">Semua widget sedang disembunyikan</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Pasang widget yang ingin Anda tampilkan di halaman utama.</p>
+          <button
+            type="button"
+            onClick={() => setShowWidgetGallery(true)}
+            className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Pasang Widget
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-12 gap-3 sm:gap-4 items-stretch">
+          {visibleWidgets.map((item, visIndex) => {
+            const meta = allowedWidgetMetaMap.get(item.id);
+            if (!meta) return null;
+            let content: React.ReactNode = null;
+            switch (item.id) {
+              case 'work_tools':
+                content = (
       <DashboardWorkToolsGrid
         session={session}
         onNavigate={handleAction}
@@ -1199,8 +1413,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         anomalyTotalCount={anomalySummary.total}
         hasProduksiDraft={produksiDraft.hasDraft}
       />
-
-      {/* 2. Top 4 Master KPI Cards (Mobile: 2x2 Grid, Desktop: 4 Columns) */}
+                );
+                break;
+              case 'kpi_summary':
+                content = (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
         {/* KPI 1: Manual & Alter Aktif */}
         <div
@@ -1337,9 +1553,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
-
-      {/* 3. Kapasitas Gudang: Warehouse Global + Shopee + TikTok + Studio + IG Live */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 space-y-3">
+                );
+                break;
+              case 'warehouse_capacity':
+                content = (
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 space-y-3 h-full">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400">
@@ -1469,11 +1687,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ))}
         </div>
       </div>
-
-      {/* 4. Status Pesanan Store (Manual Shipment & Alteration) + Deteksi Anomali Data Scan */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
-        {/* Left (7 cols): Manual Shipment & Alteration Breakdown (Baru, Diproses, Selesai) */}
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
+                );
+                break;
+              case 'manual_alter':
+                content = (
+        <div className="h-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <div className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400">
@@ -1590,10 +1808,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
         </div>
-
-        {/* Right (5 cols): Informasi Anomali Data Scan & Stok Rak */}
+                );
+                break;
+              case 'scan_anomalies':
+                content = (
         <div
-          className={`lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3 ${
+          className={`h-full bg-white dark:bg-slate-900 rounded-2xl border shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3 ${
             anomalySummary.total > 0 || anomalySummary.recentLogAnomalies.length > 0
               ? 'border-rose-200 dark:border-rose-900/60'
               : 'border-slate-200 dark:border-slate-800'
@@ -1713,12 +1933,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
         </div>
-      </div>
-
-      {/* 5. Antrean Operasional Live (2 Kolom Seimbang: Antrean Tugas Picking & Antrean Hitung Ulang) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
-        {/* Left (6 cols): Antrean Tugas Picking Live */}
-        <div className="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
+                );
+                break;
+              case 'picking_queue':
+                content = (
+        <div className="h-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -1831,9 +2050,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
           </div>
         </div>
-
-        {/* Right (6 cols): Antrean Kode Butuh Hitung Ulang (Tersinkron 100% dengan AuditHitungUlangTab) */}
-        <div className="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
+                );
+                break;
+              case 'recount_queue':
+                content = (
+        <div className="h-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -1946,12 +2167,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
         </div>
-      </div>
-
-      {/* 6. Jadwal Kerja & Proyek Berjalan */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
-        {/* Jadwal Kerja & Drop Terdekat (6 cols) */}
-        <div className="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
+                );
+                break;
+              case 'agenda_upcoming':
+                content = (
+        <div className="h-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
           <div>
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -2025,9 +2245,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
         </div>
-
-        {/* Proyek & Milestone Berjalan (6 cols) */}
-        <div className="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
+                );
+                break;
+              case 'active_projects':
+                content = (
+        <div className="h-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 flex flex-col justify-between space-y-3">
           <div>
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -2097,9 +2319,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
         </div>
-      </div>
-
-      {/* 6B. Mutasi Stok Terkini — Tampilan Tabel Seragam Log Produk (Mobile 4-Kolom Compact & Desktop 7-Kolom Penuh) */}
+                );
+                break;
+              case 'recent_logs':
+                content = (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden">
         <div className="flex items-center justify-between gap-2 px-3.5 py-3 sm:px-5 sm:py-3.5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -2419,8 +2642,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </>
         )}
       </div>
-
-      {/* 7. Pusat Alat Operasional & Popup Cepat (1x Saja — Tanpa Duplikasi!) */}
+                );
+                break;
+              case 'quick_ops':
+                content = (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 space-y-2.5 sm:space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -2508,6 +2733,97 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ))}
         </div>
       </div>
+                );
+                break;
+              case 'marketplace_orders':
+                content = (
+                  <MarketplaceOrdersWidget
+                    session={session}
+                    onNavigate={handleAction}
+                    refreshToken={widgetRefreshToken}
+                  />
+                );
+                break;
+              case 'internal_request':
+                content = (
+                  <InternalRequestWidget
+                    session={session}
+                    onNavigate={handleAction}
+                    refreshToken={widgetRefreshToken}
+                  />
+                );
+                break;
+              case 'resolusi_retur':
+                content = (
+                  <ResolusiReturWidget
+                    session={session}
+                    onNavigate={handleAction}
+                    refreshToken={widgetRefreshToken}
+                  />
+                );
+                break;
+              case 'order_analytics_mini':
+                content = (
+                  <OrderAnalyticsMiniWidget
+                    session={session}
+                    onNavigate={handleAction}
+                    refreshToken={widgetRefreshToken}
+                  />
+                );
+                break;
+              case 'balancing_stock_mini':
+                content = (
+                  <BalancingStockMiniWidget
+                    session={session}
+                    onNavigate={handleAction}
+                    refreshToken={widgetRefreshToken}
+                  />
+                );
+                break;
+              default:
+                return null;
+            }
+            return (
+              <DashboardWidgetFrame
+                key={item.id}
+                item={item}
+                meta={meta}
+                isEditMode={isWidgetEditMode}
+                canMoveUp={visIndex > 0}
+                canMoveDown={visIndex < visibleWidgets.length - 1}
+                isDragOver={dragOverWidgetId === item.id && draggedWidgetId !== item.id}
+                onMoveUp={() => handleMoveVisibleWidget(item.id, -1)}
+                onMoveDown={() => handleMoveVisibleWidget(item.id, 1)}
+                onResizeSpan={(span) => handleResizeWidgetSpan(item.id, span)}
+                onResizeHeight={(height) => handleResizeWidgetHeight(item.id, height)}
+                onHide={() => handleHideWidget(item.id)}
+                onDragStart={(id) => setDraggedWidgetId(id)}
+                onDragOver={(e, id) => {
+                  e.preventDefault();
+                  if (dragOverWidgetId !== id) setDragOverWidgetId(id);
+                }}
+                onDrop={handleDropWidget}
+                onDragEnd={() => {
+                  setDraggedWidgetId(null);
+                  setDragOverWidgetId(null);
+                }}
+              >
+                {content}
+              </DashboardWidgetFrame>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modal Galeri Widget Dashboard (Lazy-mounted) */}
+      <DashboardWidgetGalleryModal
+        isOpen={showWidgetGallery}
+        onClose={() => setShowWidgetGallery(false)}
+        allowedWidgets={allowedWidgets}
+        layout={widgetLayout}
+        onToggleWidget={handleToggleWidget}
+        onResetDefault={handleResetWidgets}
+      />
 
       {/* Modal Inspeksi & Perbaikan Anomali Data Scan (Lazy-mounted) */}
       {isAnomalyModalOpen && (
