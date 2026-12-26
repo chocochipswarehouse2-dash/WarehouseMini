@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.9.0",
-  "versionCode": 40900,
+  "version": "v4.9.1",
+  "versionCode": 40901,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40900-2148",
-  "releaseTitle": "WMS v4.9.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v40901-2205",
+  "releaseTitle": "WMS v4.9.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tab Internal Request (Endorsement/KOL/Hamper/Event) di Pesanan Saya berbasis Supabase B, role Marketing kolaboratif tanpa indikator stok, input multi-penerima manual & Excel, cek stok ATP khusus Warehouse, SJ mutasi DealPOS batch/terpisah, dan notifikasi barang retur"
+    "Hotfix crash blank screen (TDZ circular chunk wms-store-chat vs wms-services pada InternalRequestTab CATEGORY_MAP) dan pencatatan memori crash permanen"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.9.0",
+    "versionCode": 40900,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v40900-2148",
+    "releaseTitle": "WMS v4.9.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tab Internal Request (Endorsement/KOL/Hamper/Event) di Pesanan Saya berbasis Supabase B, role Marketing kolaboratif tanpa indikator stok, input multi-penerima manual & Excel, cek stok ATP khusus Warehouse, SJ mutasi DealPOS batch/terpisah, dan notifikasi barang retur"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.8.0",
     "versionCode": 40800,
@@ -108,17 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.6.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Modul Kasbon Karyawan End-to-End (Potong Full 1x atau Cicilan per Periode Gaji), terintegrasi otomatis ke Kalkulasi Gaji, Slip Gaji, Publish Slip, dan BBK Finance."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.5.2",
-    "versionCode": 40502,
-    "buildDate": "25 Desember 2026",
-    "buildHash": "wms-261225-v40502-2104",
-    "releaseTitle": "WMS v4.5.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Selaraskan PDF & Excel Pengajuan Gaji Finance persis 3 bagian: Hal.1 BBK Landscape, Hal.2+ Surat Pengajuan & Tabel Perhitungan Gaji per Divisi (Portrait), serta Rincian Lembur per Karyawan dan penutup TTD."
     ],
     "minSupportedVersion": "v2.0.0"
   }

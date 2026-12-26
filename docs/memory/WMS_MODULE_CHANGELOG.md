@@ -4,6 +4,12 @@
 
 ---
 
+## v4.9.1 — 26 Desember 2026
+- **Hotfix Crash Blank Screen Produksi (TDZ Circular Chunk `wms-store-chat` vs `wms-services`) & Memori Crash Permanen (`src/components/PesananSaya/InternalRequestTab.tsx`, `GEMINI.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)**:
+  - **Root Cause**: Pada `v4.9.0`, `InternalRequestTab.tsx` mendeklarasikan `const CATEGORY_MAP = new Map(INTERNAL_REQUEST_CATEGORIES.map(...))` di *module top-level*. Karena `manualChunks` (`vite.config.ts`) memiliki siklus impor `index -> vendor-core -> wms-services -> wms-ops-core -> wms-store-chat -> wms-services`, chunk **`wms-store-chat` dieksekusi lebih dulu sebelum `wms-services`**, sehingga membaca `INTERNAL_REQUEST_CATEGORIES` (`o0`) di luar fungsi memicu *Temporal Dead Zone* (`ReferenceError: Cannot access 'o0' before initialization`) dan membuat web blank putih sebelum React mount — meski `tsc --noEmit` & `vite build` lulus 100%.
+  - **Fix**: Memindahkan `CATEGORY_MAP` ke dalam komponen `InternalRequestTab` menggunakan `useMemo(() => new Map(INTERNAL_REQUEST_CATEGORIES.map(...)), [])`.
+  - **Memori Permanen Anti-Ulang**: Menambahkan aturan **Larangan Mutlak Top-Level Cross-Chunk TDZ** di `GEMINI.md` §3 dan `docs/memory/WMS_FEATURE_REGISTRY.md` agar tidak ada lagi evaluasi konstanta impor lintas-chunk di level atas modul komponen.
+
 ## v4.9.0 — 26 Desember 2026
 - **Fase 1 Tab `Internal Request` (Endorsement / Affiliate / KOL / Hamper / KOL Event) di `Pesanan Saya` berbasis Supabase B & Role Baru `Marketing` (`tools/sql/internal_request_supabase_b.sql`, `src/types.ts`, `src/services/permissions.ts`, `src/services/internalRequestService.ts`, `src/utils/internalRequestExcel.ts`, `src/components/PesananSaya/InternalRequestCreateModal.tsx`, `src/components/PesananSaya/InternalRequestModals.tsx`, `src/components/PesananSaya/InternalRequestTab.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `docs/plans/PRD_PLAN_PERMINTAAN_PENGIRIMAN_DAN_KURIR_INTERNAL.md`)**:
   - **Arsitektur & Penyimpanan Supabase B**: Menempatkan tabel `public.internal_shipping_requests` (`REQ-YYMMDD-XXX`) dan `public.internal_request_shipments` (`IRQ-YYMMDD-XXXX`) di **Supabase B (`vxongwtxmhjixhzeoidp.supabase.co`)** untuk menjaga kuota egress Supabase A, dilengkapi fallback otomatis ke `wms_system_docs` (`wms_internal_requests_v1` / `wms_internal_request_shipments_v1`) apabila DDL SQL belum dijalankan, plus Watermark Gate `~150B`, SWR 60s, & cache IndexedDB.

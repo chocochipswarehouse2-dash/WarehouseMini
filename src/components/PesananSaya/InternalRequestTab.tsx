@@ -62,14 +62,16 @@ type StatusFilter =
   | 'return_flagged'
   | 'cancelled';
 
-const CATEGORY_MAP = new Map(INTERNAL_REQUEST_CATEGORIES.map((c) => [c.value, c]));
-
 export const InternalRequestTab: React.FC<InternalRequestTabProps> = React.memo(({
   session,
   productCatalog,
   onShowToast,
   isTabActive = true,
 }) => {
+  const categoryMap = useMemo(
+    () => new Map(INTERNAL_REQUEST_CATEGORIES.map((c) => [c.value, c])),
+    []
+  );
   const isAdmin = canProcessInternalRequestWarehouse(session);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -307,7 +309,7 @@ export const InternalRequestTab: React.FC<InternalRequestTabProps> = React.memo(
         s.shipment_no,
         s.request_no,
         hdr?.title || '',
-        CATEGORY_MAP.get(s.category)?.label || s.category,
+        categoryMap.get(s.category)?.label || s.category,
         s.recipient_name,
         s.social_handle,
         s.recipient_phone,
@@ -677,7 +679,7 @@ export const InternalRequestTab: React.FC<InternalRequestTabProps> = React.memo(
       ) : groupMode === 'campaign' ? (
         <div className="space-y-2.5">
           {campaignGroups.map(({ id, header, shipments: list }) => {
-            const cat = CATEGORY_MAP.get(header?.category || list[0]?.category || 'endorsement');
+            const cat = categoryMap.get(header?.category || list[0]?.category || 'endorsement');
             return (
               <div
                 key={id}
@@ -784,7 +786,7 @@ export const InternalRequestTab: React.FC<InternalRequestTabProps> = React.memo(
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredShipments.map((s) => {
                 const st = INTERNAL_REQUEST_STATUS_META[s.wms_status];
-                const cat = CATEGORY_MAP.get(s.category);
+                const cat = categoryMap.get(s.category);
                 const hdr = requestByIdMap.get(s.request_id);
                 const sjList = Array.from(
                   new Set((s.items || []).map((it) => it.no_sj_dealpos).filter(Boolean))
@@ -911,7 +913,7 @@ export const InternalRequestTab: React.FC<InternalRequestTabProps> = React.memo(
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
           {filteredShipments.map((s) => {
             const st = INTERNAL_REQUEST_STATUS_META[s.wms_status];
-            const cat = CATEGORY_MAP.get(s.category);
+            const cat = categoryMap.get(s.category);
             return (
               <div
                 key={s.id}
