@@ -2984,20 +2984,17 @@ export async function syncAutoPickingTaskForManualOrder(
           });
 
           if (eligible.length > 0) {
-            eligible.sort((a, b) => {
-              const pA = getPickingPriority(a.lokasi || '', a.area || '');
-              const pB = getPickingPriority(b.lokasi || '', b.area || '');
-              if (pA !== pB) return pA - pB;
-              const qtyDiff = (Number(b.sisa_stok) || 0) - (Number(a.sisa_stok) || 0);
-              if (qtyDiff !== 0) return qtyDiff;
-              return String(a.lokasi || '').localeCompare(String(b.lokasi || ''), undefined, {
-                numeric: true,
-                sensitivity: 'base',
-              });
-            });
+            const sortedPool = sortLocationsByChannelStrategy(
+              eligible.map((e) => ({
+                lokasi: String(e.lokasi || '').trim().toUpperCase(),
+                qty: Number(e.sisa_stok) || 0,
+                area: e.area || '',
+              })),
+              'manual_retur'
+            ).primaryLocs;
 
             const uniqueLocCodes = Array.from(
-              new Set(eligible.map((e) => String(e.lokasi || '').trim().toUpperCase()).filter(Boolean))
+              new Set(sortedPool.map((e) => e.lokasi).filter(Boolean))
             );
             skuLocationMap.set(sku, uniqueLocCodes.join(', '));
           }

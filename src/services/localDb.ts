@@ -4,7 +4,8 @@
  */
 
 import { ProductItem, StockRealtimeItem, PengecekanSJDraft } from '../types';
-import { isDummyProduct, isWarehouseLocation, getPickingPriority, getAreaFromLokasi } from './supabase';
+import { isDummyProduct, isWarehouseLocation, getAreaFromLokasi } from './supabase';
+import { sortLocationsWithChannelPrimaryFirst } from '../utils/pickingAllocationEngine';
 
 const DB_NAME = 'WMS_LOCAL_DB';
 const DB_VERSION = 7;
@@ -730,13 +731,10 @@ export async function patchProductStockLocationsInLocalDb(
             }
           });
 
-          const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
-            const pA = getPickingPriority(a.lokasi, a.area);
-            const pB = getPickingPriority(b.lokasi, b.area);
-            if (pA !== pB) return pA - pB;
-            if (b.qty !== a.qty) return b.qty - a.qty;
-            return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-          });
+          const sortedLocs = sortLocationsWithChannelPrimaryFirst(
+            Array.from(locMap.values()),
+            'online'
+          );
 
           if (existingProd) {
             existingProd.locList = sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
@@ -836,13 +834,10 @@ export async function replaceAllProductLocationsInLocalDb(
       let nextLocList: Array<{ lokasi: string; qty: number }> = [];
       let nextLokasi = '';
       if (skuLocMap && skuLocMap.size > 0) {
-        const sorted = Array.from(skuLocMap.values()).sort((a, b) => {
-          const pA = getPickingPriority(a.lokasi, a.area);
-          const pB = getPickingPriority(b.lokasi, b.area);
-          if (pA !== pB) return pA - pB;
-          if (b.qty !== a.qty) return b.qty - a.qty;
-          return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-        });
+        const sorted = sortLocationsWithChannelPrimaryFirst(
+          Array.from(skuLocMap.values()),
+          'online'
+        );
         nextLocList = sorted.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
         nextLokasi = sorted.map((l) => l.lokasi).join(', ');
       }

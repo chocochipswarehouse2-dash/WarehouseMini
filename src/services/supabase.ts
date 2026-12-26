@@ -5328,23 +5328,18 @@ export async function fetchMasterProductsFromSupabase(maxRowsPerTable = 50000, f
         }
       }
 
-      // Sort each item's locList strictly by Picking Priority (P1: A-E/Aksesoris/Transit -> P2: Kolian R/V/Z -> P3: Blok F), then qty desc
+      // Sort each item's locList using Multi-Building Strategy ('online' primary first, remaining valid racks appended)
+      const { sortLocationsWithChannelPrimaryFirst } = await import('../utils/pickingAllocationEngine');
       for (const item of productsMap.values()) {
         if (Array.isArray(item.locList) && item.locList.length > 0) {
           const normalizedLocs = item.locList
             .map((l: any) => (typeof l === 'string' ? { lokasi: l, qty: 0 } : { lokasi: String(l.lokasi || '').trim(), qty: Number(l.qty) || 0 }))
             .filter((l) => l.lokasi && l.qty > 0 && isWarehouseLocation(l.lokasi));
 
-          normalizedLocs.sort((a, b) => {
-            const pA = getPickingPriority(a.lokasi);
-            const pB = getPickingPriority(b.lokasi);
-            if (pA !== pB) return pA - pB;
-            if ((b.qty || 0) !== (a.qty || 0)) return (b.qty || 0) - (a.qty || 0);
-            return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-          });
+          const sortedLocs = sortLocationsWithChannelPrimaryFirst(normalizedLocs, 'online');
 
-          item.locList = normalizedLocs;
-          item.lokasi = normalizedLocs.map((l) => l.lokasi).join(', ');
+          item.locList = sortedLocs;
+          item.lokasi = sortedLocs.map((l) => l.lokasi).join(', ');
         } else {
           item.locList = [];
           item.lokasi = '';

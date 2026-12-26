@@ -71,7 +71,6 @@ import {
   fetchChannelStocksBySkus,
   fetchStockForSkus,
   isWarehouseLocation,
-  getPickingPriority,
   supabaseFetch,
   insertPickingListRowsToSupabase,
   ensurePickingInvoiceForSjSupabase,
@@ -102,6 +101,7 @@ import {
   canAccessDisplayLiveTab,
   canAccessStudioMixMatchTab,
 } from '../services/permissions';
+import { sortLocationsByChannelStrategy } from '../utils/pickingAllocationEngine';
 
 interface ProductLocationInfo {
   lokasi: string;
@@ -268,6 +268,15 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   const [loadingStock, setLoadingStock] = useState<boolean>(false);
   const hasInitialLoadedRef = useRef<boolean>(false);
   const [realtimeSkuStocks, setRealtimeSkuStocks] = useState<Record<string, StockRealtimeItem[]>>({});
+  const [, setRackConfigVersion] = useState<number>(0);
+
+  useEffect(() => {
+    const handleConfigUpdate = () => setRackConfigVersion((v) => v + 1);
+    window.addEventListener('wms_rack_capacity_config_updated', handleConfigUpdate);
+    return () => {
+      window.removeEventListener('wms_rack_capacity_config_updated', handleConfigUpdate);
+    };
+  }, []);
 
   // Master Product Catalog with offline IndexedDB fallback and on-the-fly live lookup cache
   const [offlineCatalog, setOfflineCatalog] = useState<ProductItem[]>([]);
@@ -378,12 +387,12 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
         }
       });
 
-      const sorted = Array.from(map.values()).sort((a, b) => {
-        const pA = getPickingPriority(a.lokasi, a.area);
-        const pB = getPickingPriority(b.lokasi, b.area);
-        if (pA !== pB) return pA - pB;
-        return (b.qty || 0) - (a.qty || 0);
-      });
+      const sorted = sortLocationsByChannelStrategy(
+        Array.from(map.values()).map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
+        'peminjaman'
+      ).primaryLocs
+        .map((r) => map.get(r.lokasi)!)
+        .filter(Boolean);
       if (sorted.length > 0) {
         sorted[0].isPrimary = true;
       }
@@ -426,13 +435,14 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
       });
     }
 
-    const allLocs = Array.from(map.values()).filter((l) => l && l.lokasi && l.lokasi !== '-' && isWarehouseLocation(l.lokasi));
-    allLocs.sort((a, b) => {
-      const pA = getPickingPriority(a.lokasi, a.area);
-      const pB = getPickingPriority(b.lokasi, b.area);
-      if (pA !== pB) return pA - pB;
-      return (b.qty || 0) - (a.qty || 0);
-    });
+    const rawAllLocs = Array.from(map.values()).filter((l) => l && l.lokasi && l.lokasi !== '-' && isWarehouseLocation(l.lokasi));
+    const byLok = new Map(rawAllLocs.map((v) => [v.lokasi, v]));
+    const allLocs = sortLocationsByChannelStrategy(
+      rawAllLocs.map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
+      'peminjaman'
+    ).primaryLocs
+      .map((r) => byLok.get(r.lokasi)!)
+      .filter(Boolean);
     return allLocs;
   };
 
@@ -1004,12 +1014,10 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
               emptyRacks.push(loc);
             }
           });
-          const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
-            const pA = getPickingPriority(a.lokasi, a.area);
-            const pB = getPickingPriority(b.lokasi, b.area);
-            if (pA !== pB) return pA - pB;
-            return b.qty - a.qty;
-          });
+          const sortedLocs = sortLocationsByChannelStrategy(
+            Array.from(locMap.values()),
+            'peminjaman'
+          ).primaryLocs;
           if (sortedLocs.length > 0) {
             return {
               withQty: sortedLocs.map((l) => `${l.lokasi} (${l.qty} pcs)`).join(', '),
@@ -1577,12 +1585,10 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                   emptyRacks.push(loc);
                 }
               });
-              const sorted = Array.from(locMap.values()).sort((a, b) => {
-                const pA = getPickingPriority(a.lokasi, a.area);
-                const pB = getPickingPriority(b.lokasi, b.area);
-                if (pA !== pB) return pA - pB;
-                return b.qty - a.qty;
-              });
+              const sorted = sortLocationsByChannelStrategy(
+                Array.from(locMap.values()),
+                'peminjaman'
+              ).primaryLocs;
               const freshLoc = sorted.length > 0
                 ? sorted.map((l) => `${l.lokasi} (${l.qty} pcs)`).join(', ')
                 : (emptyRacks.length > 0 ? `KOSONG (${emptyRacks.join(',')})` : 'KOSONG (0 pcs)');

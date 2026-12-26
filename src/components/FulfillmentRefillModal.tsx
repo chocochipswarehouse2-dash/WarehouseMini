@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { NumberInput } from './common/NumberInput';
 import { showGlobalLoading, hideGlobalLoading } from '../utils/globalLoading';
 import {
@@ -27,7 +27,8 @@ import {
 import QRCode from 'qrcode';
 import { ProductItem, PickingListItem, StockRealtimeItem } from '../types';
 import { buildProductLookupMap } from '../utils/productLookup';
-import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, isWarehouseLocation, getPickingPriority, fetchStockForSkus } from '../services/supabase';
+import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, isWarehouseLocation, fetchStockForSkus } from '../services/supabase';
+import { sortLocationsByChannelStrategy } from '../utils/pickingAllocationEngine';
 import { generateRefillPickingGroupMessage, sendFonnteMessage, getFonnteConfig, getWhatsAppWebUrl } from '../services/whatsapp';
 
 interface ParsedSJItem {
@@ -83,6 +84,15 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const [realtimeSkuStocks, setRealtimeSkuStocks] = useState<Record<string, StockRealtimeItem[]>>({});
+  const [, setRackConfigVersion] = useState(0);
+
+  useEffect(() => {
+    const handleConfigUpdate = () => setRackConfigVersion((v) => v + 1);
+    window.addEventListener('wms_rack_capacity_config_updated', handleConfigUpdate);
+    return () => {
+      window.removeEventListener('wms_rack_capacity_config_updated', handleConfigUpdate);
+    };
+  }, []);
 
   // Helper: Extract warehouse locations that actually have physical stock > 0
   const getProductLocations = (sku: string, itemLokasi?: string): ProductLocationInfo[] => {
@@ -114,12 +124,12 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
         }
       });
 
-      const sorted = Array.from(map.values()).sort((a, b) => {
-        const pA = getPickingPriority(a.lokasi, a.area);
-        const pB = getPickingPriority(b.lokasi, b.area);
-        if (pA !== pB) return pA - pB;
-        return (b.qty || 0) - (a.qty || 0);
-      });
+      const sorted = sortLocationsByChannelStrategy(
+        Array.from(map.values()).map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
+        'sj_store'
+      ).primaryLocs
+        .map((r) => map.get(r.lokasi)!)
+        .filter(Boolean);
       if (sorted.length > 0) {
         sorted[0].isPrimary = true;
       }
@@ -162,13 +172,14 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
       });
     }
 
-    const allLocs = Array.from(map.values()).filter((l) => l && l.lokasi && l.lokasi !== '-' && isWarehouseLocation(l.lokasi, l.area));
-    allLocs.sort((a, b) => {
-      const pA = getPickingPriority(a.lokasi, a.area);
-      const pB = getPickingPriority(b.lokasi, b.area);
-      if (pA !== pB) return pA - pB;
-      return (b.qty || 0) - (a.qty || 0);
-    });
+    const rawAllLocs = Array.from(map.values()).filter((l) => l && l.lokasi && l.lokasi !== '-' && isWarehouseLocation(l.lokasi, l.area));
+    const byLok = new Map(rawAllLocs.map((v) => [v.lokasi, v]));
+    const allLocs = sortLocationsByChannelStrategy(
+      rawAllLocs.map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
+      'sj_store'
+    ).primaryLocs
+      .map((r) => byLok.get(r.lokasi)!)
+      .filter(Boolean);
     return allLocs;
   };
 
@@ -479,17 +490,15 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
               g.items.forEach(it => {
                 const skuUpper = it.sku.toUpperCase().trim();
                 const stockList = map[skuUpper] || [];
-                const validStockLocs = stockList
-                  .filter(stk => stk.lokasi && stk.lokasi !== '-' && stk.lokasi !== '--' && isWarehouseLocation(stk.lokasi, stk.area) && (Number(stk.sisa_stok) || 0) > 0)
-                  .sort((a, b) => {
-                    const pA = getPickingPriority(a.lokasi, a.area);
-                    const pB = getPickingPriority(b.lokasi, b.area);
-                    if (pA !== pB) return pA - pB;
-                    return (Number(b.sisa_stok) || 0) - (Number(a.sisa_stok) || 0);
-                  });
+                const validStockLocs = sortLocationsByChannelStrategy(
+                  stockList
+                    .filter(stk => stk.lokasi && stk.lokasi !== '-' && stk.lokasi !== '--' && isWarehouseLocation(stk.lokasi, stk.area) && (Number(stk.sisa_stok) || 0) > 0)
+                    .map(stk => ({ lokasi: String(stk.lokasi).trim().toUpperCase(), qty: Number(stk.sisa_stok) || 0, area: stk.area })),
+                  'sj_store'
+                ).primaryLocs;
                 
                 if (validStockLocs.length > 0) {
-                  it.lokasi = validStockLocs.map(l => `${l.lokasi} (${l.sisa_stok} pcs)`).join(', ');
+                  it.lokasi = validStockLocs.map(l => `${l.lokasi} (${l.qty} pcs)`).join(', ');
                 } else if (skuUpper in map) {
                   it.lokasi = 'KOSONG';
                 }
@@ -865,27 +874,25 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
               ...prev,
               [cleanSku]: stocks.filter((s) => (s.sku || '').toUpperCase().trim() === cleanSku),
             }));
-            const validStockLocs = stocks
-              .filter(
-                (stk) =>
-                  stk.lokasi &&
-                  stk.lokasi !== '-' &&
-                  stk.lokasi !== '--' &&
-                  isWarehouseLocation(stk.lokasi, stk.area) &&
-                  (Number(stk.sisa_stok) || 0) > 0
-              )
-              .sort((a, b) => {
-                const pA = getPickingPriority(a.lokasi, a.area);
-                const pB = getPickingPriority(b.lokasi, b.area);
-                if (pA !== pB) return pA - pB;
-                return (Number(b.sisa_stok) || 0) - (Number(a.sisa_stok) || 0);
-              });
+            const validStockLocs = sortLocationsByChannelStrategy(
+              stocks
+                .filter(
+                  (stk) =>
+                    stk.lokasi &&
+                    stk.lokasi !== '-' &&
+                    stk.lokasi !== '--' &&
+                    isWarehouseLocation(stk.lokasi, stk.area) &&
+                    (Number(stk.sisa_stok) || 0) > 0
+                )
+                .map((stk) => ({ lokasi: String(stk.lokasi).trim().toUpperCase(), qty: Number(stk.sisa_stok) || 0, area: stk.area })),
+              'sj_store'
+            ).primaryLocs;
 
             setManualRows((currentRows) => {
               if (currentRows[index]?.sku?.trim().toUpperCase() === cleanSku) {
                 const updated = [...currentRows];
                 if (validStockLocs.length > 0) {
-                  updated[index].lokasi = validStockLocs.map((l) => `${l.lokasi} (${l.sisa_stok} pcs)`).join(', ');
+                  updated[index].lokasi = validStockLocs.map((l) => `${l.lokasi} (${l.qty} pcs)`).join(', ');
                 } else {
                   updated[index].lokasi = 'KOSONG (0 pcs)';
                 }

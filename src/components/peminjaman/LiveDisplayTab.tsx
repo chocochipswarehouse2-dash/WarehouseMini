@@ -60,7 +60,8 @@ import {
   saveLiveDisplayCampaigns,
   studioSupportsDisplayStock,
 } from '../../services/liveDisplayService';
-import { fetchStockForSkus, getMemoryStokFisikCache, getPickingPriority } from '../../services/supabase';
+import { fetchStockForSkus, getMemoryStokFisikCache } from '../../services/supabase';
+import { sortLocationsByChannelStrategy } from '../../utils/pickingAllocationEngine';
 import { canAccessDisplayLiveChecklistSo } from '../../services/permissions';
 import { getAllInventoryStocksFromLocalDb } from '../../services/localDb';
 import { buildProductLookupMap, lookupProductBySku } from '../../utils/productLookup';
@@ -626,27 +627,19 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
         const rows = whStockBySku[sku];
         if (!rows || rows.length === 0) continue;
 
-        let skuWhQty = 0;
-        let bestLoc = '';
-        let bestPriority = 99;
-        let bestLocQty = -1;
-
-        for (let j = 0; j < rows.length; j++) {
-          const r = rows[j];
-          const qty = Number(r.sisa_stok) || 0;
-          if (qty <= 0) continue;
-          const lok = String(r.lokasi || '').trim().toUpperCase();
-          if (!lok || lok === '-' || lok === 'KOSONG') continue;
-          const priority = getPickingPriority(lok, r.area);
-          if (priority > 2) continue;
-
-          skuWhQty += qty;
-          if (priority < bestPriority || (priority === bestPriority && qty > bestLocQty)) {
-            bestPriority = priority;
-            bestLocQty = qty;
-            bestLoc = lok;
-          }
-        }
+        const sortedPool = sortLocationsByChannelStrategy(
+          rows
+            .map((r) => ({
+              lokasi: String(r.lokasi || '').trim().toUpperCase(),
+              qty: Number(r.sisa_stok) || 0,
+              area: r.area,
+            }))
+            .filter((r) => r.qty > 0 && r.lokasi && r.lokasi !== '-' && r.lokasi !== 'KOSONG'),
+          'peminjaman'
+        ).primaryLocs;
+        const skuWhQty = sortedPool.reduce((sum, l) => sum + l.qty, 0);
+        const bestLoc = sortedPool[0]?.lokasi || '';
+        const bestPriority = sortedPool[0]?.effectivePriority ?? 99;
 
         if (skuWhQty > 0) {
           const resolvedName = resolveProductName(sku, m.p || (m as any).nama_produk || '', m);

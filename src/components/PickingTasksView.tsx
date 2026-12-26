@@ -107,7 +107,6 @@ import {
   updatePickingSuratJalanDetailsSupabase, deletePickingSuratJalanBatchSupabase, completePickingSuratJalanBatchSupabase,
   fetchStockForSkus,
   isWarehouseLocation,
-  getPickingPriority,
   getAreaFromLokasi,
   normalizeLokasi,
   resolvePrimarySingleLocation,
@@ -133,6 +132,10 @@ import {
   invalidatePickingListCache,
   isSameOperatorIdentity,
 } from '../services/supabase';
+import {
+  inferPickingChannelFromCode,
+  sortLocationsByChannelStrategy,
+} from '../utils/pickingAllocationEngine';
 import {
   getPickingOutboxBatches,
   enqueuePickingOutboxBatch,
@@ -290,6 +293,15 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
   // Realtime Stock cache per SKU across all warehouse locations
   const [realtimeSkuStocks, setRealtimeSkuStocks] = useState<Record<string, StockRealtimeItem[]>>({});
+  const [, setRackConfigVersion] = useState<number>(0);
+
+  useEffect(() => {
+    const handleConfigUpdate = () => setRackConfigVersion((v) => v + 1);
+    window.addEventListener('wms_rack_capacity_config_updated', handleConfigUpdate);
+    return () => {
+      window.removeEventListener('wms_rack_capacity_config_updated', handleConfigUpdate);
+    };
+  }, []);
 
   // Active SJ workspace state hydrated synchronously so mount never flickers or clears minimized dock
   const initialStoredSession = useMemo(() => readStoredPickingSession(), []);
@@ -1558,10 +1570,18 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
   }, [search, activeSJ, isMinimized, mergeArchiveRowsIntoRawItems]);
 
   // Helper: Extract all locations for a given item / SKU (strictly warehouse area locations that actually have stock > 0)
-  const getProductLocations = (sku: string, itemLokasi?: string): ProductLocationInfo[] => {
+  const getProductLocations = (
+    sku: string,
+    itemLokasi?: string,
+    meta?: { no_sj?: string; tujuan?: string }
+  ): ProductLocationInfo[] => {
     const cleanSku = String(sku || '').trim().toUpperCase();
     if (!cleanSku) return [];
     const map = new Map<string, ProductLocationInfo>();
+    const channelId = inferPickingChannelFromCode(
+      meta?.no_sj ?? activeSJ?.no_sj,
+      meta?.tujuan ?? activeSJ?.tujuan
+    );
 
     // 1. Authoritative check: live Supabase stok_real_fisik data
     const isRealtimeChecked = cleanSku in realtimeSkuStocks;
@@ -1590,12 +1610,12 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
       // If checked against realtime DB and all warehouse locations have 0 stock:
       // Return empty list so we DO NOT recommend empty racks to the picker!
-      const sorted = Array.from(map.values()).sort((a, b) => {
-        const pA = getPickingPriority(a.lokasi, a.area);
-        const pB = getPickingPriority(b.lokasi, b.area);
-        if (pA !== pB) return pA - pB;
-        return (b.qty || 0) - (a.qty || 0);
-      });
+      const sorted = sortLocationsByChannelStrategy(
+        Array.from(map.values()).map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
+        channelId
+      ).primaryLocs
+        .map((r) => map.get(r.lokasi)!)
+        .filter(Boolean);
       if (sorted.length > 0) {
         sorted[0].isPrimary = true;
       }
@@ -1638,13 +1658,14 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       });
     }
 
-    const allLocs = Array.from(map.values()).filter((l) => l && l.lokasi && !/[,/;\n|]/.test(l.lokasi) && l.lokasi !== '-' && isWarehouseLocation(l.lokasi, l.area));
-    allLocs.sort((a, b) => {
-      const pA = getPickingPriority(a.lokasi, a.area);
-      const pB = getPickingPriority(b.lokasi, b.area);
-      if (pA !== pB) return pA - pB;
-      return (b.qty || 0) - (a.qty || 0);
-    });
+    const rawAllLocs = Array.from(map.values()).filter((l) => l && l.lokasi && !/[,/;\n|]/.test(l.lokasi) && l.lokasi !== '-' && isWarehouseLocation(l.lokasi, l.area));
+    const byLok = new Map(rawAllLocs.map((v) => [v.lokasi, v]));
+    const allLocs = sortLocationsByChannelStrategy(
+      rawAllLocs.map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
+      channelId
+    ).primaryLocs
+      .map((r) => byLok.get(r.lokasi)!)
+      .filter(Boolean);
     return allLocs;
   };
 
@@ -1656,7 +1677,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       if (cleanPicked && isWarehouseLocation(cleanPicked)) {
         return cleanPicked;
       }
-      const locs = getProductLocations(item.sku, item.lokasi);
+      const locs = getProductLocations(item.sku, item.lokasi, { no_sj: item.no_sj, tujuan: item.tujuan });
       if (locs.length > 0 && locs[0]?.lokasi) {
         return locs[0].lokasi;
       }
@@ -2316,12 +2337,10 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
               }
             }
           });
-          const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
-            const pA = getPickingPriority(a.lokasi, a.area);
-            const pB = getPickingPriority(b.lokasi, b.area);
-            if (pA !== pB) return pA - pB;
-            return b.qty - a.qty;
-          });
+          const sortedLocs = sortLocationsByChannelStrategy(
+            Array.from(locMap.values()),
+            inferPickingChannelFromCode(group.no_sj, group.tujuan)
+          ).primaryLocs;
           if (sortedLocs.length > 0) {
             locText = sortedLocs.map((l) => `${l.lokasi} (${l.qty} pcs)`).join(', ');
           } else {
@@ -2339,7 +2358,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
             isKosong = true;
           }
         } else {
-          const locs = getProductLocations(cleanSku, it.lokasi);
+          const locs = getProductLocations(cleanSku, it.lokasi, { no_sj: group.no_sj, tujuan: group.tujuan });
           if (locs.length > 0) {
             locText = locs.map((l) => `${l.lokasi} (${l.qty || 0} pcs)`).join(', ');
           }
@@ -2588,19 +2607,17 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                 emptyRacks.push(loc);
               }
             });
-            const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
-              const pA = getPickingPriority(a.lokasi, a.area);
-              const pB = getPickingPriority(b.lokasi, b.area);
-              if (pA !== pB) return pA - pB;
-              return b.qty - a.qty;
-            });
+            const sortedLocs = sortLocationsByChannelStrategy(
+              Array.from(locMap.values()),
+              inferPickingChannelFromCode(group.no_sj, group.tujuan)
+            ).primaryLocs;
             if (sortedLocs.length > 0) {
               locText = sortedLocs.map((l) => `${l.lokasi} (${l.qty} pcs)`).join(', ');
             } else {
               locText = emptyRacks.length > 0 ? `KOSONG (Rak: ${emptyRacks.join(', ')})` : 'KOSONG (0 pcs)';
             }
           } else {
-            const locs = getProductLocations(cleanSku, it.lokasi);
+            const locs = getProductLocations(cleanSku, it.lokasi, { no_sj: group.no_sj, tujuan: group.tujuan });
             if (locs.length > 0) {
               locText = locs.map((l) => (l.qty && l.qty > 0 ? `${l.lokasi} (${l.qty} pcs)` : l.lokasi)).join(', ');
             }

@@ -9,6 +9,7 @@ import { PengecekanSJDraft, ProductItem, UserSession, ProductLocationInfo, Stock
 import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, fetchStockForSkus, isPickingEligibleForPengecekan, isWarehouseLocation, getPickingPriority, getAreaFromLokasi, normalizeLokasi } from '../../services/supabase';
 import {
   fetchLockedPickingLocationsForSjs,
+  isSpecificPickingSourceArea,
   type LockedPickingSjSummary,
   type ReprintLocationMode,
 } from '../../services/stockReservationService';
@@ -19,6 +20,7 @@ import {
 import {
   inferPickingChannelFromCode,
   resolveChannelStrategy,
+  sortLocationsByChannelStrategy,
 } from '../../utils/pickingAllocationEngine';
 import { getWhatsAppWebUrl, getFonnteConfig, sendFonnteMessage, generateRefillPickingGroupMessage } from '../../services/whatsapp';
 import { playSaveSuccessChime, playSuccessBeep } from '../../services/audio';
@@ -114,6 +116,15 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   const [loadingStock, setLoadingStock] = useState<boolean>(false);
   const [lockedPickingBySj, setLockedPickingBySj] = useState<Map<string, LockedPickingSjSummary>>(new Map());
   const [reprintLocationMode, setReprintLocationMode] = useState<ReprintLocationMode>('locked');
+  const [rackConfigVersion, setRackConfigVersion] = useState<number>(0);
+
+  useEffect(() => {
+    const handleConfigUpdate = () => setRackConfigVersion((v) => v + 1);
+    window.addEventListener('wms_rack_capacity_config_updated', handleConfigUpdate);
+    return () => {
+      window.removeEventListener('wms_rack_capacity_config_updated', handleConfigUpdate);
+    };
+  }, []);
 
   // Target WhatsApp group / nomor
   const fonnteCfg = getFonnteConfig();
@@ -319,14 +330,26 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         }
       });
 
-      const sorted = Array.from(map.values()).sort((a, b) => {
-        const pA = getPickingPriority(a.lokasi, a.area);
-        const pB = getPickingPriority(b.lokasi, b.area);
-        if (pA !== pB) return pA - pB;
-        const qtyDiff = (b.qty || 0) - (a.qty || 0);
-        if (qtyDiff !== 0) return qtyDiff;
-        return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-      });
+      const rawValues = Array.from(map.values());
+      const sorted = isSpecificPickingSourceArea(sourceArea)
+        ? rawValues.sort((a, b) => {
+            const pA = getPickingPriority(a.lokasi, a.area);
+            const pB = getPickingPriority(b.lokasi, b.area);
+            if (pA !== pB) return pA - pB;
+            const qtyDiff = (b.qty || 0) - (a.qty || 0);
+            if (qtyDiff !== 0) return qtyDiff;
+            return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+          })
+        : (() => {
+            const channelId = inferPickingChannelFromCode(draftMeta?.no_sj, draftMeta?.destination);
+            const cfg = loadLocalRackCapacityConfig();
+            const ranked = sortLocationsByChannelStrategy(
+              rawValues.map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
+              channelId,
+              cfg
+            ).primaryLocs;
+            return ranked.map((r) => map.get(r.lokasi)!).filter(Boolean);
+          })();
       if (sorted.length > 0) {
         sorted[0].isPrimary = true;
       }
@@ -408,15 +431,27 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       });
     }
 
-    const allLocs = Array.from(map.values()).filter((l) => l && l.lokasi && isLocationEligibleForDraft(l.lokasi, l.area, sourceArea, draftMeta));
-    allLocs.sort((a, b) => {
-      const pA = getPickingPriority(a.lokasi, a.area);
-      const pB = getPickingPriority(b.lokasi, b.area);
-      if (pA !== pB) return pA - pB;
-      const qtyDiff = (b.qty || 0) - (a.qty || 0);
-      if (qtyDiff !== 0) return qtyDiff;
-      return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-    });
+    const rawAllLocs = Array.from(map.values()).filter((l) => l && l.lokasi && isLocationEligibleForDraft(l.lokasi, l.area, sourceArea, draftMeta));
+    const allLocs = isSpecificPickingSourceArea(sourceArea)
+      ? rawAllLocs.sort((a, b) => {
+          const pA = getPickingPriority(a.lokasi, a.area);
+          const pB = getPickingPriority(b.lokasi, b.area);
+          if (pA !== pB) return pA - pB;
+          const qtyDiff = (b.qty || 0) - (a.qty || 0);
+          if (qtyDiff !== 0) return qtyDiff;
+          return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+        })
+      : (() => {
+          const channelId = inferPickingChannelFromCode(draftMeta?.no_sj, draftMeta?.destination);
+          const cfg = loadLocalRackCapacityConfig();
+          const byLok = new Map(rawAllLocs.map((v) => [v.lokasi, v]));
+          const ranked = sortLocationsByChannelStrategy(
+            rawAllLocs.map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
+            channelId,
+            cfg
+          ).primaryLocs;
+          return ranked.map((r) => byLok.get(r.lokasi)!).filter(Boolean);
+        })();
     if (allLocs.length > 0) {
       allLocs[0].isPrimary = true;
     }
@@ -621,7 +656,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         isPenerimaan: isPenerimaanDraft(d),
       };
     });
-  }, [targetDrafts, productCatalog, realtimeSkuStocks, loadingStock, session, lockedPickingBySj, reprintLocationMode]);
+  }, [targetDrafts, productCatalog, realtimeSkuStocks, loadingStock, session, lockedPickingBySj, reprintLocationMode, rackConfigVersion]);
 
   const printableGroups = useMemo(
     () => enrichedDraftGroups.filter((g) => !g.isPenerimaan),

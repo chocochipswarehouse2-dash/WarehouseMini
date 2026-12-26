@@ -1,11 +1,11 @@
 {
-  "version": "v4.7.2",
-  "versionCode": 40702,
+  "version": "v4.8.0",
+  "versionCode": 40800,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40702-1505",
-  "releaseTitle": "WMS v4.7.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v40800-1614",
+  "releaseTitle": "WMS v4.8.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fix cetak SJ A4 & Tugas Picking agar ketat mengikuti Area Sumber Picking (WH 1 / WH 2 / Rak WH 2) dan tidak bocor ke rak A-E"
+    "Sinkronisasi penuh Prioritas Picking Multi-Gedung di semua 4 jalur (SJ Store, Refill, Peminjaman, Manual/Retur, Tugas Picking, & Katalog) + live event sync dan panduan 2-lapis Area vs Gedung"
   ],
   "minSupportedVersion": "v2.0.0"
 }

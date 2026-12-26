@@ -1543,6 +1543,22 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
               <span className="font-mono text-xs font-bold text-slate-500">{areasList.length} area</span>
             </div>
 
+            <div className="px-4 py-2 bg-indigo-50/70 dark:bg-indigo-950/30 border-b border-indigo-100 dark:border-indigo-900/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-indigo-800 dark:text-indigo-200">
+              <span>
+                <strong>Hierarki 2-lapis:</strong> Urutan <strong>Gedung</strong> per jalur di tab{' '}
+                <strong>Prioritas Picking</strong> dijalankan pertama, lalu <strong>P1 → P2 → P3 → P4</strong> di
+                dalam tiap gedung (sehingga <strong>WAREHOUSE</strong> &amp; <strong>WAREHOUSE 2</strong> sama-sama{' '}
+                <strong>P1</strong> di gedungnya masing-masing).
+              </span>
+              <button
+                type="button"
+                onClick={() => setSubTab('picking')}
+                className="shrink-0 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-bold hover:bg-indigo-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Atur Urutan Gedung →
+              </button>
+            </div>
+
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {areasList.map((area) => {
                 const colorMeta = getColorMeta(area.color);
@@ -3118,6 +3134,9 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     Atur urutan gedung, aturan OnProgress P1, pemisahan lembar picking per gedung, dan urutan rak.
+                  </p>
+                  <p className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 mt-1">
+                    Tersinkron ke Online/Marketplace, Surat Jalan Store, Refill, Peminjaman, Manual Shipment/Retur, &amp; Tugas Picking.
                   </p>
                 </div>
               </div>

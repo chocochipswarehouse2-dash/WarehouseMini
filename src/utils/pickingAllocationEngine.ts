@@ -195,6 +195,60 @@ export function sortLocationsByChannelStrategy(
   };
 }
 
+/**
+ * Sort locations using Multi-Building Strategy primary order first, then append any remaining
+ * valid non-primary items (e.g. from disabled buildings) sorted by Area Priority -> qty desc -> lokasi asc.
+ * Designed for global catalog caches (`localDb.ts`, `supabase.ts`) that MUST NOT drop stock from any building.
+ */
+export function sortLocationsWithChannelPrimaryFirst<T extends PickableLocCandidate>(
+  locations: T[],
+  channelId: PickingChannelId = 'online',
+  config?: RackCapacityConfig
+): T[] {
+  if (!Array.isArray(locations) || locations.length <= 1) {
+    return Array.isArray(locations) ? [...locations] : [];
+  }
+  const byNormLok = new Map<string, T[]>();
+  for (const item of locations) {
+    const rawLok = String(item?.lokasi || '').trim().toUpperCase();
+    const normLok = normalizeLokasi(rawLok) || rawLok;
+    if (!normLok) continue;
+    const list = byNormLok.get(normLok);
+    if (list) list.push(item);
+    else byNormLok.set(normLok, [item]);
+  }
+
+  const sortedPool = sortLocationsByChannelStrategy(locations, channelId, config);
+  const result: T[] = [];
+  const used = new Set<T>();
+
+  for (const primary of sortedPool.primaryLocs) {
+    const matched = byNormLok.get(primary.lokasi) || [];
+    for (const orig of matched) {
+      if (!used.has(orig)) {
+        used.add(orig);
+        result.push(orig);
+      }
+    }
+  }
+
+  const remaining = locations.filter((item) => !used.has(item));
+  remaining.sort((a, b) => {
+    const rawA = String(a?.lokasi || '').trim().toUpperCase();
+    const rawB = String(b?.lokasi || '').trim().toUpperCase();
+    const normA = normalizeLokasi(rawA) || rawA;
+    const normB = normalizeLokasi(rawB) || rawB;
+    const pA = typeof a.priority === 'number' ? a.priority : getPickingPriority(normA, a.area);
+    const pB = typeof b.priority === 'number' ? b.priority : getPickingPriority(normB, b.area);
+    if (pA !== pB) return pA - pB;
+    const qtyDiff = (Number(b.qty) || 0) - (Number(a.qty) || 0);
+    if (qtyDiff !== 0) return qtyDiff;
+    return normA.localeCompare(normB, undefined, { numeric: true, sensitivity: 'base' });
+  });
+
+  return [...result, ...remaining];
+}
+
 export type ZeroStockState =
   | 'ALLOCATED'
   | 'TERKUNCI_PESANAN_LAIN'

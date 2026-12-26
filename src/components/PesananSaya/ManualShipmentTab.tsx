@@ -80,7 +80,8 @@ import {
 } from '../../services/gasManualShipment';
 import { clearDeltaSyncCache } from '../../services/gasSync';
 import { sendFonnteMessage, getFonnteConfig } from '../../services/whatsapp';
-import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache, createPickingSuratJalanSupabase } from '../../services/supabase';
+import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache, createPickingSuratJalanSupabase } from '../../services/supabase';
+import { sortLocationsByChannelStrategy } from '../../utils/pickingAllocationEngine';
 import {
   buildLockedAvailabilityMapFromPickingRows,
   fetchLockedPickingLocationsForSjs,
@@ -2802,14 +2803,16 @@ _WMS Warehouse System_`;
         const activeWarehouse = validLocStocks.filter(s => (s.sisa_stok ?? 0) > 0 && isWarehouseLocation(s.lokasi || '', s.area || ''));
 
         if (activeWarehouse.length > 0) {
-          activeWarehouse.sort((a, b) => {
-            const pA = getPickingPriority(a.lokasi || '', a.area || '');
-            const pB = getPickingPriority(b.lokasi || '', b.area || '');
-            if (pA !== pB) return pA - pB;
-            return (b.sisa_stok ?? 0) - (a.sisa_stok ?? 0);
-          });
-          const formattedLoc = Array.from(new Set(activeWarehouse.map(l => `${l.lokasi} (${l.sisa_stok ?? 0} pcs)`).filter(Boolean))).join(', ');
-          skuLocationMap.set(cleanSku, formattedLoc || activeWarehouse[0].lokasi || '- (Belum Ada Rak/Habis)');
+          const sortedPool = sortLocationsByChannelStrategy(
+            activeWarehouse.map((s) => ({
+              lokasi: String(s.lokasi || '').trim().toUpperCase(),
+              qty: Number(s.sisa_stok) || 0,
+              area: s.area || '',
+            })),
+            'manual_retur'
+          ).primaryLocs;
+          const formattedLoc = Array.from(new Set(sortedPool.map(l => `${l.lokasi} (${l.qty} pcs)`).filter(Boolean))).join(', ');
+          skuLocationMap.set(cleanSku, formattedLoc || sortedPool[0]?.lokasi || '- (Belum Ada Rak/Habis)');
         } else {
           // HAPUS FALLBACK CACHE LOKAL:
           // Jika di database Supabase stok fisik habis / 0 / belum ditaruh di rak picking valid,

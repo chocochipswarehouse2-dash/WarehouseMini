@@ -306,6 +306,16 @@ export function getDefaultWarehouseIdForZone(
   if (areaLower === 'blok f' || idLower.startsWith('zone_blok_f')) {
     return 'gudang_2_blok_f';
   }
+  if (
+    areaLower === 'warehouse 2' ||
+    areaLower === 'wh 2' ||
+    areaLower === 'wh2' ||
+    idLower.includes('wh2') ||
+    idLower.includes('wh_2') ||
+    idLower.includes('warehouse_2')
+  ) {
+    return 'gudang_3_wh_new';
+  }
   return 'gudang_1';
 }
 

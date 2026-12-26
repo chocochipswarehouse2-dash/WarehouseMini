@@ -68,8 +68,8 @@ import {
   fetchMasterProductDealposChannelsBySkus,
   fetchStockForSkus,
   getMemoryStokFisikCache,
-  getPickingPriority,
 } from '../../services/supabase';
+import { sortLocationsByChannelStrategy } from '../../utils/pickingAllocationEngine';
 import { getAllInventoryStocksFromLocalDb, getLocalDbMeta } from '../../services/localDb';
 import { buildProductLookupMap } from '../../utils/productLookup';
 import { cleanProductName, getSizeWeight, resolveProductDisplaySize, resolveProductName } from '../../utils/sortUtils';
@@ -810,21 +810,19 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     (sku: string, fallbackName: string, fallbackSize: string) => {
       if (!canViewWarehouseStock || !sku) return null;
       const rows = whStockBySku[sku] || [];
-      let totalQty = 0;
-      let bestLoc = 'Warehouse';
-      let bestPri = 99;
-      rows.forEach((r) => {
-        const q = Number(r.sisa_stok || 0);
-        if (q <= 0) return;
-        const pri = getPickingPriority(r.lokasi);
-        if (pri <= 2) {
-          totalQty += q;
-          if (pri < bestPri) {
-            bestPri = pri;
-            bestLoc = r.lokasi;
-          }
-        }
-      });
+      const sortedPool = sortLocationsByChannelStrategy(
+        rows
+          .map((r) => ({
+            lokasi: String(r.lokasi || '').trim().toUpperCase(),
+            qty: Number(r.sisa_stok || 0),
+            area: r.area,
+          }))
+          .filter((r) => r.qty > 0 && r.lokasi && r.lokasi !== '-' && r.lokasi !== 'KOSONG'),
+        'peminjaman'
+      ).primaryLocs;
+      const totalQty = sortedPool.reduce((sum, l) => sum + l.qty, 0);
+      const bestLoc = sortedPool[0]?.lokasi || 'Warehouse';
+      const bestPri = sortedPool[0]?.effectivePriority ?? 99;
       if (totalQty <= 0) return null;
       const master = catalogSkuMap.get(sku);
       return {

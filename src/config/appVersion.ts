@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.7.2",
-  "versionCode": 40702,
+  "version": "v4.8.0",
+  "versionCode": 40800,
   "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v40702-1505",
-  "releaseTitle": "WMS v4.7.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261226-v40800-1614",
+  "releaseTitle": "WMS v4.8.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fix cetak SJ A4 & Tugas Picking agar ketat mengikuti Area Sumber Picking (WH 1 / WH 2 / Rak WH 2) dan tidak bocor ke rak A-E"
+    "Sinkronisasi penuh Prioritas Picking Multi-Gedung di semua 4 jalur (SJ Store, Refill, Peminjaman, Manual/Retur, Tugas Picking, & Katalog) + live event sync dan panduan 2-lapis Area vs Gedung"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.7.2",
+    "versionCode": 40702,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v40702-1505",
+    "releaseTitle": "WMS v4.7.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Fix cetak SJ A4 & Tugas Picking agar ketat mengikuti Area Sumber Picking (WH 1 / WH 2 / Rak WH 2) dan tidak bocor ke rak A-E"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.7.1",
     "versionCode": 40701,
@@ -108,17 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.5.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tambah tombol pintasan Riwayat & Naik Gaji langsung di dalam modal Edit Data Karyawan."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.5.0",
-    "versionCode": 40500,
-    "buildDate": "25 Desember 2026",
-    "buildHash": "wms-261225-v40500-2037",
-    "releaseTitle": "WMS v4.5.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Riwayat Gaji Permanen bertanggal efektif (tengah siklus hitung penuh), lampiran Form Pengajuan & Rincian Pembayaran Gaji pada PDF/Excel BBK, serta aturan minimal lembur 30 menit (<20 menit tidak dihitung)."
     ],
     "minSupportedVersion": "v2.0.0"
   }

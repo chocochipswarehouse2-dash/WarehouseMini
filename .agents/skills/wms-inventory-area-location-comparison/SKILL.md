@@ -265,3 +265,19 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - Untuk patch cache umum `productCatalog` (`supabase.ts` `fetchStockForSkus` & `App.tsx` `handleSkuPatched`), urutkan memakai `sortLocationsByChannelStrategy(rawLocs, 'online')` lalu **tempelkan sisa lokasi gudang valid yang tidak ikut `primaryLocs`** di bagian belakang agar `InventoryView` tidak pernah menyembunyikan stok bila ada gedung yang dinonaktifkan pada strategi `online`.
   - Di `src/services/supabase.ts`, gunakan `await import('../utils/pickingAllocationEngine')` (bukan import statis) untuk mencegah circular dependency.
   - **Fallback Bawaan `Warehouse 2`**: `getAreaFromLokasi` (`F/G/H/I`) dan `getPickingPriority` (`Warehouse 2` -> `1`) di `src/services/supabase.ts` kini juga memiliki fallback bawaan (di bawah override/zona kustom `0A`/`0B` & `dynRule`) agar tidak pernah jatuh ke `Anomali` / priority `5` sebelum config dinamis termuat.
+
+---
+
+## 15. Sinkronisasi Penuh 4 Jalur Multi-Gedung, Katalog & Live Event Reactivity (`v4.8.0`)
+
+- **Hierarki 2-Lapis yang Wajib Dijaga**:
+  1. **Lapis 1 (Per Jalur — Tab `Prioritas Picking`)**: Urutan **Gedung** (`Warehouse 1`, `Warehouse 2`, `Head Office`) & status aktif/nonaktif per jalur (`online`, `sj_store`, `peminjaman`, `manual_retur`).
+  2. **Lapis 2 (Di Dalam Tiap Gedung — Tab `Area`)**: Prioritas **`P1 → P2 → P3 → P4`** (`WAREHOUSE` dan `WAREHOUSE 2` sama-sama `P1` di gedung masing-masing secara sengaja!).
+- **Cakupan Wajib Semua Modul & Cache**:
+  - **SJ Store & Refill**: `DistribusiPickingModal.tsx` (saat `source_area` tidak spesifik) & `FulfillmentRefillModal.tsx` (`'sj_store'`).
+  - **Manual Shipment & Retur**: `ManualShipmentTab.tsx` & `gasManualShipment.ts` (`'manual_retur'`).
+  - **Peminjaman / Display Live / Studio**: `PeminjamanView.tsx`, `LiveDisplayTab.tsx`, & `StudioMixMatchTab.tsx` (`'peminjaman'`).
+  - **Tugas Picking**: `PickingTasksView.tsx` (`inferPickingChannelFromCode(no_sj, tujuan)`).
+  - **Katalog Cache Global**: `localDb.ts` & `supabase.ts` (`fetchMasterProducts`) **WAJIB** memakai **`sortLocationsWithChannelPrimaryFirst(locs, 'online')`** agar tetap mengurutkan gedung utama terlebih dulu tanpa menghapus stok gedung yang dinonaktifkan.
+  - **Default Fallback Building (`rackCapacityService.ts`)**: `getDefaultWarehouseIdForZone` memetakan `Warehouse 2` / `WH 2` / `WH2` ke `'gudang_3_wh_new'`.
+  - **Live Event Reactivity**: Keep-alive view/modal (`DistribusiPickingModal`, `FulfillmentRefillModal`, `PeminjamanView`, `PickingTasksView`) mendengarkan `wms_rack_capacity_config_updated` sehingga perubahan urutan gedung di Setup langsung berlaku tanpa reload.
