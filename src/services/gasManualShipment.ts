@@ -1103,7 +1103,16 @@ export async function deleteOutlet(idOrName: string, nameFallback?: string): Pro
   }
 }
 
+const inFlightManualSubmitIds = new Set<string>();
+
 export async function submitManualShipment(payload: ManualShipmentOrder): Promise<{ success: boolean; message: string }> {
+  const submitKey = String(payload?.no_pesanan || payload?.no_transaksi_customer || '').trim().toUpperCase();
+  if (submitKey && inFlightManualSubmitIds.has(submitKey)) {
+    return { success: false, message: `Pesanan ${submitKey} sedang diproses. Mohon tunggu sebentar.` };
+  }
+  if (submitKey) {
+    inFlightManualSubmitIds.add(submitKey);
+  }
   try {
     const { id, history_logs, alteration_repair_data, ...rest } = payload as any;
     let notes = rest.notes_paket || '';
@@ -1257,6 +1266,10 @@ export async function submitManualShipment(payload: ManualShipmentOrder): Promis
     return { success: true, message: 'Berhasil menyimpan data ke Supabase' };
   } catch (err: any) {
     return { success: false, message: err.message || 'Gagal menyimpan ke Supabase' };
+  } finally {
+    if (submitKey) {
+      inFlightManualSubmitIds.delete(submitKey);
+    }
   }
 }
 

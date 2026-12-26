@@ -268,6 +268,12 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   }, [userIsAdmin]);
 
   const [loading, setLoading] = useState(false);
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const isSubmittingOrderRef = useRef(false);
+  const [duplicateConfirmData, setDuplicateConfirmData] = useState<{
+    orderData: ManualShipmentOrder;
+    matches: ManualShipmentOrder[];
+  } | null>(null);
   const [outlets, setOutlets] = useState<OutletItem[]>([]);
 
   // Deteksi Store pengguna berdasarkan session login (Central Park, Living World, Bazaar, dll.)
@@ -1453,12 +1459,15 @@ _WMS Warehouse System_`;
       }
 
       // Pastikan nomor transaksi customer di form tidak bentrok dengan order yang baru di-load dari server
-      setTransCustomer(current => {
-        if (!current || reversed.some(o => o.no_transaksi_customer && o.no_transaksi_customer.trim().toUpperCase() === current.trim().toUpperCase())) {
-          return generateCustomerTransactionNumber(reversed, pengirim);
-        }
-        return current;
-      });
+      // JANGAN mengganti Order ID saat proses submit sedang berjalan agar tidak memicu duplikasi pesanan baru
+      if (!isSubmittingOrderRef.current) {
+        setTransCustomer(current => {
+          if (!current || reversed.some(o => o.no_transaksi_customer && o.no_transaksi_customer.trim().toUpperCase() === current.trim().toUpperCase())) {
+            return generateCustomerTransactionNumber(reversed, pengirim);
+          }
+          return current;
+        });
+      }
     } catch (e) {
       console.warn('Error in loadOrders:', e);
     } finally {
@@ -1653,8 +1662,220 @@ _WMS Warehouse System_`;
     onShowToast('Foto dihapus dari item', 'info');
   };
 
+  const buildOrderItemsSignature = (list?: ManualShipmentOrder['items']): string => {
+    if (!Array.isArray(list) || list.length === 0) return '';
+    return list
+      .map((it) => `${String(it.sku || it.nama_produk || '').trim().toUpperCase()}:${Math.max(1, Number(it.qty) || 1)}`)
+      .sort()
+      .join('|');
+  };
+
+  const normalizeDigits = (val?: string): string => String(val || '').replace(/\D+/g, '');
+
+  const normalizeDealposSet = (val?: string | string[]): string[] => {
+    const arr = Array.isArray(val) ? val : String(val || '').split(',');
+    return arr.map((s) => s.trim().toUpperCase()).filter(Boolean).sort();
+  };
+
+  const findPotentialDuplicateOrders = (
+    candidate: ManualShipmentOrder,
+    existingOrders: ManualShipmentOrder[]
+  ): ManualShipmentOrder[] => {
+    const candStore = String(candidate.nama_pengirim || '').trim().toLowerCase();
+    const candPhone = normalizeDigits(candidate.no_telp_tujuan);
+    const candName = String(candidate.nama_tujuan || '').trim().toLowerCase();
+    const candItemsSig = buildOrderItemsSignature(candidate.items);
+    const candDealpos = normalizeDealposSet(candidate.no_transaksi_pengirim);
+    const windowMs = 72 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+
+    return existingOrders.filter((ord) => {
+      const statusLower = String(ord.status || '').trim().toLowerCase();
+      if (statusLower === 'batal' || statusLower === 'deleted') return false;
+      const ordId = String(ord.no_pesanan || '').trim().toUpperCase();
+      if (ordId.startsWith('AR-') || ordId.startsWith('ALT-') || ordId.startsWith('RTR-')) return false;
+      if (ord.order_type === 'alteration_repair') return false;
+
+      if (ord.created_at) {
+        const createdMs = Date.parse(ord.created_at);
+        if (Number.isFinite(createdMs) && nowMs - createdMs > windowMs) return false;
+      }
+
+      const ordStore = String(ord.nama_pengirim || '').trim().toLowerCase();
+      if (candStore && ordStore && candStore !== ordStore) return false;
+
+      const ordItemsSig = buildOrderItemsSignature(ord.items);
+      const ordPhone = normalizeDigits(ord.no_telp_tujuan);
+      const ordName = String(ord.nama_tujuan || '').trim().toLowerCase();
+      const ordDealpos = normalizeDealposSet(ord.no_transaksi_pengirim);
+
+      const sameItems = !!candItemsSig && candItemsSig === ordItemsSig;
+      const samePhone = !!candPhone && candPhone.length >= 7 && candPhone === ordPhone;
+      const sameName = !!candName && candName === ordName;
+      const hasSharedDealpos =
+        candDealpos.length > 0 &&
+        ordDealpos.length > 0 &&
+        candDealpos.some((d) => ordDealpos.includes(d));
+
+      if (sameItems && (samePhone || sameName)) return true;
+      if (hasSharedDealpos && (samePhone || sameName || sameItems)) return true;
+      return false;
+    }).slice(0, 5);
+  };
+
+  const executeOrderSubmit = async (orderData: ManualShipmentOrder, isEdit: boolean) => {
+    // Kunci sinkron anti double-click / double-tap sebelum React re-render
+    if (isSubmittingOrderRef.current) return;
+    isSubmittingOrderRef.current = true;
+    setIsSubmittingOrder(true);
+
+    try {
+      let finalPayload = orderData;
+      if (!isEdit) {
+        const existingMatch = orders.some(
+          (o) =>
+            (o.no_pesanan && o.no_pesanan.trim().toUpperCase() === String(orderData.no_pesanan || '').trim().toUpperCase()) ||
+            (o.no_transaksi_customer && o.no_transaksi_customer.trim().toUpperCase() === String(orderData.no_transaksi_customer || '').trim().toUpperCase())
+        );
+        if (existingMatch) {
+          const freshId = generateCustomerTransactionNumber(orders, orderData.nama_pengirim);
+          finalPayload = {
+            ...orderData,
+            no_pesanan: freshId,
+            no_transaksi_customer: freshId,
+          };
+        }
+      }
+
+      const result = isEdit
+        ? await editManualShipment(finalPayload)
+        : await submitManualShipment(finalPayload);
+
+      if (!result.success) {
+        onShowToast(result.message || (isEdit ? 'Gagal update pesanan' : 'Gagal submit pesanan'), 'error');
+        return;
+      }
+
+      onShowToast(isEdit ? 'Pesanan berhasil diupdate' : 'Pesanan berhasil disubmit', 'success');
+
+      const savedKey = finalPayload.no_pesanan || (finalPayload as any).id;
+      const nextOrdersForReset = isEdit
+        ? orders.map((o) =>
+            o.no_pesanan === savedKey || (o as any).id === savedKey ? { ...o, ...finalPayload } : o
+          )
+        : [finalPayload, ...orders.filter((o) => (o.no_pesanan || (o as any).id) !== savedKey)];
+
+      if (isEdit) {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.no_pesanan === savedKey || (o as any).id === savedKey ? { ...o, ...finalPayload } : o
+          )
+        );
+        setSelectedOrderDetails((prev) =>
+          prev && (prev.no_pesanan === savedKey || (prev as any).id === savedKey)
+            ? { ...prev, ...finalPayload }
+            : prev
+        );
+        setActionSheetOrder((prev) =>
+          prev && (prev.no_pesanan === savedKey || (prev as any).id === savedKey)
+            ? { ...prev, ...finalPayload }
+            : prev
+        );
+        setPrintPayload((prev) =>
+          prev && prev.orders.some((o) => (o.no_pesanan || (o as any).id) === savedKey) ? null : prev
+        );
+      } else {
+        setOrders((prev) => {
+          if (prev.some((o) => (o.no_pesanan || (o as any).id) === savedKey)) return prev;
+          return [finalPayload, ...prev];
+        });
+      }
+
+      const actorName = session?.name || getUserPersonName(session?.username) || session?.username || 'Tim WMS';
+      const editChanges = isEdit && editingOrder ? generateOrderUpdateDiff(editingOrder, finalPayload) : [];
+      const editMessage = isEdit && editingOrder
+        ? formatOrderUpdateMessage(editingOrder, finalPayload, editChanges, actorName)
+        : '';
+
+      if (isEdit) {
+        setUpdateSuccessModal({
+          order: finalPayload,
+          message: editMessage,
+          changes: editChanges,
+        });
+      }
+
+      // Reset form & pindah ke Rekap SEGERA tanpa menunggu notifikasi Live Chat (mencegah submit ulang!)
+      setDuplicateConfirmData(null);
+      resetForm(nextOrdersForReset);
+      setActiveTab('rekap');
+
+      // Efek samping berjalan di background agar tidak memblokir / menahan form tetap terbuka
+      if (isEdit) {
+        syncAutoPickingTaskForManualOrder(finalPayload, {
+          isEdit: true,
+          productCatalog,
+        }).then((pickRes) => {
+          if (pickRes.status === 'updated') {
+            onShowToast(
+              `📋 Tugas Picking ${finalPayload.no_pesanan} ikut diperbarui (${pickRes.itemCount} SKU Marketplace)`,
+              'info'
+            );
+          } else if (pickRes.status === 'removed') {
+            onShowToast(
+              `📋 Tugas Picking PENDING ${finalPayload.no_pesanan} dihapus (tidak ada item Marketplace)`,
+              'info'
+            );
+          } else if (pickRes.status === 'error') {
+            onShowToast(
+              `⚠️ Pesanan tersimpan, namun Tugas Picking gagal disinkronkan: ${pickRes.message || 'Cek koneksi'}`,
+              'warning'
+            );
+          }
+        }).catch((pickErr) => {
+          console.warn('Auto picking sync error:', pickErr);
+        });
+      }
+
+      triggerOrderEmailNotifications(
+        finalPayload,
+        isEdit ? 'status_diproses' : 'submit'
+      ).then((res) => {
+        if (res.storeSent || res.customerSent) {
+          const targets = [res.storeSent && 'Store PIC', res.customerSent && 'Customer'].filter(Boolean).join(' & ');
+          onShowToast(`✉️ Email resmi Chocochips terkirim ke ${targets}!`, 'success');
+        }
+      }).catch((err) => console.warn('Email notification error:', err));
+
+      notifyOrderSubmittedToChat(finalPayload, {
+        isEdit,
+        diffChanges: isEdit ? editChanges : undefined,
+        actorName,
+      }).then((res) => {
+        if (res.requesterSent || res.interStoreSentCount > 0) {
+          onShowToast(
+            isEdit
+              ? 'Pembaruan pesanan dikirim ke Grup Live Chat WMS!'
+              : `Notifikasi pesanan dikirim ke Grup Live Chat WMS (${finalPayload.nama_pengirim})`,
+            'info'
+          );
+        }
+      }).catch((err) => console.warn('Chat notification error:', err));
+
+      void loadOrders(true);
+    } catch (err: any) {
+      onShowToast(err?.message || (isEdit ? 'Gagal update pesanan' : 'Gagal submit pesanan'), 'error');
+    } finally {
+      isSubmittingOrderRef.current = false;
+      setIsSubmittingOrder(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Kunci sinkron anti double-click / double-tap sebelum validasi & sebelum React re-render
+    if (isSubmittingOrderRef.current || isSubmittingOrder) return;
 
     // Validasi otorisasi: Store tidak boleh mengedit pesanan yang sudah ada
     if (editingOrder && !userIsAdmin) {
@@ -1707,14 +1928,12 @@ _WMS Warehouse System_`;
       }
     }
 
-    setLoading(true);
-
     // 1. Satu Order ID Tunggal yang 100% Konsisten di seluruh sistem (Form, Rekap, Input Resi, Label, WA)
     let finalOrderId = editingOrder
       ? (editingOrder.no_pesanan || editingOrder.no_transaksi_customer || '').trim()
       : transCustomer.trim();
     const expectedPrefix = pengirim ? `MS${getStoreCode(pengirim)}-` : 'MS-';
-    
+
     if (!editingOrder) {
       if (!finalOrderId || !finalOrderId.startsWith(expectedPrefix) || !isTransactionNumberUnique(finalOrderId, orders)) {
         finalOrderId = generateCustomerTransactionNumber(orders, pengirim);
@@ -1767,127 +1986,20 @@ _WMS Warehouse System_`;
         : `${picStore.trim()} (${pengirim.trim()})`
     };
 
-    let result = { success: false, message: '' };
-    if (editingOrder) {
-      result = await editManualShipment(orderData);
-    } else {
-      result = await submitManualShipment(orderData);
+    // Deteksi duplikat 0-egress (hanya memeriksa daftar orders di memori lokal)
+    if (!editingOrder) {
+      const potentialDuplicates = findPotentialDuplicateOrders(orderData, orders);
+      if (potentialDuplicates.length > 0) {
+        setDuplicateConfirmData({ orderData, matches: potentialDuplicates });
+        return;
+      }
     }
 
-    if (result.success) {
-      onShowToast(editingOrder ? 'Pesanan berhasil diupdate' : 'Pesanan berhasil disubmit', 'success');
-
-      if (editingOrder) {
-        const savedKey = orderData.no_pesanan || (orderData as any).id;
-        setOrders((prev) =>
-          prev.map((o) =>
-            o.no_pesanan === savedKey || (o as any).id === savedKey ? { ...o, ...orderData } : o
-          )
-        );
-        setSelectedOrderDetails((prev) =>
-          prev && (prev.no_pesanan === savedKey || (prev as any).id === savedKey)
-            ? { ...prev, ...orderData }
-            : prev
-        );
-        setActionSheetOrder((prev) =>
-          prev && (prev.no_pesanan === savedKey || (prev as any).id === savedKey)
-            ? { ...prev, ...orderData }
-            : prev
-        );
-        setPrintPayload((prev) =>
-          prev && prev.orders.some((o) => (o.no_pesanan || (o as any).id) === savedKey) ? null : prev
-        );
-      }
-
-      // SINKRONISASI TUGAS PICKING SAAT EDIT (Prinsip Manual/Alter: order baru menunggu Admin Cetak Picking A4 / Proses Batch;
-      // saat edit order lama yang sudah punya Tugas Picking PENDING, tetap disinkronkan/dihapus bila perlu)
-      if (editingOrder) {
-        try {
-          const pickRes = await syncAutoPickingTaskForManualOrder(orderData, {
-            isEdit: true,
-            productCatalog,
-          });
-          if (pickRes.status === 'updated') {
-            onShowToast(
-              `📋 Tugas Picking ${orderData.no_pesanan} ikut diperbarui (${pickRes.itemCount} SKU Marketplace)`,
-              'info'
-            );
-          } else if (pickRes.status === 'removed') {
-            onShowToast(
-              `📋 Tugas Picking PENDING ${orderData.no_pesanan} dihapus (tidak ada item Marketplace)`,
-              'info'
-            );
-          } else if (pickRes.status === 'error') {
-            onShowToast(
-              `⚠️ Pesanan tersimpan, namun Tugas Picking gagal disinkronkan: ${pickRes.message || 'Cek koneksi'}`,
-              'warning'
-            );
-          }
-        } catch (pickErr) {
-          console.warn('Auto picking sync error:', pickErr);
-        }
-      }
-
-      // NOTIFIKASI EMAIL (Chocochips Official) ke Store PIC & Customer jika email dilampirkan
-      triggerOrderEmailNotifications(
-        orderData,
-        editingOrder ? 'status_diproses' : 'submit'
-      ).then((res) => {
-        if (res.storeSent || res.customerSent) {
-          const targets = [res.storeSent && 'Store PIC', res.customerSent && 'Customer'].filter(Boolean).join(' & ');
-          onShowToast(`✉️ Email resmi Chocochips terkirim ke ${targets}!`, 'success');
-        }
-      }).catch((err) => console.warn('Email notification error:', err));
-
-      // OTOMATIS LIVE CHAT WMS: Buat / perbarui grup Store Ops (@warehouse + @chocoadm + Store) & kirim update pesanan / inter-store
-      const actorName = session?.name || getUserPersonName(session?.username) || session?.username || 'Tim WMS';
-
-      if (editingOrder) {
-        const changes = generateOrderUpdateDiff(editingOrder, orderData);
-        const updateMsg = formatOrderUpdateMessage(editingOrder, orderData, changes, actorName);
-
-        setUpdateSuccessModal({
-          order: orderData,
-          message: updateMsg,
-          changes,
-        });
-
-        await Promise.race([
-          notifyOrderSubmittedToChat(orderData, {
-            isEdit: true,
-            diffChanges: changes,
-            actorName,
-          }).then((res) => {
-            if (res.requesterSent || res.interStoreSentCount > 0) {
-              onShowToast('Pembaruan pesanan dikirim ke Grup Live Chat WMS!', 'info');
-            }
-          }),
-          new Promise<void>((r) => setTimeout(r, 6000)),
-        ]);
-      } else {
-        await Promise.race([
-          notifyOrderSubmittedToChat(orderData, {
-            isEdit: false,
-            actorName,
-          }).then((res) => {
-            if (res.requesterSent || res.interStoreSentCount > 0) {
-              onShowToast(`Notifikasi pesanan dikirim ke Grup Live Chat WMS (${orderData.nama_pengirim})`, 'info');
-            }
-          }),
-          new Promise<void>((r) => setTimeout(r, 6000)),
-        ]);
-      }
-
-      resetForm();
-      loadOrders(true);
-      setActiveTab('rekap');
-    } else {
-      onShowToast(result.message || (editingOrder ? 'Gagal update pesanan' : 'Gagal submit pesanan'), 'error');
-    }
-    setLoading(false);
+    await executeOrderSubmit(orderData, Boolean(editingOrder));
   };
 
-  const resetForm = () => {
+  const resetForm = (referenceOrders?: ManualShipmentOrder[]) => {
+    const baseOrders = referenceOrders || orders;
     setEditingOrder(null);
     setPicStore('');
     setEmailStore('');
@@ -1902,7 +2014,7 @@ _WMS Warehouse System_`;
     setEmailCustomer('');
     setAlamatTujuan('');
     setNotesPaket('');
-    setTransCustomer(generateManualShipmentOrderId(orders, pengirim));
+    setTransCustomer(generateManualShipmentOrderId(baseOrders, pengirim));
     setItems([]);
   };
 
@@ -2710,25 +2822,26 @@ _WMS Warehouse System_`;
             {editingOrder && (
               <button
                 type="button"
-                onClick={resetForm}
-                className="px-4 py-2 rounded-xl text-slate-700 dark:text-slate-300 text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                disabled={isSubmittingOrder}
+                onClick={() => resetForm()}
+                className="px-4 py-2 rounded-xl text-slate-700 dark:text-slate-300 text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer disabled:opacity-50"
               >
                 Batal Edit
               </button>
             )}
             <button
               type="submit"
-              disabled={loading}
-              className={`px-5 py-2 rounded-xl text-white text-xs font-bold flex items-center shadow-xs cursor-pointer transition-colors ${
-                loading ? 'bg-indigo-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800'
+              disabled={isSubmittingOrder}
+              className={`px-5 py-2.5 sm:py-2 rounded-xl text-white text-xs font-bold flex items-center shadow-xs transition-colors ${
+                isSubmittingOrder ? 'bg-indigo-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 cursor-pointer'
               }`}
             >
-              {loading ? (
+              {isSubmittingOrder ? (
                 <RefreshCw className="w-3.5 h-3.5 mr-1.5 animate-spin" />
               ) : (
                 <Send className="w-3.5 h-3.5 mr-1.5" />
               )}
-              {loading ? 'Submitting...' : editingOrder ? 'Update Pesanan' : 'Submit Pesanan'}
+              {isSubmittingOrder ? 'Menyimpan...' : editingOrder ? 'Update Pesanan' : 'Submit Pesanan'}
             </button>
           </div>
         </form>
@@ -8682,6 +8795,106 @@ _WMS Warehouse System_`;
           onAfterPickingAction={handleAfterManualObstaclePickingAction}
           onShowToast={onShowToast}
         />
+      )}
+      {duplicateConfirmData && (
+        <div
+          className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="duplicate-order-modal-title"
+        >
+          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="flex items-start justify-between gap-3 px-4 sm:px-5 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="duplicate-order-modal-title" className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                    Pesanan Serupa Sudah Ada
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Ditemukan {duplicateConfirmData.matches.length} pesanan aktif dengan customer, produk, atau nomor DealPOS yang sama dalam 3 hari terakhir.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmittingOrder}
+                onClick={() => setDuplicateConfirmData(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-64 overflow-y-auto px-4 sm:px-5 py-3 space-y-2.5">
+              {duplicateConfirmData.matches.map((match) => {
+                const dealposStr = Array.isArray(match.no_transaksi_pengirim)
+                  ? match.no_transaksi_pengirim.filter(Boolean).join(', ')
+                  : String(match.no_transaksi_pengirim || '').trim();
+                const itemsSummary = (match.items || [])
+                  .map((it) => `${it.nama_produk || it.sku}${it.size ? ` · ${it.size}` : ''} (x${it.qty || 1})`)
+                  .join(', ');
+                return (
+                  <div
+                    key={match.no_pesanan || (match as any).id}
+                    className="rounded-xl border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        #{match.no_pesanan || '-'}
+                      </span>
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                        {match.status || 'diterima'}
+                      </span>
+                    </div>
+                    <div className="text-slate-700 dark:text-slate-300 mt-1">
+                      {match.nama_tujuan || '-'} · {match.no_telp_tujuan || '-'}
+                    </div>
+                    {dealposStr && (
+                      <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px] mt-0.5">
+                        DealPOS: {dealposStr}
+                      </div>
+                    )}
+                    {itemsSummary && (
+                      <div className="text-slate-600 dark:text-slate-400 text-[11px] mt-1 line-clamp-2">
+                        {itemsSummary}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSubmittingOrder}
+                onClick={() => {
+                  setDuplicateConfirmData(null);
+                  setActiveTab('rekap');
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Batal &amp; Cek Rekap
+              </button>
+              <button
+                type="button"
+                disabled={isSubmittingOrder}
+                onClick={() => {
+                  const pendingOrder = duplicateConfirmData.orderData;
+                  setDuplicateConfirmData(null);
+                  void executeOrderSubmit(pendingOrder, false);
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isSubmittingOrder ? 'Menyimpan...' : 'Tetap Buat Pesanan Baru'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

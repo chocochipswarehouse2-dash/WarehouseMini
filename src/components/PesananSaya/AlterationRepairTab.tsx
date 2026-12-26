@@ -168,6 +168,16 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
   const [outlets, setOutlets] = useState<OutletItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+  const [duplicateConfirmData, setDuplicateConfirmData] = useState<{
+    orderPayload: ManualShipmentOrder;
+    matches: ManualShipmentOrder[];
+    isWarehouseStock: boolean;
+    regNo: string;
+    finalIdFormAlter: string;
+    asalDisplayName: string;
+    itemCount: number;
+  } | null>(null);
   const [isSyncingCatalog, setIsSyncingCatalog] = useState(false);
   const [liveAlterResults, setLiveAlterResults] = useState<{ [itemIdx: number]: ProductItem[] }>({});
   const [isSearchingAlterLive, setIsSearchingAlterLive] = useState<{ [itemIdx: number]: boolean }>({});
@@ -610,9 +620,87 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
     onShowToast('Formulir berhasil direset', 'info');
   };
 
+  const executeAlterSubmit = async (
+    newOrderPayload: ManualShipmentOrder,
+    meta: {
+      isWarehouseStock: boolean;
+      regNo: string;
+      finalIdFormAlter: string;
+      asalDisplayName: string;
+      itemCount: number;
+    }
+  ) => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const res = await submitManualShipment(newOrderPayload);
+      if (!res.success) {
+        onShowToast(res.message || 'Gagal menyimpan request', 'error');
+        return;
+      }
+
+      onShowToast(
+        meta.isWarehouseStock
+          ? `Tiket ${meta.regNo} (${meta.finalIdFormAlter}) berhasil dibuat! (${meta.itemCount} produk). Masuk antrian Warehouse.`
+          : `Tiket ${meta.regNo} (${meta.finalIdFormAlter}) berhasil didaftarkan! (${meta.itemCount} produk). Silakan cetak Surat Jalan Struk.`,
+        'success'
+      );
+
+      // Reset form & buka ringkasan SEGERA tanpa menunggu Live Chat 6 detik (mencegah submit ulang)
+      const actorName = newOrderPayload.pic_store || session?.name || session?.username || 'PIC Store';
+      setDuplicateConfirmData(null);
+      setFormItems([createDefaultItem()]);
+      setFormIdFormAlter('');
+      setFormRefNo('');
+      setFormCustomerNama('');
+      setFormCustomerHp('');
+      setFormCustomerAlamat('');
+      setFormNotesPaket('');
+      setFormJasaKirimStore('Kurir Internal');
+      setFormCustomJasaKirimStore('');
+      setFormJasaKirimCustomer('JNE Reguler');
+      setFormCustomJasaKirim('');
+      setFormFotoUrls([]);
+      setFormPicPemohon('');
+      setFormPerkiraanSelesai(getDefaultTargetDate());
+
+      // Open Submission Summary Notification Modal
+      setSubmittedSummaryOrder(newOrderPayload);
+
+      // Refresh orders
+      if (onOrdersUpdated) {
+        onOrdersUpdated();
+      } else {
+        fetchOrdersDirectly();
+      }
+
+      if (onOrderSaved) {
+        onOrderSaved(newOrderPayload);
+      }
+
+      // OTOMATIS LIVE CHAT WMS di background (non-blocking)
+      notifyOrderSubmittedToChat(newOrderPayload, {
+        actorName,
+      }).then((chatRes) => {
+        if (chatRes.requesterSent || chatRes.interStoreSentCount > 0) {
+          onShowToast(`Notifikasi tiket ${meta.regNo} dikirim ke Grup Live Chat WMS (${meta.asalDisplayName})`, 'info');
+        }
+      }).catch((chatErr) => console.warn('Alter chat notify error:', chatErr));
+    } catch (err: any) {
+      onShowToast(err.message || 'Terjadi kesalahan sistem', 'error');
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   // Submit request
   const handleSubmitNewRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Kunci sinkron anti double-click / double-tap sebelum validasi & React re-render
+    if (isSubmittingRef.current || isSubmitting) return;
 
     if (!formItems || formItems.length === 0) {
       onShowToast('Minimal 1 item produk pakaian wajib didaftarkan', 'error');
@@ -672,7 +760,6 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
       }
     }
 
-    setIsSubmitting(true);
     try {
       const isWarehouseStock = formSource === 'warehouse';
       const initialStage: AlterationFlowStage = isWarehouseStock ? 'diterima_warehouse' : 'diajukan';
@@ -835,66 +922,35 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
         submitted_by: formPicPemohon.trim() || session?.name || session?.username || 'Staff',
       };
 
-      const res = await submitManualShipment(newOrderPayload);
-      if (res.success) {
-        onShowToast(
-          isWarehouseStock
-            ? `Tiket ${regNo} (${finalIdFormAlter}) berhasil dibuat! (${formItems.length} produk). Masuk antrian Warehouse.`
-            : `Tiket ${regNo} (${finalIdFormAlter}) berhasil didaftarkan! (${formItems.length} produk). Silakan cetak Surat Jalan Struk.`,
-          'success'
-        );
+      // Cek duplikat No. ID Form Alter aktif di memori lokal (0 byte egress)
+      const normalizedAlterId = finalIdFormAlter.toUpperCase();
+      const normalizedStore = asalDisplayName.trim().toLowerCase();
+      const duplicateMatches = allOrders.filter((ord) => {
+        const st = String(ord.status || '').trim().toLowerCase();
+        if (st === 'batal' || st === 'deleted') return false;
+        const ordStore = String(ord.nama_pengirim || '').trim().toLowerCase();
+        if (normalizedStore && ordStore && normalizedStore !== ordStore) return false;
+        const arFormId = String(ord.alteration_repair_data?.id_form_alter || '').trim().toUpperCase();
+        const itemMatch = Array.isArray(ord.items) && ord.items.some((it) => String(it.id_form_alter || '').trim().toUpperCase() === normalizedAlterId);
+        return (!!arFormId && arFormId === normalizedAlterId) || itemMatch;
+      }).slice(0, 5);
 
-        // Tugas Picking (Kategori Manual shipment/alter) dikirim otomatis saat Admin mencetak Picking A4 / Proses Batch
-        // agar tetap menggunakan penanda batch dan bebas duplikasi.
+      const meta = {
+        isWarehouseStock,
+        regNo,
+        finalIdFormAlter,
+        asalDisplayName,
+        itemCount: formItems.length,
+      };
 
-        // OTOMATIS LIVE CHAT WMS: Buat / perbarui grup Store Ops (@warehouse + @chocoadm + Store) & kirim SPK Alterasi
-        await Promise.race([
-          notifyOrderSubmittedToChat(newOrderPayload, {
-            actorName: formPicPemohon.trim() || session?.name || session?.username || 'PIC Store',
-          }).then((res) => {
-            if (res.requesterSent || res.interStoreSentCount > 0) {
-              onShowToast(`Notifikasi tiket ${regNo} dikirim ke Grup Live Chat WMS (${asalDisplayName})`, 'info');
-            }
-          }),
-          new Promise<void>((r) => setTimeout(r, 6000)),
-        ]);
-
-        // Reset form
-        setFormItems([createDefaultItem()]);
-        setFormIdFormAlter('');
-        setFormRefNo('');
-        setFormCustomerNama('');
-        setFormCustomerHp('');
-        setFormCustomerAlamat('');
-        setFormNotesPaket('');
-        setFormJasaKirimStore('Kurir Internal');
-        setFormCustomJasaKirimStore('');
-        setFormJasaKirimCustomer('JNE Reguler');
-        setFormCustomJasaKirim('');
-        setFormFotoUrls([]);
-        setFormPicPemohon('');
-        setFormPerkiraanSelesai(getDefaultTargetDate());
-
-        // Open Submission Summary Notification Modal
-        setSubmittedSummaryOrder(newOrderPayload);
-
-        // Refresh orders
-        if (onOrdersUpdated) {
-          onOrdersUpdated();
-        } else {
-          fetchOrdersDirectly();
-        }
-
-        if (onOrderSaved) {
-          onOrderSaved(newOrderPayload);
-        }
-      } else {
-        onShowToast(res.message || 'Gagal menyimpan request', 'error');
+      if (duplicateMatches.length > 0) {
+        setDuplicateConfirmData({ orderPayload: newOrderPayload, matches: duplicateMatches, ...meta });
+        return;
       }
+
+      await executeAlterSubmit(newOrderPayload, meta);
     } catch (err: any) {
       onShowToast(err.message || 'Terjadi kesalahan sistem', 'error');
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -2264,6 +2320,96 @@ Status submit telah berhasil dicatat di sistem WMS Chocochips. Terima kasih! ðŸ™
         session={session}
         onShowToast={onShowToast}
       />
+
+      {/* Modal Konfirmasi Duplikat No. ID Form Alter */}
+      {duplicateConfirmData && (
+        <div
+          className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="duplicate-alter-modal-title"
+        >
+          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="flex items-start justify-between gap-3 px-4 sm:px-5 pt-4 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 id="duplicate-alter-modal-title" className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                    No. ID Form Alter Sudah Ada
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                    Ditemukan {duplicateConfirmData.matches.length} tiket aktif dengan No. ID Form Alter <span className="font-mono font-semibold">{duplicateConfirmData.finalIdFormAlter}</span> di {duplicateConfirmData.asalDisplayName}.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setDuplicateConfirmData(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="max-h-60 overflow-y-auto px-4 sm:px-5 py-3 space-y-2">
+              {duplicateConfirmData.matches.map((match) => (
+                <div
+                  key={match.no_pesanan || (match as any).id}
+                  className="rounded-xl border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">
+                      #{match.no_pesanan || '-'}
+                    </span>
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                      {match.status || 'diterima'}
+                    </span>
+                  </div>
+                  <div className="text-slate-700 dark:text-slate-300 mt-1">
+                    {match.nama_tujuan || '-'} Â· PIC: {match.pic_store || match.submitted_by || '-'}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setDuplicateConfirmData(null);
+                  if (onGoToRekap) onGoToRekap();
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Batal &amp; Cek Rekap
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  const data = duplicateConfirmData;
+                  setDuplicateConfirmData(null);
+                  void executeAlterSubmit(data.orderPayload, {
+                    isWarehouseStock: data.isWarehouseStock,
+                    regNo: data.regNo,
+                    finalIdFormAlter: data.finalIdFormAlter,
+                    asalDisplayName: data.asalDisplayName,
+                    itemCount: data.itemCount,
+                  });
+                }}
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isSubmitting ? 'Mendaftarkan...' : 'Tetap Daftarkan Tiket'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
