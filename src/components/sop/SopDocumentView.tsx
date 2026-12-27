@@ -35,8 +35,8 @@ export const SopDocumentView: React.FC<SopDocumentViewProps> = ({
       className={`${
         printOnly
           ? 'hidden print:block bg-white text-slate-900 p-0'
-          : 'max-w-4xl mx-auto bg-white text-slate-900 rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-8'
-      } space-y-6`}
+          : 'max-w-4xl mx-auto bg-white text-slate-900 rounded-2xl shadow-sm border border-slate-200 p-3.5 sm:p-8'
+      } space-y-5 sm:space-y-6`}
     >
       {/* Header Kop SOP */}
       <div className="border-b-2 border-slate-900 pb-4 flex flex-wrap items-start justify-between gap-4">
@@ -127,13 +127,13 @@ export const SopDocumentView: React.FC<SopDocumentViewProps> = ({
                 <div className="space-y-3 text-xs">
                   <p className="text-slate-700 leading-relaxed">{node.desc}</p>
 
-                  <div className="rounded-xl border border-slate-200 overflow-hidden">
-                    <table className="w-full text-left border-collapse text-[11.5px] no-density">
+                  <div className="rounded-xl border border-slate-200 overflow-x-auto">
+                    <table className="w-full min-w-[300px] text-left border-collapse text-[11.5px] no-density">
                       <thead className="bg-slate-100 text-slate-700 font-bold">
                         <tr>
-                          <th className="py-1.5 px-2 text-center w-9">No</th>
+                          <th className="py-1.5 px-2 text-center w-8 sm:w-9">No</th>
                           <th className="py-1.5 px-2">Urutan Panduan Kerja Lapangan</th>
-                          <th className="py-1.5 px-2 w-44">PIC Kerja</th>
+                          <th className="py-1.5 px-2 w-28 sm:w-44 print:w-44">PIC Kerja</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -149,11 +149,11 @@ export const SopDocumentView: React.FC<SopDocumentViewProps> = ({
                             const displayPics = sPics.length > 0 ? sPics : parseSopPics(node.pic, node.pics);
                             return (
                               <tr key={s.id || sIdx} className="border-t border-slate-200">
-                                <td className="py-1.5 px-2 font-mono font-bold text-slate-700 text-center w-9">
+                                <td className="py-1.5 px-2 font-mono font-bold text-slate-700 text-center w-8 sm:w-9">
                                   {sIdx + 1}
                                 </td>
                                 <td className="py-1.5 px-2 text-slate-800">{s.text}</td>
-                                <td className="py-1.5 px-2 font-semibold text-slate-900 bg-slate-50 w-44">
+                                <td className="py-1.5 px-2 font-semibold text-slate-900 bg-slate-50 w-28 sm:w-44 print:w-44">
                                   {displayPics.length > 1 ? (
                                     <div className="space-y-0.5 leading-snug">
                                       {displayPics.map((p) => (
@@ -259,7 +259,7 @@ export const SopDocumentView: React.FC<SopDocumentViewProps> = ({
 
       {/* Blok Tanda Tangan Cetak A4 */}
       <div
-        className="pt-6 border-t border-slate-200 grid grid-cols-3 gap-4 text-center text-xs"
+        className="pt-6 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-3 sm:gap-4 text-center text-xs"
         style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
       >
         <div className="p-3 rounded-xl border border-slate-200">

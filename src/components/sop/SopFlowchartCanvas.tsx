@@ -546,13 +546,13 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
           </button>
         </div>
 
-        {/* Bottom-Right Floating Zoom Controls */}
-        <div className={`print:hidden absolute bottom-3 right-3 z-30 p-1 rounded-xl flex items-center gap-1 ${glassPillClass}`}>
+        {/* Bottom-Right Floating Zoom Controls (Left-aligned on mobile to avoid chat FAB overlap) */}
+        <div className={`print:hidden absolute bottom-3 left-3 sm:left-auto sm:right-3 z-30 p-1 rounded-xl flex items-center gap-1 ${glassPillClass}`}>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Math.round((z - 0.1) * 100) / 100))}
             title="Perkecil"
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -560,7 +560,7 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
             type="button"
             onClick={resetZoom100}
             title="Klik untuk reset ke 100%"
-            className="h-7 px-2 rounded-lg text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 min-w-[46px] text-center cursor-pointer"
+            className="h-9 sm:h-7 px-2 rounded-lg text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 min-w-[46px] text-center cursor-pointer tabular-nums"
           >
             {Math.round(zoom * 100)}%
           </button>
@@ -568,7 +568,7 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
             type="button"
             onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Math.round((z + 0.1) * 100) / 100))}
             title="Perbesar"
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -577,7 +577,7 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
             type="button"
             onClick={fitToScreen}
             title="Sesuaikan seluruh alur agar pas di layar"
-            className="h-7 px-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+            className="h-9 sm:h-7 px-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
           >
             <Maximize2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Pas Layar</span>

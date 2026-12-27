@@ -28,6 +28,7 @@ import {
   searchAllSopWorkflows,
 } from '../../data/defaultSopWorkflows';
 import { fetchAllSopAcknowledgements } from '../../services/sopWorkflowService';
+import { ResponsiveSelect } from '../common/ResponsiveSelect';
 
 /* -------------------------------------------------------------------------
    1. PETA LAPANGAN MODAL
@@ -323,20 +324,20 @@ export const SopDocMetaModal: React.FC<{
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 items-end gap-3">
             <div>
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
                 Fase WMS
               </label>
-              <select
+              <ResponsiveSelect
+                ariaLabel="Fase WMS"
+                title="Pilih Fase WMS"
                 value={phase}
-                onChange={(e) => setPhase(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-              >
-                {SOP_PHASE_OPTIONS.map((p) => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </select>
+                searchable={false}
+                onChange={(val) => setPhase(val)}
+                options={SOP_PHASE_OPTIONS.map((p) => ({ value: p, label: p }))}
+                className="w-full"
+              />
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
@@ -346,7 +347,7 @@ export const SopDocMetaModal: React.FC<{
                 type="text"
                 value={effectiveDate}
                 onChange={(e) => setEffectiveDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>
@@ -548,7 +549,7 @@ export const SopExportModal: React.FC<{
             />
           </div>
 
-          <div className={`grid gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 ${canEdit ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1'}`}>
+          <div className={`grid items-stretch gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 ${canEdit ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1'}`}>
             <button
               type="button"
               onClick={handleDownloadJson}

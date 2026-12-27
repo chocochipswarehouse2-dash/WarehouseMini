@@ -34,6 +34,7 @@ import {
 import { ProductItem, UserSession } from '../../types';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
+import { ResponsiveSelect } from '../common/ResponsiveSelect';
 import { PageInfoButton } from '../common/PageInfoButton';
 import {
   INTERNAL_COURIER_GROUP_LABELS,
@@ -1163,70 +1164,85 @@ export const InternalRequestTab: React.FC<InternalRequestTabProps> = React.memo(
 
         {/* Desktop Inline Filters */}
         <div className="hidden md:flex flex-wrap items-center gap-1.5">
-          <select
+          <ResponsiveSelect
+            ariaLabel="Filter kategori"
+            title="Filter Kategori"
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as 'all' | InternalRequestCategory)}
-            className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
-          >
-            <option value="all">Semua Kategori</option>
-            {INTERNAL_REQUEST_CATEGORIES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
+            defaultValue="all"
+            onChange={(val) => setCategoryFilter(val as 'all' | InternalRequestCategory)}
+            options={[
+              { value: 'all', label: 'Semua Kategori' },
+              ...INTERNAL_REQUEST_CATEGORIES.map((c) => ({ value: c.value, label: c.label })),
+            ]}
+            desktopWidth={210}
+          />
 
-          <select
+          <ResponsiveSelect
+            ariaLabel="Filter kurir"
+            title="Filter Grup Kurir"
             value={courierFilter}
-            onChange={(e) => setCourierFilter(e.target.value as 'ALL' | InternalCourierGroup)}
-            className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
-          >
-            <option value="ALL">Semua Kurir</option>
-            {(Object.entries(INTERNAL_COURIER_GROUP_LABELS) as Array<[InternalCourierGroup, string]>).map(
-              ([k, lbl]) => (
-                <option key={k} value={k}>
-                  {lbl}
-                </option>
-              )
-            )}
-          </select>
+            defaultValue="ALL"
+            onChange={(val) => setCourierFilter(val as 'ALL' | InternalCourierGroup)}
+            options={[
+              { value: 'ALL', label: 'Semua Kurir' },
+              ...(Object.entries(INTERNAL_COURIER_GROUP_LABELS) as Array<[InternalCourierGroup, string]>).map(
+                ([k, lbl]) => ({ value: k, label: lbl })
+              ),
+            ]}
+            desktopWidth={210}
+          />
 
           {!isDraftTab && (
-            <select
+            <ResponsiveSelect
+              ariaLabel="Filter status resi"
+              title="Status Resi"
+              searchable={false}
               value={resiFilter}
-              onChange={(e) => setResiFilter(e.target.value as ResiFilter)}
-              className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
-            >
-              <option value="ALL">Semua Resi</option>
-              <option value="NO_RESI">Belum Ada Resi</option>
-              <option value="WITH_RESI">Sudah Ada Resi</option>
-            </select>
+              defaultValue="ALL"
+              onChange={(val) => setResiFilter(val as ResiFilter)}
+              options={[
+                { value: 'ALL', label: 'Semua Resi' },
+                { value: 'NO_RESI', label: 'Belum Ada Resi' },
+                { value: 'WITH_RESI', label: 'Sudah Ada Resi' },
+              ]}
+              desktopWidth={190}
+            />
           )}
 
           {isAdmin && !isDraftTab && (
-            <select
+            <ResponsiveSelect
+              ariaLabel="Filter stok"
+              title="Filter Stok"
+              searchable={false}
               value={storePullFilter}
-              onChange={(e) => setStorePullFilter(e.target.value as StorePullFilterMode)}
-              className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
-            >
-              <option value="ALL">Semua Stok</option>
-              <option value="ZERO_WH_ANY">WH Kosong / Kurang</option>
-              <option value="NEEDS_STORE_PULL">Bisa Tarik Store</option>
-              <option value="OUT_OF_STOCK_ALL">Habis Total</option>
-            </select>
+              defaultValue="ALL"
+              onChange={(val) => setStorePullFilter(val as StorePullFilterMode)}
+              options={[
+                { value: 'ALL', label: 'Semua Stok' },
+                { value: 'ZERO_WH_ANY', label: 'WH Kosong / Kurang' },
+                { value: 'NEEDS_STORE_PULL', label: 'Bisa Tarik Store' },
+                { value: 'OUT_OF_STOCK_ALL', label: 'Habis Total' },
+              ]}
+              desktopWidth={210}
+            />
           )}
 
-          <select
+          <ResponsiveSelect
+            ariaLabel="Urutkan permintaan"
+            title="Urutkan"
+            searchable={false}
             value={sortOption}
-            onChange={(e) => setSortOption(e.target.value as SortOption)}
-            className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-700 dark:text-slate-200"
-          >
-            <option value="newest">Terbaru</option>
-            <option value="oldest">Terlama</option>
-            <option value="seq_asc">No. Urut (#)</option>
-            <option value="target_asc">Target Kirim</option>
-            <option value="courier_asc">Grup Kurir</option>
-          </select>
+            defaultValue="newest"
+            onChange={(val) => setSortOption(val as SortOption)}
+            options={[
+              { value: 'newest', label: 'Terbaru' },
+              { value: 'oldest', label: 'Terlama' },
+              { value: 'seq_asc', label: 'No. Urut (#)' },
+              { value: 'target_asc', label: 'Target Kirim' },
+              { value: 'courier_asc', label: 'Grup Kurir' },
+            ]}
+            desktopWidth={185}
+          />
         </div>
 
         {/* Mobile Filter Trigger */}
@@ -1586,75 +1602,96 @@ export const InternalRequestTab: React.FC<InternalRequestTabProps> = React.memo(
               </button>
             </div>
             <div className="grid grid-cols-1 gap-2.5 text-xs">
-              <label className="space-y-1">
+              <div className="space-y-1">
                 <span className="font-semibold text-slate-600 dark:text-slate-300">Kategori</span>
-                <select
+                <ResponsiveSelect
+                  ariaLabel="Filter kategori"
+                  title="Kategori"
                   value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value as 'all' | InternalRequestCategory)}
-                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                >
-                  <option value="all">Semua Kategori</option>
-                  {INTERNAL_REQUEST_CATEGORIES.map((c) => (
-                    <option key={c.value} value={c.value}>{c.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1">
+                  defaultValue="all"
+                  onChange={(val) => setCategoryFilter(val as 'all' | InternalRequestCategory)}
+                  options={[
+                    { value: 'all', label: 'Semua Kategori' },
+                    ...INTERNAL_REQUEST_CATEGORIES.map((c) => ({ value: c.value, label: c.label })),
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
+              <div className="space-y-1">
                 <span className="font-semibold text-slate-600 dark:text-slate-300">Grup Kurir</span>
-                <select
+                <ResponsiveSelect
+                  ariaLabel="Filter grup kurir"
+                  title="Grup Kurir"
                   value={courierFilter}
-                  onChange={(e) => setCourierFilter(e.target.value as 'ALL' | InternalCourierGroup)}
-                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                >
-                  <option value="ALL">Semua Kurir</option>
-                  {(Object.entries(INTERNAL_COURIER_GROUP_LABELS) as Array<[InternalCourierGroup, string]>).map(
-                    ([k, lbl]) => <option key={k} value={k}>{lbl}</option>
-                  )}
-                </select>
-              </label>
+                  defaultValue="ALL"
+                  onChange={(val) => setCourierFilter(val as 'ALL' | InternalCourierGroup)}
+                  options={[
+                    { value: 'ALL', label: 'Semua Kurir' },
+                    ...(Object.entries(INTERNAL_COURIER_GROUP_LABELS) as Array<[InternalCourierGroup, string]>).map(
+                      ([k, lbl]) => ({ value: k, label: lbl })
+                    ),
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
               {!isDraftTab && (
-                <label className="space-y-1">
+                <div className="space-y-1">
                   <span className="font-semibold text-slate-600 dark:text-slate-300">Status Resi</span>
-                  <select
+                  <ResponsiveSelect
+                    ariaLabel="Filter status resi"
+                    title="Status Resi"
+                    searchable={false}
                     value={resiFilter}
-                    onChange={(e) => setResiFilter(e.target.value as ResiFilter)}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    <option value="ALL">Semua Resi</option>
-                    <option value="NO_RESI">Belum Ada Resi</option>
-                    <option value="WITH_RESI">Sudah Ada Resi</option>
-                  </select>
-                </label>
+                    defaultValue="ALL"
+                    onChange={(val) => setResiFilter(val as ResiFilter)}
+                    options={[
+                      { value: 'ALL', label: 'Semua Resi' },
+                      { value: 'NO_RESI', label: 'Belum Ada Resi' },
+                      { value: 'WITH_RESI', label: 'Sudah Ada Resi' },
+                    ]}
+                    className="w-full h-10"
+                  />
+                </div>
               )}
               {isAdmin && !isDraftTab && (
-                <label className="space-y-1">
+                <div className="space-y-1">
                   <span className="font-semibold text-slate-600 dark:text-slate-300">Filter Stok</span>
-                  <select
+                  <ResponsiveSelect
+                    ariaLabel="Filter stok"
+                    title="Filter Stok"
+                    searchable={false}
                     value={storePullFilter}
-                    onChange={(e) => setStorePullFilter(e.target.value as StorePullFilterMode)}
-                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                  >
-                    <option value="ALL">Semua Stok</option>
-                    <option value="ZERO_WH_ANY">WH Kosong / Kurang</option>
-                    <option value="NEEDS_STORE_PULL">Bisa Tarik Store</option>
-                    <option value="OUT_OF_STOCK_ALL">Habis Total</option>
-                  </select>
-                </label>
+                    defaultValue="ALL"
+                    onChange={(val) => setStorePullFilter(val as StorePullFilterMode)}
+                    options={[
+                      { value: 'ALL', label: 'Semua Stok' },
+                      { value: 'ZERO_WH_ANY', label: 'WH Kosong / Kurang' },
+                      { value: 'NEEDS_STORE_PULL', label: 'Bisa Tarik Store' },
+                      { value: 'OUT_OF_STOCK_ALL', label: 'Habis Total' },
+                    ]}
+                    className="w-full h-10"
+                  />
+                </div>
               )}
-              <label className="space-y-1">
+              <div className="space-y-1">
                 <span className="font-semibold text-slate-600 dark:text-slate-300">Urutkan</span>
-                <select
+                <ResponsiveSelect
+                  ariaLabel="Urutkan permintaan"
+                  title="Urutkan"
+                  searchable={false}
                   value={sortOption}
-                  onChange={(e) => setSortOption(e.target.value as SortOption)}
-                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-                >
-                  <option value="newest">Terbaru</option>
-                  <option value="oldest">Terlama</option>
-                  <option value="seq_asc">No. Urut (#)</option>
-                  <option value="target_asc">Target Kirim</option>
-                  <option value="courier_asc">Grup Kurir</option>
-                </select>
-              </label>
+                  defaultValue="newest"
+                  onChange={(val) => setSortOption(val as SortOption)}
+                  options={[
+                    { value: 'newest', label: 'Terbaru' },
+                    { value: 'oldest', label: 'Terlama' },
+                    { value: 'seq_asc', label: 'No. Urut (#)' },
+                    { value: 'target_asc', label: 'Target Kirim' },
+                    { value: 'courier_asc', label: 'Grup Kurir' },
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
             </div>
             <div className="flex gap-2 pt-1">
               <button

@@ -10,7 +10,10 @@ import {
   ArrowDown,
   AlertTriangle,
   Info,
+  SlidersHorizontal,
+  X,
 } from 'lucide-react';
+import { ResponsiveSelect } from '../common/ResponsiveSelect';
 import {
   ACTIVE_DISPATCHED_WINDOW_DAYS,
   DEALPOS_WH1_ONLINE,
@@ -78,6 +81,15 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
   const [catFilter, setCatFilter] = useState('ALL');
   const [sortState, setSortState] = useState<{ key: string; dir: SortDir }>({ key: 'age_days', dir: 'desc' });
   const [page, setPage] = useState(1);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+
+  const activeFilterCount =
+    (groupFilter !== 'merch' ? 1 : 0) +
+    (windowFilter !== 'active' ? 1 : 0) +
+    (destTypeFilter !== 'ALL' ? 1 : 0) +
+    (destFilter !== 'ALL' ? 1 : 0) +
+    (srcFilter !== 'ALL' ? 1 : 0) +
+    (catFilter !== 'ALL' ? 1 : 0);
 
   const destinationOptions = useMemo(() => {
     const s = new Set<string>();
@@ -388,21 +400,38 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <select
+            <ResponsiveSelect
+              ariaLabel="Urutkan produk dispatched"
+              title="Urutkan Data"
+              searchable={false}
               value={`${sortState.key}:${sortState.dir}`}
-              onChange={(e) => {
-                const [k, d] = e.target.value.split(':');
+              onChange={(val) => {
+                const [k, d] = val.split(':');
                 setSortState({ key: k || 'age_days', dir: (d as SortDir) || 'desc' });
                 setPage(1);
               }}
-              className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+              options={[
+                { value: 'age_days:desc', label: 'Umur Terlama', shortLabel: 'Umur Terlama' },
+                { value: 'dispatch_date:desc', label: 'Tgl Kirim Terbaru', shortLabel: 'Terbaru' },
+                { value: 'qty:desc', label: 'Qty Terbanyak', shortLabel: 'Qty Terbanyak' },
+                { value: 'sku:asc', label: 'SKU A–Z', shortLabel: 'SKU A–Z' },
+                { value: 'destination:asc', label: 'Tujuan A–Z', shortLabel: 'Tujuan A–Z' },
+              ]}
+              desktopWidth={210}
+              desktopAlign="right"
+            />
+            <button
+              type="button"
+              onClick={() => setMobileFilterOpen(true)}
+              className={`md:hidden h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                activeFilterCount > 0
+                  ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-200'
+                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
             >
-              <option value="age_days:desc">Urut: Umur Terlama</option>
-              <option value="dispatch_date:desc">Urut: Tgl Kirim Terbaru</option>
-              <option value="qty:desc">Urut: Qty Terbanyak</option>
-              <option value="sku:asc">Urut: SKU A–Z</option>
-              <option value="destination:asc">Urut: Tujuan A–Z</option>
-            </select>
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+            </button>
             {hasActiveFilter && (
               <button
                 type="button"
@@ -416,7 +445,7 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
                   setCatFilter('ALL');
                   setPage(1);
                 }}
-                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset</span>
@@ -431,7 +460,7 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
                 )
               }
               disabled={filteredItems.length === 0}
-              className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
+              className="h-9 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>CSV ({formatNum(totalFilteredQty)} pcs)</span>
@@ -439,38 +468,253 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <select value={groupFilter} onChange={(e) => { setGroupFilter(e.target.value as 'merch' | 'paperbag' | 'all'); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold">
-            <option value="merch">Produk Jualan</option>
-            <option value="paperbag">Paperbag</option>
-            <option value="all">Semua Item</option>
-          </select>
-          <select value={windowFilter} onChange={(e) => { setWindowFilter(e.target.value as WindowFilter); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
-            <option value="active">Aktif &le; {winDays} Hr (Efektif)</option>
-            <option value="overdue">Tertunda 22–30 Hr</option>
-            <option value="all">Semua (&le; 30 Hr)</option>
-          </select>
-          <select value={destTypeFilter} onChange={(e) => { setDestTypeFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
-            <option value="ALL">Semua Tipe Tujuan</option>
-            <option value="Fisik">Store Fisik</option>
-            <option value="WH1_Online">WH 1 · Marketplace</option>
-            <option value="WH2_Buffer">WH 2 · Warehouse</option>
-          </select>
-          <select value={destFilter} onChange={(e) => { setDestFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
-            <option value="ALL">Semua Tujuan</option>
-            {destinationOptions.map((d) => <option key={d} value={d}>{formatNodeLabel(d).main}{formatNodeLabel(d).tag ? ` (${formatNodeLabel(d).tag})` : ''}</option>)}
-          </select>
-          <select value={srcFilter} onChange={(e) => { setSrcFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
-            <option value="ALL">Semua Sumber</option>
-            {sourceOptions.map((s) => <option key={s} value={s}>{formatNodeLabel(s).main}{formatNodeLabel(s).tag ? ` (${formatNodeLabel(s).tag})` : ''}</option>)}
-          </select>
-          <select value={catFilter} onChange={(e) => { setCatFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
-            <option value="ALL">Semua Kategori</option>
-            {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
-            <option value="PAPERBAG">PAPERBAG</option>
-          </select>
+        {/* Desktop 6-Column Inline Filters */}
+        <div className="hidden md:grid md:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <ResponsiveSelect
+            ariaLabel="Filter grup item"
+            title="Grup Item"
+            searchable={false}
+            value={groupFilter}
+            defaultValue="merch"
+            onChange={(val) => { setGroupFilter(val as 'merch' | 'paperbag' | 'all'); setPage(1); }}
+            options={[
+              { value: 'merch', label: 'Produk Jualan' },
+              { value: 'paperbag', label: 'Paperbag' },
+              { value: 'all', label: 'Semua Item' },
+            ]}
+            className="w-full"
+          />
+          <ResponsiveSelect
+            ariaLabel="Filter jendela waktu"
+            title="Jendela Waktu"
+            searchable={false}
+            value={windowFilter}
+            defaultValue="active"
+            onChange={(val) => { setWindowFilter(val as WindowFilter); setPage(1); }}
+            options={[
+              { value: 'active', label: `Aktif ≤ ${winDays} Hr (Efektif)` },
+              { value: 'overdue', label: 'Tertunda 22–30 Hr' },
+              { value: 'all', label: 'Semua (≤ 30 Hr)' },
+            ]}
+            className="w-full"
+          />
+          <ResponsiveSelect
+            ariaLabel="Filter tipe tujuan"
+            title="Tipe Tujuan"
+            searchable={false}
+            value={destTypeFilter}
+            defaultValue="ALL"
+            onChange={(val) => { setDestTypeFilter(val); setPage(1); }}
+            options={[
+              { value: 'ALL', label: 'Semua Tipe Tujuan' },
+              { value: 'Fisik', label: 'Store Fisik' },
+              { value: 'WH1_Online', label: 'WH 1 · Marketplace' },
+              { value: 'WH2_Buffer', label: 'WH 2 · Warehouse' },
+            ]}
+            className="w-full"
+          />
+          <ResponsiveSelect
+            ariaLabel="Filter tujuan"
+            title="Tujuan Pengiriman"
+            value={destFilter}
+            defaultValue="ALL"
+            onChange={(val) => { setDestFilter(val); setPage(1); }}
+            options={[
+              { value: 'ALL', label: 'Semua Tujuan' },
+              ...destinationOptions.map((d) => ({
+                value: d,
+                label: `${formatNodeLabel(d).main}${formatNodeLabel(d).tag ? ` (${formatNodeLabel(d).tag})` : ''}`,
+              })),
+            ]}
+            className="w-full"
+          />
+          <ResponsiveSelect
+            ariaLabel="Filter sumber"
+            title="Sumber Pengiriman"
+            value={srcFilter}
+            defaultValue="ALL"
+            onChange={(val) => { setSrcFilter(val); setPage(1); }}
+            options={[
+              { value: 'ALL', label: 'Semua Sumber' },
+              ...sourceOptions.map((s) => ({
+                value: s,
+                label: `${formatNodeLabel(s).main}${formatNodeLabel(s).tag ? ` (${formatNodeLabel(s).tag})` : ''}`,
+              })),
+            ]}
+            className="w-full"
+          />
+          <ResponsiveSelect
+            ariaLabel="Filter kategori"
+            title="Kategori Produk"
+            value={catFilter}
+            defaultValue="ALL"
+            onChange={(val) => { setCatFilter(val); setPage(1); }}
+            options={[
+              { value: 'ALL', label: 'Semua Kategori' },
+              ...MACRO_CATS.map((c) => ({ value: c, label: c })),
+              { value: 'PAPERBAG', label: 'PAPERBAG' },
+            ]}
+            className="w-full"
+          />
         </div>
       </div>
+
+      {/* Mobile Filter Bottom Sheet */}
+      {mobileFilterOpen && (
+        <div
+          className="fixed inset-0 z-[130] md:hidden flex items-end bg-slate-950/55 backdrop-blur-[2px] print:hidden"
+          onClick={() => setMobileFilterOpen(false)}
+        >
+          <div
+            className="w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 max-h-[84dvh] flex flex-col overflow-hidden pb-[calc(1rem+env(safe-area-inset-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-center pt-2.5 pb-1 shrink-0">
+              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+            </div>
+            <div className="flex items-center justify-between px-4 pb-2.5 border-b border-slate-100 dark:border-slate-800 shrink-0">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Filter Dispatched</h3>
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen(false)}
+                className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto px-4 py-3 space-y-3 text-xs">
+              <div className="space-y-1">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">Grup Item</span>
+                <ResponsiveSelect
+                  ariaLabel="Filter grup item"
+                  title="Grup Item"
+                  searchable={false}
+                  value={groupFilter}
+                  defaultValue="merch"
+                  onChange={(val) => { setGroupFilter(val as 'merch' | 'paperbag' | 'all'); setPage(1); }}
+                  options={[
+                    { value: 'merch', label: 'Produk Jualan' },
+                    { value: 'paperbag', label: 'Paperbag' },
+                    { value: 'all', label: 'Semua Item' },
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
+              <div className="space-y-1">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">Jendela Waktu</span>
+                <ResponsiveSelect
+                  ariaLabel="Filter jendela waktu"
+                  title="Jendela Waktu"
+                  searchable={false}
+                  value={windowFilter}
+                  defaultValue="active"
+                  onChange={(val) => { setWindowFilter(val as WindowFilter); setPage(1); }}
+                  options={[
+                    { value: 'active', label: `Aktif ≤ ${winDays} Hr (Efektif)` },
+                    { value: 'overdue', label: 'Tertunda 22–30 Hr' },
+                    { value: 'all', label: 'Semua (≤ 30 Hr)' },
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
+              <div className="space-y-1">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">Tipe Tujuan</span>
+                <ResponsiveSelect
+                  ariaLabel="Filter tipe tujuan"
+                  title="Tipe Tujuan"
+                  searchable={false}
+                  value={destTypeFilter}
+                  defaultValue="ALL"
+                  onChange={(val) => { setDestTypeFilter(val); setPage(1); }}
+                  options={[
+                    { value: 'ALL', label: 'Semua Tipe Tujuan' },
+                    { value: 'Fisik', label: 'Store Fisik' },
+                    { value: 'WH1_Online', label: 'WH 1 · Marketplace' },
+                    { value: 'WH2_Buffer', label: 'WH 2 · Warehouse' },
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
+              <div className="space-y-1">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">Tujuan</span>
+                <ResponsiveSelect
+                  ariaLabel="Filter tujuan"
+                  title="Tujuan Pengiriman"
+                  value={destFilter}
+                  defaultValue="ALL"
+                  onChange={(val) => { setDestFilter(val); setPage(1); }}
+                  options={[
+                    { value: 'ALL', label: 'Semua Tujuan' },
+                    ...destinationOptions.map((d) => ({
+                      value: d,
+                      label: `${formatNodeLabel(d).main}${formatNodeLabel(d).tag ? ` (${formatNodeLabel(d).tag})` : ''}`,
+                    })),
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
+              <div className="space-y-1">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">Sumber</span>
+                <ResponsiveSelect
+                  ariaLabel="Filter sumber"
+                  title="Sumber Pengiriman"
+                  value={srcFilter}
+                  defaultValue="ALL"
+                  onChange={(val) => { setSrcFilter(val); setPage(1); }}
+                  options={[
+                    { value: 'ALL', label: 'Semua Sumber' },
+                    ...sourceOptions.map((s) => ({
+                      value: s,
+                      label: `${formatNodeLabel(s).main}${formatNodeLabel(s).tag ? ` (${formatNodeLabel(s).tag})` : ''}`,
+                    })),
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
+              <div className="space-y-1">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">Kategori</span>
+                <ResponsiveSelect
+                  ariaLabel="Filter kategori"
+                  title="Kategori Produk"
+                  value={catFilter}
+                  defaultValue="ALL"
+                  onChange={(val) => { setCatFilter(val); setPage(1); }}
+                  options={[
+                    { value: 'ALL', label: 'Semua Kategori' },
+                    ...MACRO_CATS.map((c) => ({ value: c, label: c })),
+                    { value: 'PAPERBAG', label: 'PAPERBAG' },
+                  ]}
+                  className="w-full h-10"
+                />
+              </div>
+            </div>
+            <div className="flex gap-2 px-4 pt-2 border-t border-slate-100 dark:border-slate-800 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setGroupFilter('merch');
+                  setWindowFilter('active');
+                  setDestTypeFilter('ALL');
+                  setDestFilter('ALL');
+                  setSrcFilter('ALL');
+                  setCatFilter('ALL');
+                  setPage(1);
+                }}
+                className="flex-1 h-10 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen(false)}
+                className="flex-1 h-10 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer"
+              >
+                Terapkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Detail List Produk Dispatched */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">

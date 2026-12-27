@@ -27,6 +27,7 @@ import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import { getUserPersonName } from '../../utils/userResolver';
 import { isSuperadmin } from '../../services/permissions';
 import { CameraScanner } from '../CameraScanner';
+import { ResponsiveSelect } from '../common/ResponsiveSelect';
 import {
   UniversalOrderRecord,
   UniversalOrderSource,
@@ -973,18 +974,22 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
                   Semua Tanggal
                 </button>
               )}
-              <select
+              <ResponsiveSelect
+                ariaLabel="Filter channel serah terima"
+                title="Filter Channel"
+                searchable={false}
                 value={filterSource}
-                onChange={(e) => setFilterSource(e.target.value as any)}
-                className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-              >
-                <option value="all">Semua Channel</option>
-                {Object.entries(UNIVERSAL_SOURCE_LABELS).map(([k, lbl]) => (
-                  <option key={k} value={k}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
+                defaultValue="all"
+                onChange={(val) => setFilterSource(val as any)}
+                options={[
+                  { value: 'all', label: 'Semua Channel' },
+                  ...Object.entries(UNIVERSAL_SOURCE_LABELS).map(([k, lbl]) => ({
+                    value: k,
+                    label: lbl,
+                  })),
+                ]}
+                desktopWidth={210}
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">

@@ -240,5 +240,36 @@ Sebelum setiap commit/rilis komponen UI yang baru dibuat atau dimodifikasi, agen
 node tools/wms_ui_audit.cjs scan --target <file-atau-folder> --limit 30
 node tools/wms_perf_audit.cjs scan --target <file-atau-folder> --limit 30 --output <scratch.json>
 ```
-Temuan `UI-001`..`UI-005` kategori `HIGH`/`CRITICAL` wajib diperbaiki sebelum rilis.
+Temuan `UI-001`..`UI-008` kategori `HIGH`/`CRITICAL` wajib diperbaiki sebelum rilis.
 
+---
+
+## 12. Native Mobile View Architecture Law (Anti-Mobile-Slop — Pelajaran Insiden `SOP & Alur Kerja`)
+
+Setiap modul atau fitur baru yang dibuat oleh agen coding **WAJIB** dirancang terpisah untuk **Desktop (`>= 640px`, web-based padat)** dan **Mobile (`< 640px`, rasa aplikasi seluler native)**. Dilarang mengandalkan `flex-wrap` dari toolbar desktop ke mobile.
+
+### 7 Aturan Wajib Mobile View (`< 640px`)
+
+1. **DILARANG Raw Native `<select>` pada Kontrol Utama / Label Panjang / Filter Multi-Kolom (`UI-006`)**:
+   - Raw `<select>` di Android Chrome & iOS Safari membuka dialog radio hitam fullscreen raksasa yang jelek, tidak bisa dicari, dan memotong trigger menjadi `SOP-I...`.
+   - **WAJIB** gunakan **`src/components/common/ResponsiveSelect.tsx`** untuk seluruh pemilihan modul, filter kategori/PIC/status, tipe/urutan, dan dropdown di dalam modal/drawer/Bottom Sheet (otomatis berubah menjadi **Slide-Up Bottom Sheet** di `< 640px` lengkap dengan grab handle, pencarian, kode `font-mono`, grup, & checkmark aktif; dan popover portaled di Desktop).
+2. **DILARANG Menduplikasi Judul Halaman Top Bar di Mobile**:
+   - Top bar sticky aplikasi di mobile sudah menampilkan nama menu aktif (mis. `SOP & Alur Kerja`). Jangan merender ulang ikon besar + judul `h1` + badge + subjudul 3 baris di bawahnya pada `< 640px`.
+   - Ganti dengan **1 baris status ringkas** (`hidden sm:flex` untuk blok judul desktop, `flex sm:hidden` untuk ringkasan metadata 1 baris + tombol aksi utama + menu `⋯`).
+3. **Batas Maksimal 2 Baris Kontrol di Atas Fold Mobile (`UI-007`)**:
+   - Seluruh area header + kontrol modul + tab tampilan + filter di mobile maksimal memakan **~15–18% tinggi layar** (dilarang menumpuk 4–6 baris tombol `flex-wrap` acak seperti `Expand | Simulasi | Cetak | ...` + `SOP-I...` + `Map | Sparkle | Tabs` + `Search` + `PIC`).
+   - Pola baku:
+     - **Baris 1**: metadata ringkas 1 baris + maks 1 tombol primary (`Simpan`/`Cetak`) + 1 tombol **`⋯`** (`ResponsiveMenuPopover` menampung `Simulasi`, `Layar Penuh`, `Peta`, `Panduan`, `Export`, `Sinkron`, dll.).
+     - **Baris 2**: selector utama full-width (`<ResponsiveSelect>`) bila modul memiliki switcher dokumen/proyek.
+     - **Baris 3**: `<MobileExpandingTabs>` + tombol ikon `Search` & `Filter` (`<ResponsiveSelect compactTrigger>` atau trigger Bottom Sheet `Filter (N)`).
+4. **DILARANG Tembok Filter `grid-cols-2` di Mobile**:
+   - Jika sebuah modul memiliki `>= 3` filter (mis. `DispatchedInventoryTab`, `InternalRequestTab`), sembunyikan grid inline di mobile (`hidden md:grid`) dan tampilkan **1 tombol `Filter (N)`** yang membuka Slide-Up Bottom Sheet berisi `<ResponsiveSelect>` / chip.
+5. **Target Sentuh & Safe-Area Bottom Clearance**:
+   - Tombol ikon/tab/picker di mobile wajib `h-9`–`h-10` (target sentuh nyaman `36–44px+`).
+   - Kontainer scroll utama di mobile wajib memberi padding bawah cukup agar kartu terakhir tidak tertutup `MobileLiquidBottomDock` maupun `LiveChatFloatingWidget` (`pb-[calc(140px+env(safe-area-inset-bottom))] lg:pb-3`).
+   - Di dalam kanvas/peta yang punya tombol zoom melayang, letakkan kontrol zoom di **`left-3 sm:left-auto sm:right-3`** pada mobile agar tidak bertabrakan dengan bubble Live Chat di kanan bawah.
+6. **Zero Horizontal Overflow pada Tabel & Dokumen (`UI-008`)**:
+   - Setiap `<table>` yang punya kolom tetap lebar (`w-40`–`w-64`) wajib dibungkus `overflow-x-auto` dan mengecilkan lebar kolom di mobile (mis. `w-28 sm:w-44 print:w-44`), atau menyediakan tampilan `Kartu` sebagai default mobile.
+   - Grid blok tanda tangan/multi-kolom dokumen wajib responsif (`grid-cols-1 sm:grid-cols-3 print:grid-cols-3`).
+7. **Verifikasi Wajib Sebelum Commit**:
+   - Jalankan `node tools/wms_ui_audit.cjs scan --target <path>` dan pastikan **`highOrCriticalCount === 0`** (termasuk `UI-006` mobile `<select>`).

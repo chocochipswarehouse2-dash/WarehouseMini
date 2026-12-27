@@ -16,6 +16,7 @@ import {
   exportGlobalStockCsv,
 } from '../../utils/balancingAnalyticsEngine';
 import { partialSearchMatch } from '../../utils/sortUtils';
+import { ResponsiveSelect } from '../common/ResponsiveSelect';
 
 interface GlobalStockOverviewTabProps {
   data?: GlobalStockOverview | null;
@@ -353,19 +354,36 @@ export const GlobalStockOverviewTab: React.FC<GlobalStockOverviewTabProps> = ({
             className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
-            <option value="ALL">Semua Grup</option>
-            <option value="wh2_buffer">WH 2 · Buffer</option>
-            <option value="wh1_online">WH 1 · Online</option>
-            <option value="store_active">Store Fisik Aktif</option>
-            <option value="bazaar_closed">Bazaar / Tutup</option>
-            <option value="internal_wh">Gudang Internal</option>
-          </select>
-          <select value={clusterFilter} onChange={(e) => setClusterFilter(e.target.value)} className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
-            <option value="ALL">Semua Cluster</option>
-            {clusterOptions.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <ResponsiveSelect
+            ariaLabel="Filter grup lokasi"
+            title="Filter Grup Lokasi"
+            searchable={false}
+            value={groupFilter}
+            defaultValue="ALL"
+            onChange={(val) => setGroupFilter(val)}
+            options={[
+              { value: 'ALL', label: 'Semua Grup' },
+              { value: 'wh2_buffer', label: 'WH 2 · Buffer' },
+              { value: 'wh1_online', label: 'WH 1 · Online' },
+              { value: 'store_active', label: 'Store Fisik Aktif' },
+              { value: 'bazaar_closed', label: 'Bazaar / Tutup' },
+              { value: 'internal_wh', label: 'Gudang Internal' },
+            ]}
+            desktopWidth={210}
+          />
+          <ResponsiveSelect
+            ariaLabel="Filter cluster"
+            title="Filter Cluster Toko"
+            value={clusterFilter}
+            defaultValue="ALL"
+            onChange={(val) => setClusterFilter(val)}
+            options={[
+              { value: 'ALL', label: 'Semua Cluster' },
+              ...clusterOptions.map((c) => ({ value: c, label: c })),
+            ]}
+            desktopWidth={220}
+          />
           {hasActiveFilter && (
             <button
               type="button"

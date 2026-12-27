@@ -34,6 +34,7 @@ import {
 } from '../../data/defaultSopWorkflows';
 import { uploadSopStepPhotoToGdrive } from '../../services/sopWorkflowService';
 import { MobileExpandingTabs, type ExpandingTabItem } from '../common/MobileExpandingTabs';
+import { ResponsiveSelect } from '../common/ResponsiveSelect';
 import {
   SOP_ANIMATION_OPTIONS,
   SOP_FASHION_ASSET_GALLERY,
@@ -251,7 +252,7 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
 
           {/* VIEW-ONLY CLEAN READER */}
           {!canEdit ? (
-            <div className="flex-1 overflow-y-auto p-4 pb-20 space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] space-y-4">
               <div className="w-full h-36 rounded-xl bg-slate-900 border border-slate-800 p-2 flex items-center justify-center overflow-hidden">
                 <SopNodeVisual customImg={node.customImg} animKey={node.anim} alt={node.title} />
               </div>
@@ -412,7 +413,7 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                 />
               </div>
 
-              <div className="flex-1 overflow-y-auto p-3.5 pb-20 space-y-3.5">
+              <div className="flex-1 overflow-y-auto p-3.5 pb-[calc(6rem+env(safe-area-inset-bottom))] space-y-3.5">
                 {activeTab === 'detail' && (
                   <>
                     <div>
@@ -642,7 +643,7 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 items-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                           Kode Langkah
@@ -653,30 +654,34 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                           onChange={(e) =>
                             onUpdateNode(node.id, (prev) => ({ ...prev, code: e.target.value }))
                           }
-                          className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono font-bold text-slate-900 dark:text-slate-100"
+                          className="w-full h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono font-bold text-slate-900 dark:text-slate-100"
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
                           Tipe Langkah
                         </label>
-                        <select
+                        <ResponsiveSelect
+                          ariaLabel="Tipe Langkah"
+                          title="Pilih Tipe Langkah"
                           value={node.type}
-                          onChange={(e) =>
+                          searchable={false}
+                          onChange={(val) =>
                             onUpdateNode(node.id, (prev) => ({
                               ...prev,
-                              type: e.target.value as SopNodeType,
+                              type: val as SopNodeType,
                             }))
                           }
-                          className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                        >
-                          <option value="start">Mulai (Trigger)</option>
-                          <option value="process">Proses Lapangan</option>
-                          <option value="qc">QC Gate / Verifikasi</option>
-                          <option value="decision">Keputusan / Cabang</option>
-                          <option value="system">Admin / DealPOS</option>
-                          <option value="end">Selesai / Handover</option>
-                        </select>
+                          options={[
+                            { value: 'start', label: 'Mulai (Trigger)' },
+                            { value: 'process', label: 'Proses Lapangan' },
+                            { value: 'qc', label: 'QC Gate / Verifikasi' },
+                            { value: 'decision', label: 'Keputusan / Cabang' },
+                            { value: 'system', label: 'Admin / DealPOS' },
+                            { value: 'end', label: 'Selesai / Handover' },
+                          ]}
+                          className="w-full"
+                        />
                       </div>
                     </div>
                   </>
@@ -744,17 +749,21 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                           <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
                             Tambah Panah ke Langkah Lain
                           </label>
-                          <select
+                          <ResponsiveSelect
+                            ariaLabel="Pilih Langkah Tujuan"
+                            title="Pilih Langkah Tujuan"
+                            searchPlaceholder="Cari kode atau judul langkah..."
                             value={newConnTarget || otherNodes[0]?.id || ''}
-                            onChange={(e) => setNewConnTarget(e.target.value)}
-                            className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
-                          >
-                            {otherNodes.map((n) => (
-                              <option key={n.id} value={n.id}>
-                                {n.code} — {n.title}
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(val) => setNewConnTarget(val)}
+                            options={otherNodes.map((n) => ({
+                              value: n.id,
+                              label: n.title,
+                              shortLabel: `${n.code} — ${n.title}`,
+                              code: n.code,
+                            }))}
+                            showCodeInTrigger
+                            className="w-full"
+                          />
                           <div className="flex gap-2">
                             <input
                               type="text"

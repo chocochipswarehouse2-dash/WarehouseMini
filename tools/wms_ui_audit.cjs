@@ -8,6 +8,9 @@
  *   UI-003: Form Grid Baseline Alignment / Preset Wrap / Left-Icon Vertical Centering
  *   UI-004: lg:table-fixed without overflow-hidden cell guard
  *   UI-005: Anti-Slop Copy (raw spreadsheet column letters or AI/dev jargon in UI text)
+ *   UI-006: Mobile Native <select> Risk (use <ResponsiveSelect> Slide-Up Bottom Sheet instead of raw <select>)
+ *   UI-007: Mobile Toolbar Soup (flex-wrap bar with >= 5 mobile-visible buttons/selects)
+ *   UI-008: Non-Scrollable Fixed Wide Table (table with w-40..w-64 column lacking overflow-x-auto wrapper)
  *
  * Usage:
  *   node tools/wms_ui_audit.cjs scan --target src/components/peminjaman/LiveDisplayTab.tsx --limit 30 --output audit.json
@@ -202,6 +205,79 @@ function auditFile(filePath) {
           message: `Anti-Slop Copy dilanggar: ${sp.label}. Gunakan bahasa operasional Indonesia yang natural.`,
         });
       }
+    }
+  }
+
+  // UI-006: Mobile Native <select> Risk (Android/iOS fullscreen radio modal & truncated triggers)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!/<select\b/.test(line)) continue;
+    const contextBefore = lines.slice(Math.max(0, i - 10), i + 1).join('\n');
+    const contextBlock = lines.slice(i, Math.min(lines.length, i + 14)).join('\n');
+    const isDesktopOnly = /\bhidden\s+(?:sm|md|lg|xl):(?:flex|grid|block|inline-flex)\b/.test(contextBefore);
+    if (isDesktopOnly) continue;
+
+    const hasLongOptionLabel = /<option[\s\S]{0,180}(?:—|&mdash;|\}\s*-\s*\{)/.test(contextBlock);
+    const insideMobileFilterWall = /\bgrid-cols-[23]\b/.test(contextBefore) && (contextBlock.match(/<select\b/g) || []).length >= 2;
+    if (hasLongOptionLabel || insideMobileFilterWall) {
+      findings.push({
+        ruleId: 'UI-006',
+        severity: 'HIGH',
+        file: relPath,
+        line: i + 1,
+        message: 'Raw <select> mobile dengan label panjang / grid multi-filter memicu popup native fullscreen & teks terpotong di HP. Wajib ganti ke <ResponsiveSelect> (Slide-Up Bottom Sheet).',
+      });
+    } else {
+      findings.push({
+        ruleId: 'UI-006',
+        severity: 'MEDIUM',
+        file: relPath,
+        line: i + 1,
+        message: 'Raw <select> terlihat di mobile. Pertimbangkan mengganti dengan <ResponsiveSelect> agar pengalaman HP terasa native seperti Bottom Sheet.',
+      });
+    }
+  }
+
+  // UI-007: Mobile Toolbar Soup (flex-wrap row with >= 5 mobile-visible sibling controls)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!/className=/.test(line) || !/\bflex-wrap\b/.test(line)) continue;
+    if (/\bhidden\s+(?:sm|md|lg|xl):/.test(line)) continue;
+    if (/grid-cols-|space-y-/.test(line)) continue;
+    const windowLines = lines.slice(i, Math.min(lines.length, i + 75)).join('\n');
+    const selectCount = (windowLines.match(/<select\b/g) || []).length;
+    const btnCount = (windowLines.match(/<(?:button|ResponsiveSelect)\b/g) || []).length;
+    if (selectCount >= 2 || (selectCount >= 1 && btnCount >= 4)) {
+      const mobileHiddenRatio = (windowLines.match(/\bhidden\s+(?:sm|md|lg):/g) || []).length;
+      if (mobileHiddenRatio === 0) {
+        findings.push({
+          ruleId: 'UI-007',
+          severity: 'MEDIUM',
+          file: relPath,
+          line: i + 1,
+          message: 'Toolbar flex-wrap menampilkan banyak kontrol sekaligus di layar HP tanpa menyembunyikan aksi sekunder (hidden sm:inline-flex) atau memindahkannya ke Bottom Sheet.',
+        });
+      }
+    }
+  }
+
+  // UI-008: Wide fixed-width table column missing overflow-x-auto wrapper
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!/<table\b/.test(line)) continue;
+    const wrapperBefore = lines.slice(Math.max(0, i - 5), i + 1).join('\n');
+    const tableHead = lines.slice(i, Math.min(lines.length, i + 16)).join('\n');
+    const hasWideFixedCol = /\bw-(?:40|44|48|52|56|60|64|\[(?:1[6-9][0-9]|[2-9][0-9]{2})px\])\b/.test(tableHead);
+    const hasScrollableWrapper = /overflow-x-auto|overflow-auto/.test(wrapperBefore);
+    const hasMobileWidthOverride = /\bsm:w-(?:40|44|48|52|56|60|64)\b/.test(tableHead);
+    if (hasWideFixedCol && !hasScrollableWrapper && !hasMobileWidthOverride) {
+      findings.push({
+        ruleId: 'UI-008',
+        severity: 'MEDIUM',
+        file: relPath,
+        line: i + 1,
+        message: 'Tabel memiliki kolom lebar tetap (w-40..w-64) tanpa wrapper overflow-x-auto; berisiko terpotong di layar HP.',
+      });
     }
   }
 

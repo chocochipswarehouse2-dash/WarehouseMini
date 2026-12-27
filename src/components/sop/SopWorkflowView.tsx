@@ -6,6 +6,7 @@ import {
   Download,
   Edit3,
   FileText,
+  Filter,
   GitBranch,
   Loader2,
   Lock,
@@ -54,6 +55,7 @@ import {
 } from '../../data/defaultSopWorkflows';
 import { MobileExpandingTabs, type ExpandingTabItem } from '../common/MobileExpandingTabs';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
+import { ResponsiveSelect, type ResponsiveSelectOption } from '../common/ResponsiveSelect';
 import { PageInfoButton } from '../common/PageInfoButton';
 import { SopFlowchartCanvas, type SopFlowchartCanvasHandle } from './SopFlowchartCanvas';
 import { SopStepTimelineView } from './SopStepTimelineView';
@@ -329,6 +331,32 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
       { id: 'doc', label: 'Dokumen SOP', shortLabel: 'Dokumen', icon: FileText },
     ],
     []
+  );
+
+  const workflowSelectOptions: ResponsiveSelectOption[] = useMemo(
+    () =>
+      workflows.map((w) => ({
+        value: w.id,
+        label: w.title,
+        shortLabel: w.title,
+        code: w.docCode,
+        meta: `${(w.nodes || []).length} langkah`,
+        description: w.scope,
+        group: w.isRecommendedGap ? 'Modul Tambahan Lapangan' : 'Modul Operasional Utama',
+      })),
+    [workflows]
+  );
+
+  const picSelectOptions: ResponsiveSelectOption[] = useMemo(
+    () => [
+      { value: 'ALL', label: 'Semua PIC', shortLabel: 'Semua PIC' },
+      ...availablePicFilterOptions.map((p) => ({
+        value: p,
+        label: p,
+        shortLabel: p,
+      })),
+    ],
+    [availablePicFilterOptions]
   );
 
   const hasUnsavedChanges = dirtyIds.size > 0 || archivedIds.length > 0;
@@ -753,15 +781,16 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
       className={
         isWorkspaceFullscreen
           ? 'fixed inset-0 z-[90] w-screen h-screen bg-slate-50 dark:bg-slate-950 flex flex-col overflow-hidden px-2.5 sm:px-4 py-2 sm:py-3 gap-2 print:static print:w-auto print:h-auto print:overflow-visible print:bg-white'
-          : 'w-full max-w-full px-2 sm:px-3 lg:px-4 pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-3 space-y-2'
+          : 'w-full max-w-full px-2.5 sm:px-3 lg:px-4 pb-[calc(140px+env(safe-area-inset-bottom))] lg:pb-3 space-y-2.5'
       }
     >
       {/* Hidden Print-Only Copy so Cetak PDF works cleanly from any tab */}
       {activeWorkflow && <SopDocumentView workflow={activeWorkflow} printOnly />}
 
-      {/* Main Header (Anti-Collision Flexbox Law) */}
-      <div className="print:hidden flex flex-wrap items-center justify-between gap-x-4 gap-y-2 min-w-0 pt-1.5">
-        <div className="flex items-center gap-3 min-w-[240px] flex-1">
+      {/* Main Header (Compact on mobile to avoid duplicating Top Bar; full on desktop) */}
+      <div className="print:hidden flex flex-wrap items-center justify-between gap-x-4 gap-y-2 min-w-0 pt-1">
+        {/* Desktop Title Block */}
+        <div className="hidden sm:flex items-center gap-3 min-w-[240px] flex-1">
           <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
             <Workflow className="w-5 h-5" />
           </div>
@@ -802,22 +831,39 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           </div>
         </div>
 
-        {/* Action Group (NO shrink-0, max 1 primary solid button) */}
+        {/* Mobile Compact Metadata Strip (avoids duplicating top bar title) */}
+        <div className="flex sm:hidden items-center gap-1.5 min-w-0 flex-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <span className="truncate">
+            {[
+              `${workflows.length} modul`,
+              activeWorkflow?.version,
+              canEdit ? 'Editor' : 'Lihat',
+              !isCloudSeeded && !loading ? 'Template awal' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          {hasUnsavedChanges && canEdit && (
+            <span className="shrink-0 font-bold text-amber-600 dark:text-amber-400">· Belum disimpan</span>
+          )}
+        </div>
+
+        {/* Action Group (NO shrink-0, max 1 primary solid button; secondary actions collapse into Lainnya on mobile) */}
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={toggleWorkspaceFullscreen}
             title={isWorkspaceFullscreen ? 'Keluar Layar Penuh (Esc)' : 'Buka Mode Layar Penuh'}
-            className="h-9 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="hidden sm:inline-flex h-9 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             {isWorkspaceFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{isWorkspaceFullscreen ? 'Keluar Penuh' : 'Layar Penuh'}</span>
+            <span>{isWorkspaceFullscreen ? 'Keluar Penuh' : 'Layar Penuh'}</span>
           </button>
 
           <button
             type="button"
             onClick={handleToggleSimulation}
-            className="h-9 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className={`${simRunning ? 'inline-flex' : 'hidden sm:inline-flex'} h-9 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold items-center gap-1.5 cursor-pointer whitespace-nowrap`}
           >
             {simRunning ? <Square className="w-3.5 h-3.5 text-rose-500" /> : <Play className="w-3.5 h-3.5" />}
             <span>{simRunning ? 'Stop' : 'Simulasi'}</span>
@@ -862,6 +908,28 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
             title="Aksi SOP"
           >
             <div className="p-1.5 space-y-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMoreOpen(false);
+                  handleToggleSimulation();
+                }}
+                className="sm:hidden w-full px-3 py-2.5 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 font-semibold cursor-pointer"
+              >
+                {simRunning ? <Square className="w-4 h-4 text-rose-500" /> : <Play className="w-4 h-4 text-indigo-500" />}
+                <span>{simRunning ? 'Hentikan Simulasi' : 'Mulai Simulasi Alur'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMoreOpen(false);
+                  toggleWorkspaceFullscreen();
+                }}
+                className="sm:hidden w-full px-3 py-2.5 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 font-semibold cursor-pointer"
+              >
+                {isWorkspaceFullscreen ? <Minimize className="w-4 h-4 text-slate-400" /> : <Maximize className="w-4 h-4 text-slate-400" />}
+                <span>{isWorkspaceFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -996,75 +1064,114 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
         </div>
       </div>
 
-      {/* Control Strip: Module Selector + PIC Filter + View Switcher */}
-      <div className="print:hidden flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-          <select
-            aria-label="Pilih Modul SOP"
+      {/* Control Strip: Native Bottom-Sheet Module Picker + Compact View & Filter Row */}
+      <div className="print:hidden space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5">
+        {/* Mobile Row A: Full-Width Module Selector (Desktop joins left cluster) */}
+        <div className="flex items-center gap-2 min-w-0 sm:flex-1 sm:flex-wrap">
+          <ResponsiveSelect
+            ariaLabel="Pilih Modul SOP"
+            title="Pilih Modul SOP"
+            subtitle={`${workflows.length} modul tersedia · Ketuk untuk membuka`}
+            searchPlaceholder="Cari kode atau judul SOP..."
             value={activeWorkflowId}
-            onChange={(e) => handleSelectWorkflow(e.target.value)}
-            className="h-9 max-w-full sm:max-w-[340px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 truncate"
-          >
-            {workflows.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.docCode} — {w.title}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => handleSelectWorkflow(val)}
+            options={workflowSelectOptions}
+            showCodeInTrigger
+            searchable
+            desktopWidth={440}
+            className="w-full sm:w-auto sm:max-w-[380px] h-10 sm:h-9"
+          />
 
           <button
             type="button"
             onClick={() => setIsFieldMapOpen(true)}
-            className="h-9 px-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 border border-amber-300/80 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="hidden sm:inline-flex h-9 px-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 border border-amber-300/80 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-bold items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <MapIcon className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Peta Lapangan</span>
+            <span>Peta Lapangan</span>
           </button>
 
           <button
             type="button"
             onClick={() => setIsQcGuideOpen(true)}
-            className="h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="hidden sm:inline-flex h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5 text-pink-500" />
-            <span className="hidden sm:inline">Panduan QC</span>
+            <span>Panduan QC</span>
           </button>
 
           <button
             type="button"
             onClick={() => setIsSearchOpen(true)}
             title="Cari di semua SOP"
-            className="h-9 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="hidden sm:inline-flex h-9 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold items-center gap-1.5 cursor-pointer"
           >
             <Search className="w-3.5 h-3.5" />
             <span className="hidden md:inline">Cari SOP</span>
           </button>
 
           {viewMode !== 'doc' && (
-            <select
-              aria-label="Filter PIC"
-              value={picFilter}
-              onChange={(e) => setPicFilter(e.target.value)}
-              className="h-9 max-w-[180px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 truncate"
-            >
-              <option value="ALL">Semua PIC</option>
-              {availablePicFilterOptions.map((p) => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
+            <div className="hidden sm:block">
+              <ResponsiveSelect
+                ariaLabel="Filter PIC"
+                title="Filter Berdasarkan PIC"
+                searchPlaceholder="Cari nama PIC..."
+                value={picFilter}
+                defaultValue="ALL"
+                onChange={(val) => setPicFilter(val)}
+                options={picSelectOptions}
+                icon={<Filter className="w-3.5 h-3.5" />}
+                desktopWidth={240}
+                className="max-w-[185px]"
+              />
+            </div>
           )}
         </div>
 
-        <MobileExpandingTabs
-          items={viewTabs}
-          activeId={viewMode}
-          onChange={(next) => {
-            setViewMode(next);
-            if (next === 'doc') setInspectorOpen(false);
-          }}
-          ariaLabel="Mode Tampilan SOP"
-          expandOnMobile={false}
-        />
+        {/* Mobile Row B / Desktop Right: Segmented View Switcher + Mobile Quick Filter/Search Icons */}
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex-1 min-w-0 sm:flex-none">
+            <MobileExpandingTabs
+              items={viewTabs}
+              activeId={viewMode}
+              onChange={(next) => {
+                setViewMode(next);
+                if (next === 'doc') setInspectorOpen(false);
+              }}
+              ariaLabel="Mode Tampilan SOP"
+              expandOnMobile={false}
+              fullWidth={false}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsSearchOpen(true)}
+            aria-label="Cari lintas SOP"
+            title="Cari di semua SOP"
+            className="sm:hidden h-10 w-10 shrink-0 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          {viewMode !== 'doc' && (
+            <div className="sm:hidden shrink-0">
+              <ResponsiveSelect
+                ariaLabel="Filter PIC"
+                title="Filter Berdasarkan PIC"
+                subtitle="Tampilkan langkah milik PIC tertentu"
+                searchPlaceholder="Cari nama PIC..."
+                value={picFilter}
+                defaultValue="ALL"
+                onChange={(val) => setPicFilter(val)}
+                options={picSelectOptions}
+                icon={<Filter className="w-3.5 h-3.5" />}
+                compactTrigger
+                className="h-10 rounded-full px-3 max-w-[116px]"
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Main Content */}
