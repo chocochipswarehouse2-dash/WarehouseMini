@@ -4,7 +4,9 @@ import {
   Clock,
   LayoutGrid,
   MapPin,
+  Maximize,
   Maximize2,
+  Minimize,
   Minus,
   Plus,
   User,
@@ -37,6 +39,9 @@ export interface SopFlowchartCanvasProps {
   onAutoLayout: () => void;
 }
 
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 1.6;
+
 export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, SopFlowchartCanvasProps>(
   (
     {
@@ -57,8 +62,10 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
     const nodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const [nodeSizes, setNodeSizes] = useState<Map<string, { w: number; h: number }>>(new Map());
 
-    const [zoom, setZoom] = useState(0.85);
-    const [pan, setPan] = useState({ x: 24, y: 24 });
+    const [zoom, setZoom] = useState(0.9);
+    const [pan, setPan] = useState({ x: 24, y: 20 });
+    const [isFullscreen, setIsFullscreen] = useState(false);
+
     const panStateRef = useRef<{
       active: boolean;
       startX: number;
@@ -85,17 +92,19 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
       const raf = requestAnimationFrame(() => {
         const next = new Map<string, { w: number; h: number }>();
         nodeRefs.current.forEach((el, id) => {
-          if (el) next.set(id, { w: el.offsetWidth || SOP_NODE_WIDTH, h: el.offsetHeight || SOP_NODE_HEIGHT_EST });
+          if (el) {
+            next.set(id, {
+              w: el.offsetWidth || SOP_NODE_WIDTH,
+              h: el.offsetHeight || SOP_NODE_HEIGHT_EST,
+            });
+          }
         });
         setNodeSizes(next);
       });
       return () => cancelAnimationFrame(raf);
     }, [workflow.id, nodes.length]);
 
-    const fitToScreen = useCallback(() => {
-      const vp = viewportRef.current;
-      if (!vp || nodes.length === 0) return;
-
+    const getBounds = useCallback(() => {
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
@@ -109,20 +118,58 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
         maxX = Math.max(maxX, n.x + w);
         maxY = Math.max(maxY, n.y + h);
       }
+      return { minX, minY, maxX, maxY };
+    }, [nodes, nodeSizes]);
 
-      const contentW = Math.max(320, maxX - minX + 80);
-      const contentH = Math.max(300, maxY - minY + 110);
+    // Readable initial view: prioritize width (~82%-100%), anchored neatly at top
+    const initReadableView = useCallback(() => {
+      const vp = viewportRef.current;
+      if (!vp || nodes.length === 0) return;
+
+      const { minX, minY, maxX, maxY } = getBounds();
+      const contentW = Math.max(320, maxX - minX);
+      const vpW = Math.max(320, vp.clientWidth);
+
+      const widthScale = (vpW - 64) / contentW;
+      const targetScale = Math.min(1.0, Math.max(0.82, widthScale));
+      const rounded = Math.round(targetScale * 100) / 100;
+
+      const scaledW = contentW * rounded;
+      const nextPanX =
+        scaledW <= vpW - 32
+          ? Math.round((vpW - scaledW) / 2 - minX * rounded)
+          : Math.round(28 - minX * rounded);
+
+      const scaledH = (maxY - minY) * rounded;
+      const vpH = Math.max(280, vp.clientHeight);
+      const nextPanY =
+        scaledH <= vpH - 48
+          ? Math.round((vpH - scaledH) / 2 - minY * rounded)
+          : Math.round(52 - minY * rounded);
+
+      setZoom(rounded);
+      setPan({ x: nextPanX, y: nextPanY });
+    }, [nodes.length, getBounds]);
+
+    // Fit full diagram inside viewport (tighter padding for larger fit scale)
+    const fitToScreen = useCallback(() => {
+      const vp = viewportRef.current;
+      if (!vp || nodes.length === 0) return;
+
+      const { minX, minY, maxX, maxY } = getBounds();
+      const contentW = Math.max(320, maxX - minX + 40);
+      const contentH = Math.max(300, maxY - minY + 72);
       const vpW = Math.max(320, vp.clientWidth);
       const vpH = Math.max(280, vp.clientHeight);
 
-      const scale = Math.min(1.0, Math.max(0.38, Math.min(vpW / contentW, vpH / contentH)));
-      const rounded = Math.round(scale * 100) / 100;
+      const fitScale = Math.min(1.0, Math.max(MIN_ZOOM, Math.min(vpW / contentW, vpH / contentH)));
+      const rounded = Math.round(fitScale * 100) / 100;
       setZoom(rounded);
       setPan({
         x: Math.round((vpW - (maxX - minX) * rounded) / 2 - minX * rounded),
-        y: Math.round(Math.max(20, (vpH - (maxY - minY) * rounded) / 2 - minY * rounded - 8)),
+        y: Math.round(Math.max(44, (vpH - (maxY - minY) * rounded) / 2 - minY * rounded)),
       });
-    }, [nodes, nodeSizes]);
+    }, [nodes.length, getBounds]);
 
     const focusNode = useCallback(
       (nodeId: string) => {
@@ -132,7 +179,7 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
         const sz = nodeSizes.get(target.id);
         const w = sz?.w || SOP_NODE_WIDTH;
         const h = sz?.h || SOP_NODE_HEIGHT_EST;
-        const targetZoom = Math.max(0.75, Math.min(1.05, zoom));
+        const targetZoom = Math.max(0.82, Math.min(1.1, zoom));
         setZoom(targetZoom);
         setPan({
           x: Math.round(vp.clientWidth / 2 - (target.x + w / 2) * targetZoom),
@@ -142,22 +189,70 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
       [nodes, nodeSizes, zoom]
     );
 
+    const resetZoom100 = useCallback(() => {
+      const vp = viewportRef.current;
+      if (!vp || nodes.length === 0) {
+        setZoom(1);
+        return;
+      }
+      const target = nodes.find((n) => n.id === selectedNodeId) || nodes[0];
+      const sz = nodeSizes.get(target.id);
+      const w = sz?.w || SOP_NODE_WIDTH;
+      const h = sz?.h || SOP_NODE_HEIGHT_EST;
+      setZoom(1);
+      setPan({
+        x: Math.round(vp.clientWidth / 2 - (target.x + w / 2)),
+        y: Math.round(Math.max(52, vp.clientHeight / 2 - (target.y + h / 2))),
+      });
+    }, [nodes, nodeSizes, selectedNodeId]);
+
     useImperativeHandle(ref, () => ({ fitToScreen, focusNode }), [fitToScreen, focusNode]);
 
-    // Auto-fit when switching module
+    // Apply readable default view (~82%-100%) on initial load or module switch
     useEffect(() => {
-      const t = window.setTimeout(fitToScreen, 60);
+      const t = window.setTimeout(initReadableView, 70);
       return () => window.clearTimeout(t);
     }, [workflow.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Ctrl/Cmd + Wheel zoom
-    const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-      if (e.ctrlKey || e.metaKey) {
+    // Exit fullscreen on Escape & re-center neatly on fullscreen toggle
+    useEffect(() => {
+      if (!isFullscreen) return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') setIsFullscreen(false);
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isFullscreen]);
+
+    useEffect(() => {
+      const t = window.setTimeout(initReadableView, 60);
+      return () => window.clearTimeout(t);
+    }, [isFullscreen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Native non-passive wheel handler: scroll pans canvas, Shift+scroll pans X, Ctrl/Cmd+scroll zooms
+    useEffect(() => {
+      const vp = viewportRef.current;
+      if (!vp) return;
+
+      const handleWheel = (e: WheelEvent) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.08 : -0.08;
+          setZoom((z) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round((z + delta) * 100) / 100)));
+          return;
+        }
         e.preventDefault();
-        const delta = e.deltaY < 0 ? 0.08 : -0.08;
-        setZoom((z) => Math.min(1.5, Math.max(0.35, Math.round((z + delta) * 100) / 100)));
-      }
-    };
+        const moveX = e.shiftKey && Math.abs(e.deltaX) < Math.abs(e.deltaY) ? e.deltaY : e.deltaX;
+        const moveY = e.shiftKey && Math.abs(e.deltaX) < Math.abs(e.deltaY) ? 0 : e.deltaY;
+        setPan((prev) => ({
+          x: Math.round(prev.x - moveX),
+          y: Math.round(prev.y - moveY),
+        }));
+      };
+
+      vp.addEventListener('wheel', handleWheel, { passive: false });
+      return () => vp.removeEventListener('wheel', handleWheel);
+    }, []);
 
     // Panning handlers (mouse + 1-finger touch on background)
     const startPan = (clientX: number, clientY: number) => {
@@ -256,17 +351,17 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
     );
 
     const edges = useMemo(() => {
-      const nodeMap = new Map<string, { node: SopWorkflowNode; x: number; y: number; w: number; h: number }>();
+      const nodeEntries: Array<{ node: SopWorkflowNode; x: number; y: number; w: number; h: number; cx: number; cy: number }> = [];
+      const nodeMap = new Map<string, { node: SopWorkflowNode; x: number; y: number; w: number; h: number; cx: number; cy: number }>();
+
       for (const n of nodes) {
         const pos = getEffectivePos(n);
         const sz = nodeSizes.get(n.id);
-        nodeMap.set(n.id, {
-          node: n,
-          x: pos.x,
-          y: pos.y,
-          w: sz?.w || SOP_NODE_WIDTH,
-          h: sz?.h || SOP_NODE_HEIGHT_EST,
-        });
+        const w = sz?.w || SOP_NODE_WIDTH;
+        const h = sz?.h || SOP_NODE_HEIGHT_EST;
+        const entry = { node: n, x: pos.x, y: pos.y, w, h, cx: pos.x + w / 2, cy: pos.y + h / 2 };
+        nodeEntries.push(entry);
+        nodeMap.set(n.id, entry);
       }
 
       const list: Array<{
@@ -286,41 +381,69 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
           const t = nodeMap.get(conn.targetId);
           if (!t) return;
 
-          const sCx = s.x + s.w / 2;
-          const sCy = s.y + s.h / 2;
-          const tCx = t.x + t.w / 2;
-          const tCy = t.y + t.h / 2;
-          const dx = tCx - sCx;
-          const dy = tCy - sCy;
+          const dx = t.cx - s.cx;
+          const dy = t.cy - s.cy;
+
+          // Detect if a horizontal edge skips across another card on the same row
+          const sameRow = Math.abs(dy) < 70;
+          const spanMinX = Math.min(s.cx, t.cx);
+          const spanMaxX = Math.max(s.cx, t.cx);
+          const hasIntermediateCard =
+            sameRow &&
+            nodeEntries.some(
+              (other) =>
+                other.node.id !== s.node.id &&
+                other.node.id !== t.node.id &&
+                other.cx > spanMinX + 40 &&
+                other.cx < spanMaxX - 40 &&
+                Math.abs(other.cy - s.cy) < 110
+            );
 
           let x1: number, y1: number, x2: number, y2: number, cx1: number, cy1: number, cx2: number, cy2: number;
-          if (Math.abs(dx) >= Math.abs(dy)) {
+          let mx: number, my: number;
+
+          if (hasIntermediateCard) {
+            // Smart bottom arc so skip edges never slice through intermediate cards
+            x1 = s.cx;
+            y1 = s.y + s.h;
+            x2 = t.cx;
+            y2 = t.y + t.h;
+            const arcY = Math.max(y1, y2) + 64;
+            cx1 = x1;
+            cy1 = arcY;
+            cx2 = x2;
+            cy2 = arcY;
+            mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
+            my = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
+          } else if (Math.abs(dx) >= Math.abs(dy)) {
             if (dx >= 0) {
               x1 = s.x + s.w;
-              y1 = sCy;
+              y1 = s.cy;
               x2 = t.x;
-              y2 = tCy;
+              y2 = t.cy;
             } else {
               x1 = s.x;
-              y1 = sCy;
+              y1 = s.cy;
               x2 = t.x + t.w;
-              y2 = tCy;
+              y2 = t.cy;
             }
             const curve = Math.max(48, Math.abs(x2 - x1) * 0.45);
             cx1 = x1 + (dx >= 0 ? curve : -curve);
             cy1 = y1;
             cx2 = x2 - (dx >= 0 ? curve : -curve);
             cy2 = y2;
+            mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
+            my = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
           } else {
             if (dy >= 0) {
-              x1 = sCx;
+              x1 = s.cx;
               y1 = s.y + s.h;
-              x2 = tCx;
+              x2 = t.cx;
               y2 = t.y;
             } else {
-              x1 = sCx;
+              x1 = s.cx;
               y1 = s.y;
-              x2 = tCx;
+              x2 = t.cx;
               y2 = t.y + t.h;
             }
             const curve = Math.max(45, Math.abs(y2 - y1) * 0.45);
@@ -328,11 +451,11 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
             cy1 = y1 + (dy >= 0 ? curve : -curve);
             cx2 = x2;
             cy2 = y2 - (dy >= 0 ? curve : -curve);
+            mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
+            my = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
           }
 
           const isActive = src.id === selectedNodeId || src.id === simActiveNodeId;
-          const mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
-          const my = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
 
           list.push({
             key: `${src.id}_${conn.targetId}_${idx}`,
@@ -347,80 +470,107 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
       return list;
     }, [nodes, nodeSizes, getEffectivePos, selectedNodeId, simActiveNodeId]);
 
+    const glassPillClass =
+      'bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm border border-slate-200/90 dark:border-slate-700/90 shadow-sm';
+
     return (
-      <div className="relative flex-1 min-h-[460px] flex flex-col overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
-        {/* Canvas Floating Toolbar */}
-        <div className="print:hidden shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 z-20">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-            <span className="font-mono font-bold px-2 py-0.5 rounded-md bg-slate-900 dark:bg-slate-100 text-amber-300 dark:text-slate-900">
+      <div
+        className={`relative flex-1 flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 ${
+          isFullscreen
+            ? 'fixed inset-0 z-[85] rounded-none border-0'
+            : 'min-h-[540px] rounded-2xl border border-slate-200 dark:border-slate-800'
+        }`}
+      >
+        {/* Top-Left Floating Doc Badge & Subtle Hint */}
+        <div className="print:hidden pointer-events-none absolute top-3 left-3 z-30 flex items-center gap-2">
+          <div className={`pointer-events-auto px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-[11px] ${glassPillClass}`}>
+            <span className="font-mono font-extrabold px-1.5 py-0.5 rounded-md bg-slate-900 dark:bg-slate-100 text-amber-300 dark:text-slate-900">
               {workflow.docCode}
             </span>
-            <span className="hidden sm:inline truncate max-w-[280px]">
-              {canEdit ? 'Seret kartu untuk atur posisi' : 'Geser kanvas & klik kartu untuk lihat detail'}
+            <span className="hidden md:inline text-slate-500 dark:text-slate-400 font-medium">
+              {canEdit
+                ? 'Scroll geser • Ctrl+Scroll zoom • Seret kartu'
+                : 'Scroll geser • Ctrl+Scroll zoom • Klik kartu'}
             </span>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {canEdit && (
-              <>
-                <button
-                  type="button"
-                  onClick={onAddStep}
-                  className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Langkah</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onAutoLayout}
-                  title="Rapikan posisi kartu otomatis"
-                  className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Rapikan</span>
-                </button>
-              </>
-            )}
-
-            <div className="inline-flex items-center h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden">
+        {/* Top-Right Floating Actions (Add, Auto-Layout, Fullscreen) */}
+        <div className="print:hidden absolute top-3 right-3 z-30 flex items-center gap-1.5 flex-wrap justify-end">
+          {canEdit && (
+            <div className={`p-1 rounded-xl flex items-center gap-1 ${glassPillClass}`}>
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.35, Math.round((z - 0.1) * 100) / 100))}
-                title="Perkecil"
-                className="w-7 h-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <span className="px-2 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200 border-x border-slate-200 dark:border-slate-700 min-w-[44px] text-center">
-                {Math.round(zoom * 100)}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(1.5, Math.round((z + 0.1) * 100) / 100))}
-                title="Perbesar"
-                className="w-7 h-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                onClick={onAddStep}
+                className="h-7 px-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
+                <span>Langkah</span>
+              </button>
+              <button
+                type="button"
+                onClick={onAutoLayout}
+                title="Rapikan posisi kartu otomatis"
+                className="h-7 px-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Rapikan</span>
               </button>
             </div>
+          )}
 
-            <button
-              type="button"
-              onClick={fitToScreen}
-              title="Sesuaikan seluruh alur agar pas di layar"
-              className="h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Pas Layar</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((v) => !v)}
+            title={isFullscreen ? 'Keluar Layar Penuh (Esc)' : 'Buka Layar Penuh'}
+            className={`h-9 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${glassPillClass}`}
+          >
+            {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{isFullscreen ? 'Keluar' : 'Layar Penuh'}</span>
+          </button>
+        </div>
+
+        {/* Bottom-Right Floating Zoom Controls */}
+        <div className={`print:hidden absolute bottom-3 right-3 z-30 p-1 rounded-xl flex items-center gap-1 ${glassPillClass}`}>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Math.round((z - 0.1) * 100) / 100))}
+            title="Perkecil"
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={resetZoom100}
+            title="Klik untuk reset ke 100%"
+            className="h-7 px-2 rounded-lg text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 min-w-[46px] text-center cursor-pointer"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Math.round((z + 0.1) * 100) / 100))}
+            title="Perbesar"
+            className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+          <button
+            type="button"
+            onClick={fitToScreen}
+            title="Sesuaikan seluruh alur agar pas di layar"
+            className="h-7 px-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Pas Layar</span>
+          </button>
         </div>
 
         {/* Viewport */}
         <div
           ref={viewportRef}
-          onWheel={handleWheel}
           onMouseDown={(e) => {
             if ((e.target as HTMLElement).closest('.sop-wf-node') || (e.target as HTMLElement).closest('button')) return;
             startPan(e.clientX, e.clientY);
@@ -435,8 +585,8 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
           <div
             className="absolute top-0 left-0 origin-top-left"
             style={{
-              width: '2600px',
-              height: '1600px',
+              width: '2800px',
+              height: '1800px',
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
             }}
           >

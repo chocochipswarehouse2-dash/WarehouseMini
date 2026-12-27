@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.13.0",
-  "versionCode": 41300,
+  "version": "v4.13.1",
+  "versionCode": 41301,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41300-1459",
-  "releaseTitle": "WMS v4.13.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41301-1505",
+  "releaseTitle": "WMS v4.13.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Integrasi Modul SOP & Alur Kerja Lapangan (Flowchart Interaktif, Daftar Langkah Mobile, Dokumen SOP Cetak PDF, Konfirmasi Baca Tim, Kontrol Akses Warehouse & Karyawan di Pengaturan, serta Penyimpanan Supabase B Hemat Egress + Foto Google Drive)"
+    "Perbesar tampilan awal Flowchart SOP (~85-100% terbaca jelas), tambah mode Layar Penuh, scroll mouse natural, floating controls, dan lengkung panah anti-tabrak kartu"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.13.0",
+    "versionCode": 41300,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41300-1459",
+    "releaseTitle": "WMS v4.13.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Integrasi Modul SOP & Alur Kerja Lapangan (Flowchart Interaktif, Daftar Langkah Mobile, Dokumen SOP Cetak PDF, Konfirmasi Baca Tim, Kontrol Akses Warehouse & Karyawan di Pengaturan, serta Penyimpanan Supabase B Hemat Egress + Foto Google Drive)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.12.0",
     "versionCode": 41200,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.8.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Sinkronisasi penuh Prioritas Picking Multi-Gedung di semua 4 jalur (SJ Store, Refill, Peminjaman, Manual/Retur, Tugas Picking, & Katalog) + live event sync dan panduan 2-lapis Area vs Gedung"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.7.2",
-    "versionCode": 40702,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v40702-1505",
-    "releaseTitle": "WMS v4.7.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Fix cetak SJ A4 & Tugas Picking agar ketat mengikuti Area Sumber Picking (WH 1 / WH 2 / Rak WH 2) dan tidak bocor ke rak A-E"
     ],
     "minSupportedVersion": "v2.0.0"
   }

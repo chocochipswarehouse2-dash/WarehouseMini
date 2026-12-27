@@ -1,11 +1,11 @@
 {
-  "version": "v4.13.0",
-  "versionCode": 41300,
+  "version": "v4.13.1",
+  "versionCode": 41301,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41300-1459",
-  "releaseTitle": "WMS v4.13.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41301-1505",
+  "releaseTitle": "WMS v4.13.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Integrasi Modul SOP & Alur Kerja Lapangan (Flowchart Interaktif, Daftar Langkah Mobile, Dokumen SOP Cetak PDF, Konfirmasi Baca Tim, Kontrol Akses Warehouse & Karyawan di Pengaturan, serta Penyimpanan Supabase B Hemat Egress + Foto Google Drive)"
+    "Perbesar tampilan awal Flowchart SOP (~85-100% terbaca jelas), tambah mode Layar Penuh, scroll mouse natural, floating controls, dan lengkung panah anti-tabrak kartu"
   ],
   "minSupportedVersion": "v2.0.0"
 }

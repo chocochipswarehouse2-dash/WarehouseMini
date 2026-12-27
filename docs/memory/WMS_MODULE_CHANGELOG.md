@@ -4,6 +4,13 @@
 
 ---
 
+## v4.13.1 — 27 Desember 2026
+- **Perbesar Tampilan Awal Flowchart SOP, Mode Layar Penuh, Scroll Mouse Natural & Panah Anti-Tabrak Kartu (`src/components/sop/SopFlowchartCanvas.tsx`, `src/components/sop/SopWorkflowView.tsx`)**:
+  - **Default Zoom Terbaca (`~82%–100%`)**: Mengganti `fitToScreen()` otomatis saat buka modul (sebelumnya menyusut ke `~44%`) dengan `initReadableView()` berbasis lebar layar, terjangkar rapi di atas-tengah agar kartu langsung besar dan terbaca jelas. Tombol **`Pas Layar`** tetap menampilkan seluruh diagram dengan padding lebih rapat.
+  - **Floating Controls Overlay & Layar Penuh**: Menghapus bar header penuh di atas kanvas dan memindahkan kontrol ke pill melayang di pojok kanan atas (`+ Langkah`, `Rapikan`, **`Layar Penuh`** / `Esc`) dan kanan bawah (`−`, klik `%` untuk reset **`100%`**, `+`, `Pas Layar`), serta memadatkan tinggi area atas agar kanvas lebih lega (`lg:h-[calc(100vh-152px)]`).
+  - **Scroll Mouse / Trackpad Natural**: Scroll biasa menggeser vertikal, `Shift + Scroll` / scroll horizontal menggeser ke samping, dan `Ctrl/Cmd + Scroll` melakukan zoom halus (`40%–160%`) via listener non-passive native.
+  - **Smart Bottom Arc Panah Lompat-Kartu**: Panah horizontal yang melompati kartu di baris yang sama (seperti `INB-04B → INB-05` atau `INB-07 → INB-08`) kini melengkung rapi di bawah kartu perantara sehingga tidak memotong isi kartu.
+
 ## v4.13.0 — 27 Desember 2026
 - **Integrasi Modul Baru `SOP & Alur Kerja` (Field Workflow & SOP Studio) dengan Kontrol Akses Ketat & Penyimpanan Supabase B Hemat Egress (`tools/sql/sop_workflow_supabase_b.sql`, `src/data/defaultSopWorkflows.ts`, `src/services/sopWorkflowService.ts`, `src/components/sop/*`, `src/services/permissions.ts`, `src/types.ts`, `src/components/SettingsModal.tsx`, `src/components/Sidebar.tsx`, `src/components/common/DesktopWorkspaceTabBar.tsx`, `src/utils/wmsNavigationSearch.ts`, `src/components/common/GlobalMenuSearchModal.tsx`, `src/index.css`, `src/App.tsx`)**:
   - **Kontrol Akses Ketat (`canEditSopWorkflow` / `canViewSopWorkflow`)**: Edit/tambah/hapus modul, langkah, koneksi, foto, & pengaturan akses dikunci eksklusif untuk akun **`warehouse`** (`isWarehouseAccountOnly`). Semua user lain (termasuk superadmin non-warehouse seperti `admin`/`chocoadm`, `karyawan`, `cs`, `store`) **strictly View-Only**. Akses lihat dibatasi hanya untuk akun `warehouse`, seluruh karyawan aktif (`account_type === 'employee'` selama `allow_all_employees !== false`), dan user non-karyawan yang **dipilih eksplisit di Pengaturan (`Akses SOP`)**; guard di `canAccessPage` dipasang **sebelum** `if (isSuperadmin(session))`.

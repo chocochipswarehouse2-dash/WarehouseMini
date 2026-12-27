@@ -651,12 +651,12 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
   }
 
   return (
-    <div className="w-full max-w-full px-2 sm:px-4 lg:px-6 pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-6 space-y-3">
+    <div className="w-full max-w-full px-2 sm:px-3 lg:px-4 pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-3 space-y-2">
       {/* Hidden Print-Only Copy so Cetak PDF works cleanly from any tab */}
       {activeWorkflow && <SopDocumentView workflow={activeWorkflow} printOnly />}
 
       {/* Main Header (Anti-Collision Flexbox Law) */}
-      <div className="print:hidden flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0 pt-2">
+      <div className="print:hidden flex flex-wrap items-center justify-between gap-x-4 gap-y-2 min-w-0 pt-1.5">
         <div className="flex items-center gap-3 min-w-[240px] flex-1">
           <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
             <Workflow className="w-5 h-5" />
@@ -940,9 +940,9 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           <span>Memuat modul SOP...</span>
         </div>
       ) : activeWorkflow ? (
-        <div className="print:hidden flex flex-col lg:flex-row gap-3 min-h-0">
+        <div className="print:hidden flex flex-col lg:flex-row gap-2.5 min-h-0">
           {viewMode === 'flow' && (
-            <div className="flex-1 min-w-0 flex flex-col min-h-[68vh] lg:h-[calc(100vh-205px)]">
+            <div className="flex-1 min-w-0 flex flex-col min-h-[72vh] lg:h-[calc(100vh-152px)]">
               <SopFlowchartCanvas
                 ref={canvasRef}
                 workflow={activeWorkflow}
@@ -993,7 +993,7 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           )}
 
           {inspectorOpen && viewMode !== 'doc' && (
-            <div className="lg:h-[calc(100vh-205px)] lg:flex lg:flex-col shrink-0">
+            <div className="lg:h-[calc(100vh-152px)] lg:flex lg:flex-col shrink-0">
               <SopInspectorDrawer
                 isOpen={inspectorOpen}
                 onClose={() => setInspectorOpen(false)}
