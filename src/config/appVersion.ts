@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.17.0",
-  "versionCode": 41700,
+  "version": "v4.18.0",
+  "versionCode": 41800,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41700-1547",
-  "releaseTitle": "WMS v4.17.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41800-1553",
+  "releaseTitle": "WMS v4.18.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Analisa & Balancing Dual-Warehouse (WH 1 Online + WH 2 Buffer), Prioritas Supply WH 2, Tarik Slow/Dead ke WH 2 & Integrasi Daftar Produk Dispatched (OTW)"
+    "Minimalis bar atas (hapus 4/4 & ikon Panel Samping), tombol cepat Gelap/Terang, animasi seasonal otomatis/manual, drop-shadow halus & kalibrasi white balance Warm Neutral Paper mode terang"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.17.0",
+    "versionCode": 41700,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41700-1547",
+    "releaseTitle": "WMS v4.17.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Analisa & Balancing Dual-Warehouse (WH 1 Online + WH 2 Buffer), Prioritas Supply WH 2, Tarik Slow/Dead ke WH 2 & Integrasi Daftar Produk Dispatched (OTW)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.16.0",
     "versionCode": 41600,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.12.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Redesign Top Bar Desktop profesional anti-slop, upgrade widget Analisa Pesanan (pilih periode 7H/14H/30H/Bln Ini + komparasi periode lalu), dan perbaikan bug sync Google Calendar (GAS fallback & retry)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.11.0",
-    "versionCode": 41100,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v41100-2344",
-    "releaseTitle": "WMS v4.11.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Dashboard Utama WMS Modular Widget: pasang/sembunyikan, drag & drop / geser urutan, ubah ukuran lebar & tinggi, plus 5 widget baru lazy-load (Marketplace, Internal Request, Retur, Mini Analisa Pesanan & Balancing Stok)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, startTransition } from 'react';
 import confetti from 'canvas-confetti';
 import {
-  Menu, Scan, FileText, ShieldAlert, Package, X, Tag, BellRing, ShoppingBag, Sparkles, Search } from 'lucide-react';
+  Menu, Scan, FileText, ShieldAlert, Package, X, Tag, BellRing, ShoppingBag, Sparkles, Search, Sun, Moon } from 'lucide-react';
 
 import {
   CategoryType,
@@ -65,11 +65,13 @@ import { MobileOrientationWarning } from './components/MobileOrientationWarning'
 import { ToastContainer } from './components/Toast';
 import { SettingsModal } from './components/SettingsModal';
 import { ThemePickerModal } from './components/ThemePickerModal';
+import { SeasonalEffectLayer } from './components/common/SeasonalEffectLayer';
 import {
   DEFAULT_APPEARANCE_PREFS,
   normalizeFontSize,
   normalizeTableDensity,
   normalizeChartPalette,
+  normalizeSeasonalEffect,
   readInitialThemeMode,
   inferThemePreset,
   migrateAppearanceV401,
@@ -77,6 +79,7 @@ import {
   type ThemeModeId,
   type TableDensityId,
   type ChartPaletteId,
+  type SeasonalEffectPrefId,
 } from './utils/appearancePreferences';
 import { UpdateDatabaseModal } from './components/UpdateDatabaseModal';
 import { LocationPurgeModal } from './components/inventory/LocationPurgeModal';
@@ -556,6 +559,9 @@ export default function App() {
   );
   const [reducedMotion, setReducedMotion] = useState<boolean>(
     () => localStorage.getItem('wms_reduced_motion') === 'true'
+  );
+  const [seasonalEffect, setSeasonalEffect] = useState<SeasonalEffectPrefId>(
+    () => normalizeSeasonalEffect(localStorage.getItem('wms_seasonal_effect'))
   );
 
   const darkMode = themeMode === 'system' ? systemPrefersDark : themeMode === 'dark';
@@ -1548,7 +1554,7 @@ export default function App() {
       root.classList.remove('dark');
       root.setAttribute('data-theme', 'light');
       root.style.colorScheme = 'light';
-      if (metaThemeColor) metaThemeColor.setAttribute('content', '#ffffff');
+      if (metaThemeColor) metaThemeColor.setAttribute('content', '#f4f3ef');
     }
     const normalizedSize = normalizeFontSize(themeFontSize);
     root.setAttribute('data-theme-preset', themePreset);
@@ -1560,6 +1566,7 @@ export default function App() {
     root.setAttribute('data-table-density', tableDensity);
     root.setAttribute('data-chart-palette', chartPalette);
     root.setAttribute('data-reduced-motion', String(reducedMotion));
+    root.setAttribute('data-seasonal-effect', seasonalEffect);
     root.setAttribute('data-theme-icon', themeIconStyle);
 
     try {
@@ -1573,6 +1580,7 @@ export default function App() {
       localStorage.setItem('wms_table_density', tableDensity);
       localStorage.setItem('wms_chart_palette', chartPalette);
       localStorage.setItem('wms_reduced_motion', String(reducedMotion));
+      localStorage.setItem('wms_seasonal_effect', seasonalEffect);
       localStorage.setItem('wms_theme_icon', themeIconStyle);
     } catch {}
 
@@ -1580,7 +1588,7 @@ export default function App() {
     root.classList.remove('font-sans', 'font-system', 'font-ios', 'font-samsung', 'font-inter', 'font-mono', 'font-serif', 'font-rounded');
     root.classList.add(`font-${themeFont}`);
 
-    const sig = `${themePreset}|${themeMode}|${darkMode}|${darkVariant}|${themeColor}|${themeFont}|${normalizedSize}|${tableDensity}|${chartPalette}|${reducedMotion}|${themeIconStyle}`;
+    const sig = `${themePreset}|${themeMode}|${darkMode}|${darkVariant}|${themeColor}|${themeFont}|${normalizedSize}|${tableDensity}|${chartPalette}|${reducedMotion}|${seasonalEffect}|${themeIconStyle}`;
     if (lastAppearanceSigRef.current && lastAppearanceSigRef.current !== sig) {
       window.dispatchEvent(new CustomEvent('wms_appearance_updated'));
     }
@@ -1596,6 +1604,7 @@ export default function App() {
     tableDensity,
     chartPalette,
     reducedMotion,
+    seasonalEffect,
     themeIconStyle,
   ]);
 
@@ -1616,6 +1625,7 @@ export default function App() {
     setTableDensity(DEFAULT_APPEARANCE_PREFS.tableDensity);
     setChartPalette(DEFAULT_APPEARANCE_PREFS.chartPalette);
     setReducedMotion(DEFAULT_APPEARANCE_PREFS.reducedMotion);
+    setSeasonalEffect(DEFAULT_APPEARANCE_PREFS.seasonalEffect);
     setThemeIconStyle(DEFAULT_APPEARANCE_PREFS.themeIconStyle);
   }, []);
 
@@ -5147,7 +5157,9 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen w-full max-w-[100vw] flex flex-row bg-[#f4f6f8] dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 transition-colors selection:bg-primary-500 selection:text-white">
+    <div className="min-h-screen w-full max-w-[100vw] flex flex-row bg-[var(--bg-app)] dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 transition-colors selection:bg-primary-500 selection:text-white">
+      {/* Lightweight Seasonal Ambient Overlay (0-egress, pointer-events-none, print-hidden) */}
+      <SeasonalEffectLayer pref={seasonalEffect} reducedMotion={reducedMotion} />
       {/* Google Maps Quota Warning Banner */}
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm w-full">
@@ -5333,6 +5345,18 @@ export default function App() {
             {session && (
               <button
                 type="button"
+                onClick={toggleDarkMode}
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70 active:scale-95 transition-all cursor-pointer shrink-0"
+                title={darkMode ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+                aria-label={darkMode ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
+              >
+                {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+              </button>
+            )}
+
+            {session && (
+              <button
+                type="button"
                 onClick={() => setIsMenuSearchOpen(true)}
                 className="w-9 h-9 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70 active:scale-95 transition-all cursor-pointer shrink-0"
                 title="Cari Menu, Halaman & Fitur"
@@ -5377,6 +5401,9 @@ export default function App() {
             onOpenMenuSearch={() => setIsMenuSearchOpen(true)}
             onOpenAiModal={userCanAccessAi ? () => setIsAiModalOpen(true) : undefined}
             onOpenNotificationHub={() => setIsNotificationHubOpen(true)}
+            darkMode={darkMode}
+            onToggleDarkMode={toggleDarkMode}
+            onOpenThemePicker={() => setIsThemePickerOpen(true)}
             maxKeepAliveTabs={MAX_KEEP_ALIVE_TABS}
           />
         )}
@@ -5782,6 +5809,8 @@ export default function App() {
                             setChartPalette={setChartPalette}
                             reducedMotion={reducedMotion}
                             setReducedMotion={setReducedMotion}
+                            seasonalEffect={seasonalEffect}
+                            setSeasonalEffect={setSeasonalEffect}
                             onResetAppearance={handleResetAppearance}
                           />
                         )}
@@ -5985,6 +6014,8 @@ export default function App() {
                       setChartPalette={setChartPalette}
                       reducedMotion={reducedMotion}
                       setReducedMotion={setReducedMotion}
+                      seasonalEffect={seasonalEffect}
+                      setSeasonalEffect={setSeasonalEffect}
                       onResetAppearance={handleResetAppearance}
                     />
                   )}
@@ -6067,6 +6098,8 @@ export default function App() {
         setChartPalette={setChartPalette}
         reducedMotion={reducedMotion}
         setReducedMotion={setReducedMotion}
+        seasonalEffect={seasonalEffect}
+        setSeasonalEffect={setSeasonalEffect}
         onResetAppearance={handleResetAppearance}
       />
 
@@ -6139,6 +6172,8 @@ export default function App() {
         setChartPalette={setChartPalette}
         reducedMotion={reducedMotion}
         setReducedMotion={setReducedMotion}
+        seasonalEffect={seasonalEffect}
+        setSeasonalEffect={setSeasonalEffect}
         onResetAppearance={handleResetAppearance}
       />
 

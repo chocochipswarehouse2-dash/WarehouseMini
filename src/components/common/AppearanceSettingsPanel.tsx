@@ -9,6 +9,9 @@ import {
   CHART_PALETTE_OPTIONS,
   ANIMATION_OPTIONS,
   ICON_WEIGHT_OPTIONS,
+  SEASONAL_EFFECT_OPTIONS,
+  detectCalendarSeasonalEffect,
+  getSeasonalEffectLabel,
   ACCENT_COLORS,
   DARK_SURFACE_VARIANTS,
   normalizeFontSize,
@@ -17,6 +20,7 @@ import {
   type TableDensityId,
   type ChartPaletteId,
   type IconWeightId,
+  type SeasonalEffectPrefId,
 } from '../../utils/appearancePreferences';
 
 export interface AppearanceSettingsPanelProps {
@@ -38,6 +42,8 @@ export interface AppearanceSettingsPanelProps {
   onSelectChartPalette: (palette: ChartPaletteId) => void;
   reducedMotion: boolean;
   onSelectReducedMotion: (reduced: boolean) => void;
+  seasonalEffect?: SeasonalEffectPrefId;
+  onSelectSeasonalEffect?: (effect: SeasonalEffectPrefId) => void;
   themeIconStyle: string;
   onSelectIconStyle: (style: IconWeightId) => void;
   onResetDefaults?: () => void;
@@ -85,6 +91,8 @@ export const AppearanceSettingsPanel: React.FC<AppearanceSettingsPanelProps> = R
     onSelectChartPalette,
     reducedMotion,
     onSelectReducedMotion,
+    seasonalEffect = 'auto',
+    onSelectSeasonalEffect,
     themeIconStyle,
     onSelectIconStyle,
     onResetDefaults,
@@ -128,6 +136,19 @@ export const AppearanceSettingsPanel: React.FC<AppearanceSettingsPanelProps> = R
       () => ICON_WEIGHT_OPTIONS.find((i) => i.id === themeIconStyle) || ICON_WEIGHT_OPTIONS[1],
       [themeIconStyle]
     );
+    const activeSeasonalOption = useMemo(
+      () => SEASONAL_EFFECT_OPTIONS.find((s) => s.id === seasonalEffect) || SEASONAL_EFFECT_OPTIONS[0],
+      [seasonalEffect]
+    );
+    const seasonalCaption = useMemo(() => {
+      if (seasonalEffect === 'auto') {
+        const detected = detectCalendarSeasonalEffect();
+        return detected
+          ? `Otomatis · Aktif: ${getSeasonalEffectLabel(detected)}`
+          : 'Otomatis · Normal hari ini';
+      }
+      return activeSeasonalOption.caption;
+    }, [seasonalEffect, activeSeasonalOption]);
 
     const visibleFonts = showExtraFonts
       ? [...PRIMARY_THEME_FONTS, ...EXTRA_THEME_FONTS]
@@ -351,6 +372,34 @@ export const AppearanceSettingsPanel: React.FC<AppearanceSettingsPanelProps> = R
             })}
           </div>
         </div>
+
+        {/* EFEK MUSIMAN */}
+        {onSelectSeasonalEffect && (
+          <div>
+            <SectionHeader label="Efek Musiman" caption={seasonalCaption} />
+            <div className="flex flex-wrap gap-2">
+              {SEASONAL_EFFECT_OPTIONS.map((opt) => {
+                const active = seasonalEffect === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectSeasonalEffect(opt.id)}
+                    className={`${CHIP_BASE} ${active ? CHIP_ACTIVE : CHIP_INACTIVE}`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            {reducedMotion && seasonalEffect !== 'off' && (
+              <p className="mt-1.5 text-[11px] text-amber-700 dark:text-amber-300/90">
+                Dijeda sementara karena Animasi disetel ke Dikurangi.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* IKON */}
         <div>

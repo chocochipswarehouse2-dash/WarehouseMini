@@ -82,19 +82,24 @@ Maintain strict typographic hierarchy so high-density warehouse data remains eff
 
 ---
 
-## 3B. Top Workspace Bar & Navigation Chrome (Anti-Pill-Soup Standard — `v4.12.0`)
+## 3B. Top Workspace Bar, Navigation Chrome, White Balance & Seasonal Ambient (`v4.12.0` → `v4.18.0`)
 
 Bar atas desktop (`DesktopWorkspaceTabBar`) WAJIB mengikuti estetika *flat architectural chrome* ala Linear / Vercel / Stripe — tenang, tipis, mudah dipindai, dan bebas "sup kapsul" (*pill soup*):
-1. **Satu Baris Ramping (`h-11` / `44px`)**: `bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800` (dilarang hex navy mentah).
+1. **Satu Baris Ramping (`h-11` / `44px`)**: `bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border-b border-slate-200/85 dark:border-slate-800` dengan `--wms-shadow-topbar` halus (dilarang hex navy mentah).
 2. **Tab Strip Rata-Bawah (Bukan Kapsul Berborder)**:
    - **Tab Aktif**: rata bawah dengan garis aksen `2px` (`after:h-[2px] after:bg-indigo-600 dark:after:bg-indigo-400`) + tint tipis (`bg-slate-50/70 dark:bg-slate-800/40`). **DILARANG** memakai kapsul solid `bg-indigo-600` atau titik hijau neon di dalam tab aktif.
    - **Tab Tidak Aktif**: ghost transparan (`text-slate-500 hover:bg-slate-100/60`), tombol tutup `×` muncul saat hover/focus (`opacity-0 group-hover:opacity-100`).
-   - **Counter & Tambah Tab (`+`)**: hapus kotak kapsul `TAB 4/4` dan tombol dashed `+ Buka Tab`; gunakan tombol ikon `+` (`w-7 h-7 rounded-md`) + angka polos `font-mono text-[10px] text-slate-400`.
-3. **Utilitas Kanan Tenang (Bukan 3 Pill Berwarna Bersaing)**:
+   - **Tambah Tab (`+`) Tanpa Counter Terbuka (`v4.18.0`)**: hapus teks `4/4` di samping `+` pada bar utama (pindahkan kuota `X/Y` ke dalam header dropdown `+` beserta info penggantian tab lama saat penuh).
+3. **Utilitas Kanan Tenang & Ikon-Saja (`v4.18.0`)**:
    - Command Search bergaya input (`rounded-md h-7 bg-slate-100/80`) + pemisah vertikal halus `h-4 w-px bg-slate-200`.
+   - Tombol cepat **1-klik Gelap/Terang** (`Sun`/`Moon`, `w-7 h-7 rounded-md` di Desktop & `w-9 h-9 rounded-full` di header Mobile) + tombol ikon **Tema/Tampilan** (`Palette`, `w-7 h-7 rounded-md`) agar tidak tenggelam di menu Pengaturan.
    - `NotificationHubButton variant="topbar"` (ikon lonceng ghost `w-8 h-7 rounded-md` + badge angka kecil di pojok atas, **bukan** pill merah muda lebar).
-   - Tombol `AI` & `Panel Samping` memakai gaya netral/ghost `h-7 rounded-md` agar tidak menyaingi tombol aksi utama di dalam halaman.
-4. **Error Jaringan Ramah Bahasa Indonesia**:
+   - Tombol `AI` netral/ghost `h-7 rounded-md`, dan tombol **`Panel Samping`** saat idle wajib **ikon-saja** (`PanelRightOpen`, `w-7 h-7 rounded-md`, tanpa label teks panjang). Saat Split View aktif, tampilkan ikon `PanelRightClose` + nama halaman ringkas.
+4. **White Balance Mode Terang (`Warm Neutral Paper`), Drop Shadow Tipis & Efek Musiman (`v4.18.0`)**:
+   - **Warm Neutral Paper (`@media screen` di `src/index.css`)**: `html:not(.dark)` menggunakan kanvas `--bg-app: #f4f3ef`, permukaan kartu `--color-white: #fcfcfb`, border hangat `--color-slate-200: #e4e2da`, dan teks charcoal `--color-slate-900: #1f2023` agar tidak silau/terlalu kontras. **WAJIB** reset kembali ke `#ffffff` / `#000000` di `@media print` agar cetak thermal/A4/A6 tetap tajam.
+   - **Elevasi Multi-Layer Halus**: gunakan token `--wms-shadow-topbar`, `--wms-shadow-sidebar` (`.wms-surface-sidebar`), `--wms-shadow-card`, dan `--wms-shadow-popover` (`@media screen` saja, `box-shadow: none` saat print).
+   - **Efek Musiman (`SeasonalEffectLayer`)**: 0-byte egress pure CSS/SVG GPU ringan, `pointer-events-none`, otomatis mengikuti kalender (`Natal & Tahun Baru`, `Imlek`, `Ramadan & Lebaran`, `17 Agt`) atau pilihan manual (`Sakura` / `Mati`) di `AppearanceSettingsPanel`. Wajib menghormati `reducedMotion`, `prefers-reduced-motion`, `document.hidden` (auto-pause), dan `print:hidden`.
+5. **Error Jaringan Ramah Bahasa Indonesia**:
    - Dilarang menampilkan error mentah browser (`NetworkError when attempting to fetch resource.`, `Failed to fetch`, `AbortError`) langsung ke toast pengguna; terjemahkan ke kalimat operasional Indonesia yang jelas dan gunakan `credentials: 'omit'` + `mode: 'cors'` + timeout + fallback `GET` saat memanggil endpoint Google Apps Script.
 
 ---

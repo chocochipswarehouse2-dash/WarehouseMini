@@ -1524,10 +1524,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onMouseLeave={() => setIsDesktopHovered(false)}
           className={`fixed top-0 bottom-0 left-0 h-screen flex flex-col justify-between bg-white dark:bg-[#131d31] border-r border-slate-200 dark:border-slate-800 transition-all duration-200 ease-out z-40 select-none ${
             effectiveCollapsed
-              ? 'w-[70px] shadow-xs'
+              ? 'w-[70px] wms-surface-sidebar'
               : isCollapsed
               ? 'w-64 shadow-2xl ring-1 ring-black/10 dark:ring-white/10'
-              : 'w-64 shadow-xs'
+              : 'w-64 wms-surface-sidebar'
           }`}
         >
           {/* Top Brand Header */}

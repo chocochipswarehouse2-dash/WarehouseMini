@@ -1,11 +1,11 @@
 {
-  "version": "v4.17.0",
-  "versionCode": 41700,
+  "version": "v4.18.0",
+  "versionCode": 41800,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41700-1547",
-  "releaseTitle": "WMS v4.17.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41800-1553",
+  "releaseTitle": "WMS v4.18.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Analisa & Balancing Dual-Warehouse (WH 1 Online + WH 2 Buffer), Prioritas Supply WH 2, Tarik Slow/Dead ke WH 2 & Integrasi Daftar Produk Dispatched (OTW)"
+    "Minimalis bar atas (hapus 4/4 & ikon Panel Samping), tombol cepat Gelap/Terang, animasi seasonal otomatis/manual, drop-shadow halus & kalibrasi white balance Warm Neutral Paper mode terang"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -10,6 +10,15 @@ export type ThemeFontSizeId = 'compact' | 'normal' | 'large';
 export type TableDensityId = 'compact' | 'normal' | 'relaxed';
 export type ChartPaletteId = 'normal' | 'colorblind';
 export type IconWeightId = 'light' | 'regular' | 'bold';
+export type SeasonalEffectPrefId =
+  | 'auto'
+  | 'off'
+  | 'christmas'
+  | 'imlek'
+  | 'ramadan'
+  | 'independence'
+  | 'sakura';
+export type ActiveSeasonalEffectId = Exclude<SeasonalEffectPrefId, 'auto' | 'off'>;
 
 export interface ThemePresetDefinition {
   id: ThemePresetId;
@@ -117,6 +126,126 @@ export const ICON_WEIGHT_OPTIONS: Array<{ id: IconWeightId; label: string; capti
   { id: 'bold', label: 'Tebal', caption: 'Garis tegas (2.75px)' },
 ];
 
+export const SEASONAL_EFFECT_OPTIONS: Array<{
+  id: SeasonalEffectPrefId;
+  label: string;
+  caption: string;
+}> = [
+  { id: 'auto', label: 'Otomatis', caption: 'Aktif otomatis saat Natal, Imlek, Lebaran & 17 Agt' },
+  { id: 'christmas', label: 'Natal', caption: 'Salju lembut & kilau bintang akhir tahun' },
+  { id: 'imlek', label: 'Imlek', caption: 'Lentera hangat & kelopak emas-merah halus' },
+  { id: 'ramadan', label: 'Ramadan', caption: 'Bulan sabit & bintang berkilau lembut' },
+  { id: 'independence', label: '17 Agt', caption: 'Pita merah-putih minimalis' },
+  { id: 'sakura', label: 'Sakura', caption: 'Kelopak bunga gugur tenang' },
+  { id: 'off', label: 'Mati', caption: 'Nonaktifkan efek musiman' },
+];
+
+const IMLEK_DATES_BY_YEAR: Record<number, string> = {
+  2025: '2025-01-29',
+  2026: '2026-02-17',
+  2027: '2027-02-06',
+  2028: '2028-01-26',
+  2029: '2029-02-13',
+  2030: '2030-02-03',
+  2031: '2031-01-23',
+  2032: '2032-02-11',
+};
+
+const EID_DATES_BY_YEAR: Record<number, string> = {
+  2025: '2025-03-31',
+  2026: '2026-03-20',
+  2027: '2027-03-10',
+  2028: '2028-02-27',
+  2029: '2029-02-15',
+  2030: '2030-02-05',
+  2031: '2031-01-25',
+  2032: '2032-01-14',
+};
+
+function localDayNumber(year: number, month1To12: number, day: number): number {
+  return Math.floor(Date.UTC(year, month1To12 - 1, day) / 86400000);
+}
+
+function parseIsoDayNumber(iso: string): number {
+  const [y, m, d] = iso.split('-').map(Number);
+  return localDayNumber(y, m, d);
+}
+
+export function normalizeSeasonalEffect(raw: string | null | undefined): SeasonalEffectPrefId {
+  if (
+    raw === 'auto' ||
+    raw === 'off' ||
+    raw === 'christmas' ||
+    raw === 'imlek' ||
+    raw === 'ramadan' ||
+    raw === 'independence' ||
+    raw === 'sakura'
+  ) {
+    return raw;
+  }
+  return 'auto';
+}
+
+export function detectCalendarSeasonalEffect(date: Date = new Date()): ActiveSeasonalEffectId | null {
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+
+  if ((month === 12 && day >= 15) || (month === 1 && day <= 5)) {
+    return 'christmas';
+  }
+
+  const todayNum = localDayNumber(year, month, day);
+
+  for (const y of [year - 1, year, year + 1]) {
+    const imlekIso = IMLEK_DATES_BY_YEAR[y];
+    if (imlekIso) {
+      const diff = todayNum - parseIsoDayNumber(imlekIso);
+      if (diff >= -10 && diff <= 10) return 'imlek';
+    }
+  }
+
+  for (const y of [year - 1, year, year + 1]) {
+    const eidIso = EID_DATES_BY_YEAR[y];
+    if (eidIso) {
+      const diff = todayNum - parseIsoDayNumber(eidIso);
+      if (diff >= -21 && diff <= 7) return 'ramadan';
+    }
+  }
+
+  if (month === 8 && day >= 10 && day <= 20) {
+    return 'independence';
+  }
+
+  return null;
+}
+
+export function resolveActiveSeasonalEffect(
+  pref: SeasonalEffectPrefId,
+  date: Date = new Date()
+): ActiveSeasonalEffectId | null {
+  if (pref === 'off') return null;
+  if (pref === 'auto') return detectCalendarSeasonalEffect(date);
+  return pref;
+}
+
+export function getSeasonalEffectLabel(id: ActiveSeasonalEffectId | null): string {
+  switch (id) {
+    case 'christmas':
+      return 'Natal & Tahun Baru';
+    case 'imlek':
+      return 'Imlek';
+    case 'ramadan':
+      return 'Ramadan & Lebaran';
+    case 'independence':
+      return 'Kemerdekaan RI';
+    case 'sakura':
+      return 'Sakura';
+    default:
+      return '';
+  }
+}
+
 export const ACCENT_COLORS: Array<{ id: string; name: string; colorClass: string }> = [
   { id: 'rose', name: 'Rose', colorClass: 'bg-rose-500' },
   { id: 'pink', name: 'Pink', colorClass: 'bg-pink-400' },
@@ -207,6 +336,7 @@ export const DEFAULT_APPEARANCE_PREFS = {
   chartPalette: 'normal' as ChartPaletteId,
   reducedMotion: false,
   themeIconStyle: 'regular' as IconWeightId,
+  seasonalEffect: 'auto' as SeasonalEffectPrefId,
 };
 
 export function normalizeFontSize(raw: string | null | undefined): ThemeFontSizeId {

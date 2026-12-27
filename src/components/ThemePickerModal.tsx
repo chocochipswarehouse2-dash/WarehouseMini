@@ -10,6 +10,7 @@ import {
   type TableDensityId,
   type ChartPaletteId,
   type IconWeightId,
+  type SeasonalEffectPrefId,
 } from '../utils/appearancePreferences';
 
 export const DARK_MODE_VARIANTS = DARK_SURFACE_VARIANTS;
@@ -40,6 +41,8 @@ interface ThemePickerModalProps {
   setChartPalette?: (palette: ChartPaletteId) => void;
   reducedMotion?: boolean;
   setReducedMotion?: (reduced: boolean) => void;
+  seasonalEffect?: SeasonalEffectPrefId;
+  setSeasonalEffect?: (effect: SeasonalEffectPrefId) => void;
   onResetAppearance?: () => void;
 }
 
@@ -69,6 +72,8 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
   setChartPalette,
   reducedMotion = false,
   setReducedMotion,
+  seasonalEffect = 'auto',
+  setSeasonalEffect,
   onResetAppearance,
 }) => {
   useEffect(() => {
@@ -206,6 +211,8 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
             onSelectChartPalette={handleSelectChartPalette}
             reducedMotion={reducedMotion}
             onSelectReducedMotion={handleSelectReducedMotion}
+            seasonalEffect={seasonalEffect}
+            onSelectSeasonalEffect={setSeasonalEffect}
             themeIconStyle={themeIconStyle}
             onSelectIconStyle={handleSelectIconStyle}
             onResetDefaults={onResetAppearance}

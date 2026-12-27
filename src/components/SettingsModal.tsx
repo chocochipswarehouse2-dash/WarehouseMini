@@ -2,11 +2,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { CacheManagerPanel } from './common/CacheManagerPanel';
 import { AppearanceSettingsPanel } from './common/AppearanceSettingsPanel';
 import { MobileExpandingTabs, type ExpandingTabItem } from './common/MobileExpandingTabs';
-import type {
-  ThemePresetId,
-  ThemeModeId,
-  TableDensityId,
-  ChartPaletteId,
+import {
+  THEME_PRESETS,
+  inferThemePreset,
+  type ThemePresetId,
+  type ThemeModeId,
+  type TableDensityId,
+  type ChartPaletteId,
+  type SeasonalEffectPrefId,
 } from '../utils/appearancePreferences';
 import {
   X,
@@ -181,6 +184,8 @@ export interface SettingsModalProps {
   setChartPalette?: (palette: ChartPaletteId) => void;
   reducedMotion?: boolean;
   setReducedMotion?: (reduced: boolean) => void;
+  seasonalEffect?: SeasonalEffectPrefId;
+  setSeasonalEffect?: (effect: SeasonalEffectPrefId) => void;
   onResetAppearance?: () => void;
   mode?: 'modal' | 'page';
   initialTab?: SettingsTab;
@@ -234,6 +239,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   setChartPalette,
   reducedMotion = false,
   setReducedMotion,
+  seasonalEffect = 'auto',
+  setSeasonalEffect,
   onResetAppearance,
   mode = 'modal',
   initialTab,
@@ -1429,31 +1436,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {activeTab === 'theme' && (
             <div className="max-w-lg">
               <AppearanceSettingsPanel
-                themePreset={
-                  themePreset ||
-                  (themeColor === 'amber' || themeColor === 'orange'
-                    ? 'vintage'
-                    : themeColor === 'grey'
-                    ? 'monokrom'
-                    : themeColor === 'teal' || themeColor === 'emerald' || themeColor === 'cyan'
-                    ? 'ceria'
-                    : themeColor === 'indigo' || themeColor === 'blue' || themeColor === 'purple'
-                    ? 'warna'
-                    : 'modern')
-                }
+                themePreset={themePreset || inferThemePreset(null, themeColor, darkVariant)}
                 onSelectPreset={(presetId) => {
-                  const presetMap: Record<ThemePresetId, { color: string; darkVariant: string }> = {
-                    modern: { color: 'rose', darkVariant: 'soft' },
-                    vintage: { color: 'amber', darkVariant: 'warm' },
-                    monokrom: { color: 'grey', darkVariant: 'zinc' },
-                    ceria: { color: 'teal', darkVariant: 'sage' },
-                    warna: { color: 'indigo', darkVariant: 'dim' },
-                  };
-                  const target = presetMap[presetId];
+                  const def = THEME_PRESETS.find((p) => p.id === presetId);
                   if (setThemePreset) setThemePreset(presetId);
-                  if (target) {
-                    setThemeColor(target.color);
-                    setDarkVariant(target.darkVariant);
+                  if (def) {
+                    setThemeColor(def.color);
+                    setDarkVariant(def.darkVariant);
                   }
                 }}
                 themeMode={themeMode || (darkMode ? 'dark' : 'light')}
@@ -1499,6 +1488,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onSelectReducedMotion={(reduced) => {
                   if (setReducedMotion) setReducedMotion(reduced);
                 }}
+                seasonalEffect={seasonalEffect}
+                onSelectSeasonalEffect={setSeasonalEffect}
                 themeIconStyle={themeIconStyle}
                 onSelectIconStyle={(style) => {
                   document.documentElement.setAttribute('data-theme-icon', style);
