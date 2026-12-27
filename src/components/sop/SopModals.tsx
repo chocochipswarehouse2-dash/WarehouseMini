@@ -90,7 +90,7 @@ export const SopFieldMapModal: React.FC<{
   };
 
   return (
-    <div className="print:hidden fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
+    <div className="print:hidden fixed inset-0 z-[110] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden">
         <div className="shrink-0 px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3">
           <div>
@@ -154,7 +154,7 @@ export const SopGlobalSearchModal: React.FC<{
   if (!isOpen) return null;
 
   return (
-    <div className="print:hidden fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-start justify-center p-3 sm:p-6 pt-12 sm:pt-20">
+    <div className="print:hidden fixed inset-0 z-[110] bg-slate-950/60 backdrop-blur-xs flex items-start justify-center p-3 sm:p-6 pt-12 sm:pt-20">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl max-h-[80vh] flex flex-col overflow-hidden">
         <div className="shrink-0 p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2.5">
           <Search className="w-4 h-4 text-slate-400 shrink-0" />
@@ -273,7 +273,7 @@ export const SopDocMetaModal: React.FC<{
   if (!isOpen) return null;
 
   return (
-    <div className="print:hidden fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div className="print:hidden fixed inset-0 z-[110] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
         <div className="shrink-0 px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
           <h3 className="font-bold text-sm">
@@ -516,7 +516,7 @@ export const SopExportModal: React.FC<{
   };
 
   return (
-    <div className="print:hidden fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div className="print:hidden fixed inset-0 z-[110] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-xl overflow-hidden">
         <div className="px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
           <h3 className="font-bold text-sm">Export, Salin SOP &amp; Backup</h3>
@@ -575,7 +575,7 @@ export const SopExportModal: React.FC<{
                   className="px-3 py-2.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-600 text-rose-700 dark:text-rose-300 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset 9 Template</span>
+                  <span>Reset Template Awal</span>
                 </button>
               </>
             )}
@@ -631,7 +631,7 @@ export const SopReadStatusModal: React.FC<{
   const currentVerCount = moduleAcks.filter((r) => r.version === workflow.version).length;
 
   return (
-    <div className="print:hidden fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div className="print:hidden fixed inset-0 z-[110] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden">
         <div className="shrink-0 px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between gap-2">
           <div>

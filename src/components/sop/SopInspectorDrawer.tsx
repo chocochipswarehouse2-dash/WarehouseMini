@@ -34,7 +34,12 @@ import {
 } from '../../data/defaultSopWorkflows';
 import { uploadSopStepPhotoToGdrive } from '../../services/sopWorkflowService';
 import { MobileExpandingTabs, type ExpandingTabItem } from '../common/MobileExpandingTabs';
-import { SOP_ANIMATION_OPTIONS, SopAnimatedSvg, SopNodeVisual } from './SopFieldIllustrations';
+import {
+  SOP_ANIMATION_OPTIONS,
+  SOP_FASHION_ASSET_GALLERY,
+  SopAnimatedSvg,
+  SopNodeVisual,
+} from './SopFieldIllustrations';
 import { SopMultiPicPicker } from './SopMultiPicPicker';
 
 export interface SopInspectorDrawerProps {
@@ -826,22 +831,21 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                       </p>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-2">
-                        Pilih Ilustrasi Animasi (16 Preset)
+                    <div className="space-y-2">
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                        Galeri Aset Fashion Wanita (Siap Pakai)
                       </label>
                       <div className="grid grid-cols-2 gap-2">
-                        {SOP_ANIMATION_OPTIONS.map((opt) => {
-                          const active = !node.customImg && node.anim === opt.key;
+                        {SOP_FASHION_ASSET_GALLERY.map((asset) => {
+                          const active = node.customImg === asset.url;
                           return (
                             <button
-                              key={opt.key}
+                              key={asset.id}
                               type="button"
                               onClick={() =>
                                 onUpdateNode(node.id, (prev) => ({
                                   ...prev,
-                                  anim: opt.key,
-                                  customImg: '',
+                                  customImg: asset.url,
                                 }))
                               }
                               className={`rounded-xl border-2 p-1.5 text-left transition cursor-pointer ${
@@ -850,16 +854,73 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                                   : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-400'
                               }`}
                             >
-                              <div className="w-full h-14 rounded-lg bg-slate-900 overflow-hidden p-1">
-                                <SopAnimatedSvg animKey={opt.key} />
+                              <div className="w-full h-14 rounded-lg bg-[#FAF7F2] overflow-hidden">
+                                <img
+                                  src={asset.url}
+                                  alt={asset.label}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
+                                />
                               </div>
                               <div className="mt-1 text-[10px] font-bold text-slate-800 dark:text-slate-200 truncate text-center">
-                                {opt.label}
+                                {asset.label}
                               </div>
                             </button>
                           );
                         })}
                       </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                        Pilih Ilustrasi Animasi ({SOP_ANIMATION_OPTIONS.length} Preset)
+                      </label>
+                      {(
+                        [
+                          { id: 'qc_fashion', title: 'QC Fashion Wanita & Kerusakan' },
+                          { id: 'fabric', title: 'Penanganan Bahan Fashion' },
+                          { id: 'ops', title: 'Operasional Gudang' },
+                        ] as const
+                      ).map((group) => {
+                        const opts = SOP_ANIMATION_OPTIONS.filter((o) => o.category === group.id);
+                        return (
+                          <div key={group.id} className="space-y-1.5">
+                            <div className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400">
+                              {group.title}
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {opts.map((opt) => {
+                                const active = !node.customImg && node.anim === opt.key;
+                                return (
+                                  <button
+                                    key={opt.key}
+                                    type="button"
+                                    onClick={() =>
+                                      onUpdateNode(node.id, (prev) => ({
+                                        ...prev,
+                                        anim: opt.key,
+                                        customImg: '',
+                                      }))
+                                    }
+                                    className={`rounded-xl border-2 p-1.5 text-left transition cursor-pointer ${
+                                      active
+                                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-400'
+                                    }`}
+                                  >
+                                    <div className="w-full h-14 rounded-lg bg-slate-900 overflow-hidden p-1">
+                                      <SopAnimatedSvg animKey={opt.key} />
+                                    </div>
+                                    <div className="mt-1 text-[10px] font-bold text-slate-800 dark:text-slate-200 truncate text-center">
+                                      {opt.label}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </>
                 )}

@@ -39,6 +39,8 @@ export interface SopFlowchartCanvasProps {
   onQuickAddNext: (parentNodeId: string) => void;
   onAddStep: () => void;
   onAutoLayout: () => void;
+  externalFullscreen?: boolean;
+  onToggleExternalFullscreen?: () => void;
 }
 
 const MIN_ZOOM = 0.4;
@@ -57,6 +59,8 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
       onQuickAddNext,
       onAddStep,
       onAutoLayout,
+      externalFullscreen,
+      onToggleExternalFullscreen,
     },
     ref
   ) => {
@@ -66,7 +70,17 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
 
     const [zoom, setZoom] = useState(0.9);
     const [pan, setPan] = useState({ x: 24, y: 20 });
-    const [isFullscreen, setIsFullscreen] = useState(false);
+    const [internalFullscreen, setInternalFullscreen] = useState(false);
+
+    const isFullscreen =
+      typeof externalFullscreen === 'boolean' ? externalFullscreen : internalFullscreen;
+    const toggleFullscreen = useCallback(() => {
+      if (onToggleExternalFullscreen) {
+        onToggleExternalFullscreen();
+      } else {
+        setInternalFullscreen((v) => !v);
+      }
+    }, [onToggleExternalFullscreen]);
 
     const panStateRef = useRef<{
       active: boolean;
@@ -216,15 +230,15 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
       return () => window.clearTimeout(t);
     }, [workflow.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Exit fullscreen on Escape & re-center neatly on fullscreen toggle
+    // Exit internal fullscreen on Escape & re-center neatly on fullscreen toggle
     useEffect(() => {
-      if (!isFullscreen) return;
+      if (!internalFullscreen || onToggleExternalFullscreen) return;
       const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') setIsFullscreen(false);
+        if (e.key === 'Escape') setInternalFullscreen(false);
       };
       window.addEventListener('keydown', onKeyDown);
       return () => window.removeEventListener('keydown', onKeyDown);
-    }, [isFullscreen]);
+    }, [internalFullscreen, onToggleExternalFullscreen]);
 
     useEffect(() => {
       const t = window.setTimeout(initReadableView, 60);
@@ -478,7 +492,7 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
     return (
       <div
         className={`relative flex-1 flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 ${
-          isFullscreen
+          !onToggleExternalFullscreen && isFullscreen
             ? 'fixed inset-0 z-[85] rounded-none border-0'
             : 'min-h-[540px] rounded-2xl border border-slate-200 dark:border-slate-800'
         }`}
@@ -523,7 +537,7 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
 
           <button
             type="button"
-            onClick={() => setIsFullscreen((v) => !v)}
+            onClick={toggleFullscreen}
             title={isFullscreen ? 'Keluar Layar Penuh (Esc)' : 'Buka Layar Penuh'}
             className={`h-9 px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition ${glassPillClass}`}
           >

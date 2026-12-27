@@ -71,6 +71,7 @@ interface SopWorkflowsCacheMeta {
   source: 'supabase_b' | 'system_docs';
   isCloudSeeded: boolean;
   syncedAt: string;
+  archivedIds?: string[];
 }
 
 // Session-scoped missing-table cache (prevents repeated 404 requests)
@@ -240,6 +241,27 @@ function sortModules(list: SopWorkflowModule[]): SopWorkflowModule[] {
     if (oa !== ob) return oa - ob;
     return a.docCode.localeCompare(b.docCode);
   });
+}
+
+/**
+ * Menggabungkan template bawaan baru (mis. SOP-QC-01 Fashion Wanita) ke daftar cloud eksisting
+ * TANPA menimpa modul yang sudah diedit pengguna dan TANPA membangkitkan kembali modul yang sengaja di-archive.
+ */
+function mergeMissingBuiltInDefaults(
+  activeList: SopWorkflowModule[],
+  knownOrArchivedIds: Set<string>
+): SopWorkflowModule[] {
+  const existingIds = new Set(activeList.map((w) => w.id));
+  const defaults = cloneDefaultSopWorkflows();
+  let added = false;
+  const merged = [...activeList];
+  for (const def of defaults) {
+    if (!existingIds.has(def.id) && !knownOrArchivedIds.has(def.id)) {
+      merged.push(def);
+      added = true;
+    }
+  }
+  return added ? sortModules(merged) : activeList;
 }
 
 // =========================================================================
@@ -485,9 +507,12 @@ export async function fetchSopWorkflows(
             wm.totalCount === localMeta.totalCount &&
             wm.latestMarker === localMeta.watermark
           ) {
+            const knownArchived = new Set(localMeta.archivedIds || []);
+            const withDefaults = mergeMissingBuiltInDefaults(localWfs, knownArchived);
+            memWorkflows = withDefaults;
             memWorkflowsFetchedAt = Date.now();
             return {
-              workflows: localWfs,
+              workflows: withDefaults,
               source: 'cache',
               isCloudSeeded: localMeta.isCloudSeeded,
               lastSyncedAt: localMeta.syncedAt,
@@ -513,12 +538,21 @@ export async function fetchSopWorkflows(
               `updated_at=gte.${encodeURIComponent(localMeta.watermark)}&select=id,doc_code,title,version,phase,owner,effective_date,scope,category,is_recommended_gap,sort_order,nodes,revision_logs,is_archived,updated_by,updated_at,created_at&order=updated_at.asc&limit=50`
             );
             const map = new Map(localWfs.map((w) => [w.id, w]));
+            const archivedSet = new Set(localMeta.archivedIds || []);
             for (const row of deltaRows || []) {
               const mod = mapDbRowToModule(row);
-              if (mod.isArchived) map.delete(mod.id);
-              else map.set(mod.id, mod);
+              if (mod.isArchived) {
+                map.delete(mod.id);
+                archivedSet.add(mod.id);
+              } else {
+                map.set(mod.id, mod);
+                archivedSet.delete(mod.id);
+              }
             }
-            const merged = sortModules(Array.from(map.values()));
+            const merged = mergeMissingBuiltInDefaults(
+              sortModules(Array.from(map.values())),
+              archivedSet
+            );
             const syncedAt = new Date().toISOString();
             const newMeta: SopWorkflowsCacheMeta = {
               watermark: wm.latestMarker,
@@ -526,6 +560,7 @@ export async function fetchSopWorkflows(
               source: 'supabase_b',
               isCloudSeeded: merged.length > 0,
               syncedAt,
+              archivedIds: Array.from(archivedSet),
             };
             await persistWorkflowsLocal(merged, newMeta);
             return {
@@ -536,12 +571,12 @@ export async function fetchSopWorkflows(
             };
           }
 
-          // Full fetch (table is small: ~9-25 SOP modules)
+          // Full fetch (table is small: ~10-25 SOP modules; include archived IDs in single pass)
           const rows = await fulfilmentSupabaseFetch<any[]>(
             TABLE_WORKFLOWS,
             'GET',
             null,
-            'is_archived=eq.false&select=id,doc_code,title,version,phase,owner,effective_date,scope,category,is_recommended_gap,sort_order,nodes,revision_logs,is_archived,updated_by,updated_at,created_at&order=sort_order.asc&limit=100'
+            'select=id,doc_code,title,version,phase,owner,effective_date,scope,category,is_recommended_gap,sort_order,nodes,revision_logs,is_archived,updated_by,updated_at,created_at&order=sort_order.asc&limit=100'
           );
 
           if (!Array.isArray(rows) || rows.length === 0) {
@@ -554,6 +589,7 @@ export async function fetchSopWorkflows(
               source: 'supabase_b',
               isCloudSeeded: false,
               syncedAt,
+              archivedIds: [],
             };
             memWorkflowsFetchedAt = Date.now();
             return {
@@ -564,18 +600,22 @@ export async function fetchSopWorkflows(
             };
           }
 
-          const loaded = sortModules(rows.map(mapDbRowToModule));
+          const allMapped = rows.map(mapDbRowToModule);
+          const archivedIds = allMapped.filter((w) => w.isArchived).map((w) => w.id);
+          const activeOnly = sortModules(allMapped.filter((w) => !w.isArchived));
+          const loaded = mergeMissingBuiltInDefaults(activeOnly, new Set(archivedIds));
           let maxWm = wm?.latestMarker || '';
-          for (const w of loaded) {
+          for (const w of allMapped) {
             if (w.updatedAt && (!maxWm || w.updatedAt > maxWm)) maxWm = w.updatedAt;
           }
           const syncedAt = new Date().toISOString();
           const newMeta: SopWorkflowsCacheMeta = {
             watermark: maxWm,
-            totalCount: wm && wm.totalCount >= 0 ? wm.totalCount : loaded.length,
+            totalCount: wm && wm.totalCount >= 0 ? wm.totalCount : allMapped.length,
             source: 'supabase_b',
             isCloudSeeded: true,
             syncedAt,
+            archivedIds,
           };
           await persistWorkflowsLocal(loaded, newMeta);
           return {
@@ -597,9 +637,11 @@ export async function fetchSopWorkflows(
       if (!forceRefresh && localMeta?.source === 'system_docs' && localMeta.watermark && localWfs?.length) {
         const remoteWm = await fetchSystemDocWatermark(DOC_WORKFLOWS);
         if (remoteWm && remoteWm === localMeta.watermark) {
+          const withDefaults = mergeMissingBuiltInDefaults(localWfs, new Set(localMeta.archivedIds || []));
+          memWorkflows = withDefaults;
           memWorkflowsFetchedAt = Date.now();
           return {
-            workflows: localWfs,
+            workflows: withDefaults,
             source: 'cache',
             isCloudSeeded: localMeta.isCloudSeeded,
             lastSyncedAt: localMeta.syncedAt,
@@ -612,14 +654,20 @@ export async function fetchSopWorkflows(
         const parsed = JSON.parse(docs[0].content);
         const rawList = Array.isArray(parsed?.workflows) ? parsed.workflows : [];
         if (rawList.length > 0) {
-          const loaded = sortModules(rawList.map(mapDbRowToModule).filter((w) => !w.isArchived));
+          const allMapped = rawList.map(mapDbRowToModule);
+          const archivedIds = allMapped.filter((w) => w.isArchived).map((w) => w.id);
+          const loaded = mergeMissingBuiltInDefaults(
+            sortModules(allMapped.filter((w) => !w.isArchived)),
+            new Set(archivedIds)
+          );
           const syncedAt = new Date().toISOString();
           const newMeta: SopWorkflowsCacheMeta = {
             watermark: docs[0].updated_at || syncedAt,
-            totalCount: loaded.length,
+            totalCount: allMapped.length,
             source: 'system_docs',
             isCloudSeeded: true,
             syncedAt,
+            archivedIds,
           };
           await persistWorkflowsLocal(loaded, newMeta);
           return {
@@ -758,12 +806,14 @@ export async function saveSopWorkflowModules(
   }
 
   const finalList = enrichedAll.filter((w) => !archivedSet.has(w.id));
+  const mergedArchivedIds = Array.from(new Set([...(memWorkflowsMeta?.archivedIds || []), ...archivedSet]));
   const newMeta: SopWorkflowsCacheMeta = {
     watermark: nowIso,
-    totalCount: finalList.length + archivedSet.size,
+    totalCount: finalList.length + mergedArchivedIds.length,
     source: savedSource,
     isCloudSeeded: true,
     syncedAt: nowIso,
+    archivedIds: mergedArchivedIds,
   };
   await persistWorkflowsLocal(finalList, newMeta);
 
@@ -784,7 +834,7 @@ export async function seedDefaultSopWorkflowsToCloud(
     defaults.map((w) => w.id),
     [],
     session,
-    'Reset & sinkron 9 template awal SOP'
+    `Reset & sinkron ${defaults.length} template awal SOP`
   );
 }
 

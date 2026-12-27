@@ -10,6 +10,8 @@ import {
   Loader2,
   Lock,
   Map as MapIcon,
+  Maximize,
+  Minimize,
   MoreHorizontal,
   Play,
   Plus,
@@ -19,6 +21,7 @@ import {
   Save,
   Search,
   ShieldCheck,
+  Sparkles,
   Square,
   Users,
   Workflow,
@@ -65,6 +68,7 @@ import {
   SopReadStatusModal,
 } from './SopModals';
 import { SopAccessSettingsPanel } from './SopAccessSettingsPanel';
+import { SopQcFashionGuideModal } from './SopQcFashionGuideModal';
 
 type SopViewMode = 'flow' | 'timeline' | 'doc';
 
@@ -124,6 +128,8 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isReadStatusOpen, setIsReadStatusOpen] = useState(false);
   const [isAccessModalOpen, setIsAccessModalOpen] = useState(false);
+  const [isQcGuideOpen, setIsQcGuideOpen] = useState(false);
+  const [isWorkspaceFullscreen, setIsWorkspaceFullscreen] = useState(false);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const canvasRef = useRef<SopFlowchartCanvasHandle | null>(null);
@@ -134,6 +140,67 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
     message: string;
     onConfirm: () => void;
   }>({ open: false, title: '', message: '', onConfirm: () => {} });
+
+  const toggleWorkspaceFullscreen = useCallback(() => {
+    setIsWorkspaceFullscreen((prev) => {
+      const next = !prev;
+      try {
+        if (next) {
+          if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(() => {});
+          }
+        } else if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement && isWorkspaceFullscreen) {
+        setIsWorkspaceFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [isWorkspaceFullscreen]);
+
+  useEffect(() => {
+    if (!isWorkspaceFullscreen) return;
+    const anyModalOpen =
+      isFieldMapOpen ||
+      isSearchOpen ||
+      metaModal.open ||
+      isExportOpen ||
+      isReadStatusOpen ||
+      isAccessModalOpen ||
+      isQcGuideOpen ||
+      confirmDialog.open;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !anyModalOpen) {
+        setIsWorkspaceFullscreen(false);
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            document.exitFullscreen().catch(() => {});
+          }
+        } catch {}
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isWorkspaceFullscreen,
+    isFieldMapOpen,
+    isSearchOpen,
+    metaModal.open,
+    isExportOpen,
+    isReadStatusOpen,
+    isAccessModalOpen,
+    isQcGuideOpen,
+    confirmDialog.open,
+  ]);
 
   // Snapshot for cancel/discard
   const cloudSnapshotRef = useRef<SopWorkflowModule[]>([]);
@@ -570,8 +637,8 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
     if (!canEdit) return;
     setConfirmDialog({
       open: true,
-      title: 'Reset ke 9 Template Awal?',
-      message: 'Semua modul akan dikembalikan ke 9 template standar lapangan Chocochips WMS dan disimpan ke cloud.',
+      title: 'Reset ke Template Awal?',
+      message: 'Semua modul akan dikembalikan ke template standar lapangan Chocochips WMS (termasuk SOP QC Fashion Wanita) dan disimpan ke cloud.',
       onConfirm: async () => {
         setSaving(true);
         try {
@@ -585,7 +652,7 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           setLastSyncedAt(res.lastSyncedAt);
           setActiveWorkflowId(res.workflows[0].id);
           setSelectedNodeId(res.workflows[0].nodes?.[0]?.id || null);
-          onShowToast('9 template awal SOP berhasil dipulihkan', 'success');
+          onShowToast(`${res.workflows.length} template awal SOP berhasil dipulihkan`, 'success');
         } catch (err: any) {
           onShowToast(err?.message || 'Gagal mereset template SOP', 'error');
         } finally {
@@ -682,7 +749,13 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
   }
 
   return (
-    <div className="w-full max-w-full px-2 sm:px-3 lg:px-4 pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-3 space-y-2">
+    <div
+      className={
+        isWorkspaceFullscreen
+          ? 'fixed inset-0 z-[90] w-screen h-screen bg-slate-50 dark:bg-slate-950 flex flex-col overflow-hidden px-2.5 sm:px-4 py-2 sm:py-3 gap-2 print:static print:w-auto print:h-auto print:overflow-visible print:bg-white'
+          : 'w-full max-w-full px-2 sm:px-3 lg:px-4 pb-[calc(84px+env(safe-area-inset-bottom))] lg:pb-3 space-y-2'
+      }
+    >
       {/* Hidden Print-Only Copy so Cetak PDF works cleanly from any tab */}
       {activeWorkflow && <SopDocumentView workflow={activeWorkflow} printOnly />}
 
@@ -733,6 +806,16 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <button
             type="button"
+            onClick={toggleWorkspaceFullscreen}
+            title={isWorkspaceFullscreen ? 'Keluar Layar Penuh (Esc)' : 'Buka Mode Layar Penuh'}
+            className="h-9 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            {isWorkspaceFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{isWorkspaceFullscreen ? 'Keluar Penuh' : 'Layar Penuh'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleToggleSimulation}
             className="h-9 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
@@ -779,6 +862,17 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
             title="Aksi SOP"
           >
             <div className="p-1.5 space-y-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMoreOpen(false);
+                  setIsQcGuideOpen(true);
+                }}
+                className="w-full px-3 py-2.5 sm:py-2 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 font-semibold cursor-pointer"
+              >
+                <Sparkles className="w-4 h-4 text-amber-500" />
+                <span>Panduan QC Fashion Wanita</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -929,6 +1023,15 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
 
           <button
             type="button"
+            onClick={() => setIsQcGuideOpen(true)}
+            className="h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-pink-500" />
+            <span className="hidden sm:inline">Panduan QC</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsSearchOpen(true)}
             title="Cari di semua SOP"
             className="h-9 px-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -971,9 +1074,17 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           <span>Memuat modul SOP...</span>
         </div>
       ) : activeWorkflow ? (
-        <div className="print:hidden flex flex-col lg:flex-row gap-2.5 min-h-0">
+        <div
+          className={`print:hidden flex flex-col lg:flex-row gap-2.5 min-h-0 ${
+            isWorkspaceFullscreen ? 'flex-1 overflow-hidden' : ''
+          }`}
+        >
           {viewMode === 'flow' && (
-            <div className="flex-1 min-w-0 flex flex-col min-h-[72vh] lg:h-[calc(100vh-152px)]">
+            <div
+              className={`flex-1 min-w-0 flex flex-col min-h-0 ${
+                isWorkspaceFullscreen ? 'h-full' : 'min-h-[72vh] lg:h-[calc(100vh-152px)]'
+              }`}
+            >
               <SopFlowchartCanvas
                 ref={canvasRef}
                 workflow={activeWorkflow}
@@ -981,6 +1092,8 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
                 simActiveNodeId={simActiveNodeId}
                 canEdit={canEdit}
                 highlightNodeIds={highlightNodeIds}
+                externalFullscreen={isWorkspaceFullscreen}
+                onToggleExternalFullscreen={toggleWorkspaceFullscreen}
                 onSelectNode={(nid, openInsp) => {
                   setSelectedNodeId(nid);
                   if (openInsp) setInspectorOpen(true);
@@ -994,7 +1107,11 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           )}
 
           {viewMode === 'timeline' && (
-            <div className="flex-1 min-w-0">
+            <div
+              className={`flex-1 min-w-0 ${
+                isWorkspaceFullscreen ? 'h-full overflow-y-auto pr-1 pb-6' : ''
+              }`}
+            >
               <SopStepTimelineView
                 workflow={activeWorkflow}
                 selectedNodeId={selectedNodeId}
@@ -1013,7 +1130,11 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           )}
 
           {viewMode === 'doc' && (
-            <div className="flex-1 min-w-0">
+            <div
+              className={`flex-1 min-w-0 ${
+                isWorkspaceFullscreen ? 'h-full overflow-y-auto pr-1 pb-6' : ''
+              }`}
+            >
               <SopDocumentView
                 workflow={activeWorkflow}
                 myAckForCurrentVersion={myAckForCurrentVersion}
@@ -1024,7 +1145,11 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           )}
 
           {inspectorOpen && viewMode !== 'doc' && (
-            <div className="lg:h-[calc(100vh-152px)] lg:flex lg:flex-col shrink-0">
+            <div
+              className={`${
+                isWorkspaceFullscreen ? 'lg:h-full' : 'lg:h-[calc(100vh-152px)]'
+              } lg:flex lg:flex-col shrink-0`}
+            >
               <SopInspectorDrawer
                 isOpen={inspectorOpen}
                 onClose={() => setInspectorOpen(false)}
@@ -1049,7 +1174,13 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
 
       {/* Simulation Floating Banner (Bottom Dock Safe Zone) */}
       {simRunning && simActiveNode && (
-        <div className="print:hidden fixed bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-4 left-1/2 -translate-x-1/2 z-[45] w-[94%] max-w-2xl rounded-2xl bg-slate-950/95 text-white border border-amber-500/40 shadow-2xl p-3.5">
+        <div
+          className={`print:hidden fixed ${
+            isWorkspaceFullscreen
+              ? 'bottom-4'
+              : 'bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-4'
+          } left-1/2 -translate-x-1/2 z-[95] w-[94%] max-w-2xl rounded-2xl bg-slate-950/95 text-white border border-amber-500/40 shadow-2xl p-3.5`}
+        >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap mb-1">
@@ -1148,7 +1279,7 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
       )}
 
       {isAccessModalOpen && canEdit && (
-        <div className="print:hidden fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
+        <div className="print:hidden fixed inset-0 z-[110] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6">
           <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-3.5 bg-slate-900 text-white flex items-center justify-between">
               <h3 className="font-bold text-sm flex items-center gap-2">
@@ -1174,6 +1305,13 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
           </div>
         </div>
       )}
+
+      <SopQcFashionGuideModal
+        isOpen={isQcGuideOpen}
+        onClose={() => setIsQcGuideOpen(false)}
+        activeWorkflowId={activeWorkflowId}
+        onOpenQcWorkflow={() => handleSelectWorkflow('wf-qc-fashion-wanita')}
+      />
 
       <SopConfirmDialog
         isOpen={confirmDialog.open}

@@ -1011,6 +1011,16 @@ html.dark .sop-canvas-grid {
   25%, 75% { opacity: 1; }
   100% { transform: translateX(18px); opacity: 0; }
 }
+@keyframes sopStampPress {
+  0%, 100% { transform: scale(1) translateY(0); }
+  40% { transform: scale(1.08) translateY(-6px); }
+  60% { transform: scale(0.95) translateY(2px); }
+}
+@keyframes sopSteamRise {
+  0% { transform: translateY(4px) scale(0.9); opacity: 0; }
+  35% { opacity: 0.75; }
+  100% { transform: translateY(-10px) scale(1.15); opacity: 0; }
+}
 
 .sop-edge-animated {
   stroke-dasharray: 8 6;
@@ -1027,6 +1037,8 @@ html.dark .sop-canvas-grid {
 .sop-anim-rec { animation: sopBlinkRec 1.1s ease-in-out infinite; }
 .sop-anim-pulse { animation: sopPulseRing 2s ease-in-out infinite; transform-origin: center; }
 .sop-anim-packet { animation: sopSlidePacket 2.2s linear infinite; }
+.sop-anim-stamp { animation: sopStampPress 2.1s ease-in-out infinite; transform-origin: center; }
+.sop-anim-steam { animation: sopSteamRise 2.2s ease-out infinite; transform-origin: center; }
 
 @media (prefers-reduced-motion: reduce) {
   .sop-edge-animated,
@@ -1036,7 +1048,9 @@ html.dark .sop-canvas-grid {
   .sop-anim-drive,
   .sop-anim-rec,
   .sop-anim-pulse,
-  .sop-anim-packet {
+  .sop-anim-packet,
+  .sop-anim-stamp,
+  .sop-anim-steam {
     animation: none !important;
   }
 }
@@ -1048,7 +1062,9 @@ html[data-reduced-motion="true"] .sop-anim-float,
 html[data-reduced-motion="true"] .sop-anim-drive,
 html[data-reduced-motion="true"] .sop-anim-rec,
 html[data-reduced-motion="true"] .sop-anim-pulse,
-html[data-reduced-motion="true"] .sop-anim-packet {
+html[data-reduced-motion="true"] .sop-anim-packet,
+html[data-reduced-motion="true"] .sop-anim-stamp,
+html[data-reduced-motion="true"] .sop-anim-steam {
   animation: none !important;
 }
 
