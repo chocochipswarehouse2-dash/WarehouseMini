@@ -45,6 +45,8 @@ import {
   cloneDefaultSopWorkflows,
   computeSopSimOrder,
   ensureSopSteps,
+  formatSopPics,
+  parseSopPics,
   sanitizeWorkflowNoBase64,
 } from '../../data/defaultSopWorkflows';
 import { MobileExpandingTabs, type ExpandingTabItem } from '../common/MobileExpandingTabs';
@@ -202,12 +204,36 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
     [activeWorkflow, selectedNodeId]
   );
 
+  const availablePicFilterOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const push = (p: string) => {
+      const clean = p.trim();
+      const key = clean.toLowerCase();
+      if (clean && !seen.has(key)) {
+        seen.add(key);
+        out.push(clean);
+      }
+    };
+    SOP_PIC_OPTIONS.forEach(push);
+    for (const n of activeWorkflow?.nodes || []) {
+      parseSopPics(n.pic, n.pics).forEach(push);
+      ensureSopSteps(n).forEach((s) => parseSopPics(s.pic, s.pics).forEach(push));
+    }
+    return out;
+  }, [activeWorkflow]);
+
   const highlightNodeIds = useMemo(() => {
     if (picFilter === 'ALL' || !activeWorkflow) return null;
+    const target = picFilter.toLowerCase();
     const set = new Set<string>();
     for (const n of activeWorkflow.nodes || []) {
       const steps = ensureSopSteps(n);
-      if (n.pic === picFilter || steps.some((s) => s.pic === picFilter)) {
+      const nodeHas = parseSopPics(n.pic, n.pics).some((p) => p.toLowerCase() === target);
+      const stepHas = steps.some((s) =>
+        parseSopPics(s.pic, s.pics).some((p) => p.toLowerCase() === target)
+      );
+      if (nodeHas || stepHas) {
         set.add(n.id);
       }
     }
@@ -296,6 +322,10 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
       const prefix = (activeWorkflow.docCode.split('-')[1] || 'STP').toUpperCase();
       const newId = `n_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
 
+      const inheritedPics = parent ? parseSopPics(parent.pic, parent.pics) : ['Admin WH'];
+      const finalPics = inheritedPics.length > 0 ? inheritedPics : ['Admin WH'];
+      const finalPicStr = formatSopPics(finalPics);
+
       const newNode: SopWorkflowNode = {
         id: newId,
         code: `${prefix}-${String(nextNum).padStart(2, '0')}`,
@@ -303,14 +333,15 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
         x: parent ? parent.x + 350 : 60 + ((nextNum - 1) % 3) * 350,
         y: parent ? parent.y + (parent.next || []).length * 305 : 60,
         title: `Langkah Lapangan Baru ${nextNum}`,
-        pic: parent ? parent.pic : 'Admin WH',
+        pic: finalPicStr,
+        pics: finalPics,
         sla: 'Max 30 Menit',
         zone: parent ? parent.zone : 'Zona Alokasi & Distribusi',
         tools: ['Checklist Lapangan'],
         anim: 'qc-inspect',
         customImg: '',
         desc: 'Tulis ringkasan prosedur kerja lapangan untuk langkah ini.',
-        checklist: [`Lakukan pengecekan fisik & verifikasi dokumen [PIC: ${parent ? parent.pic : 'Admin WH'}]`],
+        checklist: [`Lakukan pengecekan fisik & verifikasi dokumen [PIC: ${finalPicStr}]`],
         risk: 'Pastikan tidak ada barang tercampur antar zona.',
         next: [],
       };
@@ -914,7 +945,7 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
               className="h-9 max-w-[180px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 truncate"
             >
               <option value="ALL">Semua PIC</option>
-              {SOP_PIC_OPTIONS.map((p) => (
+              {availablePicFilterOptions.map((p) => (
                 <option key={p} value={p}>{p}</option>
               ))}
             </select>

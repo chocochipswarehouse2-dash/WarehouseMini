@@ -11,6 +11,7 @@ export interface SopGuideStep {
   id: string;
   text: string;
   pic: string;
+  pics?: string[];
 }
 
 export interface SopEdgeConnection {
@@ -26,6 +27,7 @@ export interface SopWorkflowNode {
   y: number;
   title: string;
   pic: string;
+  pics?: string[];
   sla: string;
   zone: string;
   tools: string[];
@@ -204,9 +206,33 @@ export function inferSopStepPic(text: string, fallbackPic?: string): string {
   return fallbackPic || 'Admin WH';
 }
 
+export function parseSopPics(pic?: string, pics?: string[]): string[] {
+  const source =
+    Array.isArray(pics) && pics.length > 0
+      ? pics
+      : String(pic || '')
+          .split(',')
+          .map((x) => x.trim());
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of source) {
+    const clean = String(item || '').trim();
+    const key = clean.toLowerCase();
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+export function formatSopPics(pics: string[]): string {
+  return parseSopPics(undefined, pics).join(', ');
+}
+
 export function formatSopChecklistLine(step: SopGuideStep): string {
   const cleanText = String(step.text || '').trim();
-  const cleanPic = String(step.pic || '').trim();
+  const cleanPic = formatSopPics(parseSopPics(step.pic, step.pics));
   if (!cleanText && !cleanPic) return '';
   return cleanPic ? `${cleanText} [PIC: ${cleanPic}]` : cleanText;
 }
@@ -216,16 +242,20 @@ export function parseSopChecklistLine(line: string, fallbackPic: string, idx: nu
   const match = raw.match(/^(.*?)\s*\[PIC:\s*([^\]]+)\]\s*$/i);
   const stableId = `sop_${nodeId || 'n'}_${idx}`;
   if (match) {
+    const parsedPics = parseSopPics(match[2]);
     return {
       id: stableId,
       text: match[1].trim(),
-      pic: match[2].trim(),
+      pic: formatSopPics(parsedPics),
+      pics: parsedPics,
     };
   }
+  const inferred = parseSopPics(inferSopStepPic(raw, fallbackPic));
   return {
     id: stableId,
     text: raw,
-    pic: inferSopStepPic(raw, fallbackPic),
+    pic: formatSopPics(inferred),
+    pics: inferred,
   };
 }
 
@@ -359,12 +389,14 @@ export function buildSopMarkdown(wf: SopWorkflowModule): string {
   ];
   (wf.nodes || []).forEach((n, idx) => {
     const steps = ensureSopSteps(n);
+    const nodePicStr = formatSopPics(parseSopPics(n.pic, n.pics)) || '-';
     lines.push(`## ${idx + 1}. [${n.code}] ${n.title}`);
-    lines.push(`- **Zona Fisik:** ${n.zone || '-'} | **PIC Utama:** ${n.pic || '-'} | **SLA:** ${n.sla || '-'}`);
+    lines.push(`- **Zona Fisik:** ${n.zone || '-'} | **PIC Utama:** ${nodePicStr} | **SLA:** ${n.sla || '-'}`);
     lines.push(`- **Ringkasan:** ${n.desc}`);
     lines.push(`- **Urutan Panduan SOP:**`);
     steps.forEach((s, si) => {
-      lines.push(`  ${si + 1}. ${s.text} *(PIC: ${s.pic || '-'})*`);
+      const stepPicStr = formatSopPics(parseSopPics(s.pic, s.pics)) || '-';
+      lines.push(`  ${si + 1}. ${s.text} *(PIC: ${stepPicStr})*`);
     });
     if (n.risk) lines.push(`- **Risiko/Larangan:** ${n.risk}`);
     lines.push('');
@@ -393,14 +425,15 @@ export function searchAllSopWorkflows(workflows: SopWorkflowModule[], query: str
   for (const wf of workflows) {
     for (const node of wf.nodes || []) {
       const steps = ensureSopSteps(node);
-      const stepTexts = steps.map((s) => `${s.text} ${s.pic}`).join(' ');
+      const nodePicStr = formatSopPics(parseSopPics(node.pic, node.pics));
+      const stepTexts = steps.map((s) => `${s.text} ${formatSopPics(parseSopPics(s.pic, s.pics))}`).join(' ');
       const haystack = [
         wf.docCode,
         wf.title,
         wf.owner,
         node.code,
         node.title,
-        node.pic,
+        nodePicStr,
         node.zone,
         node.sla,
         node.desc,
@@ -412,11 +445,12 @@ export function searchAllSopWorkflows(workflows: SopWorkflowModule[], query: str
         .toLowerCase();
 
       if (tokens.every((tk) => haystack.includes(tk))) {
-        const matchedStep = steps.find((s) =>
-          tokens.some((tk) => `${s.text} ${s.pic}`.toLowerCase().includes(tk))
-        );
+        const matchedStep = steps.find((s) => {
+          const sPic = formatSopPics(parseSopPics(s.pic, s.pics));
+          return tokens.some((tk) => `${s.text} ${sPic}`.toLowerCase().includes(tk));
+        });
         const snippet = matchedStep
-          ? `${matchedStep.text} (${matchedStep.pic})`
+          ? `${matchedStep.text} (${formatSopPics(parseSopPics(matchedStep.pic, matchedStep.pics)) || '-'})`
           : node.desc.slice(0, 110);
         results.push({
           workflowId: wf.id,
@@ -425,7 +459,7 @@ export function searchAllSopWorkflows(workflows: SopWorkflowModule[], query: str
           nodeId: node.id,
           nodeCode: node.code,
           nodeTitle: node.title,
-          pic: node.pic,
+          pic: nodePicStr,
           zone: node.zone,
           matchSnippet: snippet,
         });

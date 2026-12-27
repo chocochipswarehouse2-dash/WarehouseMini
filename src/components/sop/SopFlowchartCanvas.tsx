@@ -17,7 +17,9 @@ import {
   SopWorkflowModule,
   SopWorkflowNode,
   ensureSopSteps,
+  formatSopPics,
   getSopNodeTypeMeta,
+  parseSopPics,
 } from '../../data/defaultSopWorkflows';
 import { SopNodeVisual } from './SopFieldIllustrations';
 
@@ -622,7 +624,12 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
                 const isSimActive = node.id === simActiveNodeId;
                 const isDimmed = highlightNodeIds !== null && !highlightNodeIds.has(node.id);
                 const sopSteps = ensureSopSteps(node);
-                const uniquePics = new Set(sopSteps.map((s) => s.pic).filter(Boolean)).size;
+                const nodePics = parseSopPics(node.pic, node.pics);
+                const allPicSet = new Set<string>(nodePics);
+                sopSteps.forEach((s) => parseSopPics(s.pic, s.pics).forEach((p) => allPicSet.add(p)));
+                const extraPicCount = Math.max(0, allPicSet.size - 1);
+                const primaryPicLabel = nodePics[0] || Array.from(allPicSet)[0] || '-';
+                const fullPicTitle = formatSopPics(Array.from(allPicSet)) || '-';
 
                 const cardStateClass = isSimActive
                   ? 'sop-sim-active'
@@ -700,11 +707,11 @@ export const SopFlowchartCanvas = React.forwardRef<SopFlowchartCanvasHandle, Sop
                       </h3>
 
                       <div className="space-y-1 mb-2">
-                        <div className="flex items-center gap-1.5 text-[10px] text-slate-700 dark:text-slate-300 font-semibold truncate">
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-700 dark:text-slate-300 font-semibold truncate" title={fullPicTitle}>
                           <User className="w-3 h-3 text-slate-400 shrink-0" />
                           <span className="truncate">
-                            {node.pic || '-'}
-                            {uniquePics > 1 ? ` (+${uniquePics - 1} PIC)` : ''}
+                            {primaryPicLabel}
+                            {extraPicCount > 0 ? ` (+${extraPicCount} PIC)` : ''}
                           </span>
                         </div>
                         {node.zone && (

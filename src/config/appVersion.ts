@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.14.0",
-  "versionCode": 41400,
+  "version": "v4.14.1",
+  "versionCode": 41401,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41400-1511",
-  "releaseTitle": "WMS v4.14.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41401-1512",
+  "releaseTitle": "WMS v4.14.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Upgrade Internal Request: Adopsi Tampilan Tabel 11 Kolom & Mesin Batch Picking, Label A6, Hambatan Picking, Tarik Store, Packing/Handover Universal & Semua Pesanan (Fase 2)"
+    "Dukungan Multi-Select PIC (Multiple Choice + PIC kustom) pada Urutan Panduan SOP dan PIC Utama Area, kompatibel Desktop & Mobile"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.14.0",
+    "versionCode": 41400,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41400-1511",
+    "releaseTitle": "WMS v4.14.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Upgrade Internal Request: Adopsi Tampilan Tabel 11 Kolom & Mesin Batch Picking, Label A6, Hambatan Picking, Tarik Store, Packing/Handover Universal & Semua Pesanan (Fase 2)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.13.1",
     "versionCode": 41301,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.9.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Hotfix crash blank screen (TDZ circular chunk wms-store-chat vs wms-services pada InternalRequestTab CATEGORY_MAP) dan pencatatan memori crash permanen"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.9.0",
-    "versionCode": 40900,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v40900-2148",
-    "releaseTitle": "WMS v4.9.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tab Internal Request (Endorsement/KOL/Hamper/Event) di Pesanan Saya berbasis Supabase B, role Marketing kolaboratif tanpa indikator stok, input multi-penerima manual & Excel, cek stok ATP khusus Warehouse, SJ mutasi DealPOS batch/terpisah, dan notifikasi barang retur"
     ],
     "minSupportedVersion": "v2.0.0"
   }

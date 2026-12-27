@@ -15,7 +15,9 @@ import {
   SopWorkflowModule,
   computeSopSimOrder,
   ensureSopSteps,
+  formatSopPics,
   getSopNodeTypeMeta,
+  parseSopPics,
 } from '../../data/defaultSopWorkflows';
 import { SopNodeVisual } from './SopFieldIllustrations';
 
@@ -181,7 +183,7 @@ export const SopStepTimelineView: React.FC<SopStepTimelineViewProps> = ({
                   <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
                     <div className="flex items-start gap-1.5">
                       <User className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                      <span><strong>PIC:</strong> {node.pic || '-'}</span>
+                      <span><strong>PIC:</strong> {formatSopPics(parseSopPics(node.pic, node.pics)) || '-'}</span>
                     </div>
                     <div className="flex items-start gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-sky-500 shrink-0 mt-0.5" />
@@ -246,10 +248,20 @@ export const SopStepTimelineView: React.FC<SopStepTimelineViewProps> = ({
                                 <span className="font-mono font-bold text-slate-400 mr-1">{sIdx + 1}.</span>
                                 {s.text}
                               </div>
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
-                                <User className="w-2.5 h-2.5" />
-                                {s.pic || node.pic || '-'}
-                              </span>
+                              <div className="flex flex-wrap gap-1">
+                                {(parseSopPics(s.pic, s.pics).length > 0
+                                  ? parseSopPics(s.pic, s.pics)
+                                  : parseSopPics(node.pic, node.pics)
+                                ).map((p) => (
+                                  <span
+                                    key={p}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60"
+                                  >
+                                    <User className="w-2.5 h-2.5" />
+                                    {p}
+                                  </span>
+                                ))}
+                              </div>
                             </div>
                           </label>
                         );

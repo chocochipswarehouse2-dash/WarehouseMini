@@ -1,11 +1,11 @@
 {
-  "version": "v4.14.0",
-  "versionCode": 41400,
+  "version": "v4.14.1",
+  "versionCode": 41401,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41400-1511",
-  "releaseTitle": "WMS v4.14.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41401-1512",
+  "releaseTitle": "WMS v4.14.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Upgrade Internal Request: Adopsi Tampilan Tabel 11 Kolom & Mesin Batch Picking, Label A6, Hambatan Picking, Tarik Store, Packing/Handover Universal & Semua Pesanan (Fase 2)"
+    "Dukungan Multi-Select PIC (Multiple Choice + PIC kustom) pada Urutan Panduan SOP dan PIC Utama Area, kompatibel Desktop & Mobile"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -12,6 +12,12 @@
   - **Integrasi Scan Packing, Serah Kurir Universal, `Semua Pesanan` & Deep-Link Chat**: `source_type: 'internal_request'` terintegrasi di `UniversalPackingWorkspace` (wajib scan SKU jualan, ceklis manual non-jualan, tahan otomatis jika ada revisi Marketing pending, pindah ke `ready_pickup`) & `UniversalHandoverWorkspace` (pindah ke `shipped`), tampil di tab gabungan **`Semua Pesanan`** (non-Store/non-Marketing), serta token `IRQ-...` / `REQ-...` dapat diklik langsung di Live Chat.
   - **Isolasi Role & Zero-Waste Egress**: Role `Marketing` tetap `0 byte egress` stok rak/picking (seluruh query stok, picking progress, dan hambatan di-gate keras oleh `canProcessInternalRequestWarehouse`), tanpa `productCatalog`/`shipments` mentah di dependency `useEffect`.
 
+## v4.14.1 — 27 Desember 2026
+- **Dukungan Multi-Select PIC (Multiple Choice + PIC Kustom) pada SOP & Alur Kerja (`src/data/defaultSopWorkflows.ts`, `src/components/sop/SopMultiPicPicker.tsx`, `src/components/sop/SopInspectorDrawer.tsx`, `src/components/sop/SopFlowchartCanvas.tsx`, `src/components/sop/SopStepTimelineView.tsx`, `src/components/sop/SopDocumentView.tsx`, `src/components/sop/SopWorkflowView.tsx`)**:
+  - Menambahkan field kompatibel-mundur `pics?: string[]` dan helper `parseSopPics` / `formatSopPics` (tetap menyinkronkan string `pic` gabungan koma untuk kompatibilitas data lama, Markdown, & PDF tanpa migrasi SQL).
+  - Membuat komponen **`SopMultiPicPicker`** berbasis portal `<ResponsiveMenuPopover>` (Popover viewport-safe di Desktop, Slide-Up Bottom Sheet di HP `< 640px`) dengan checklist multi-choice dan input **PIC kustom** inline.
+  - Mengganti dropdown tunggal pada **Urutan Panduan SOP** dan **PIC Utama Area** dengan multi-select PIC; menyesuaikan badge PIC di Flowchart (`+N PIC` + tooltip lengkap), deretan badge di Daftar Langkah & mode View-Only, daftar poin vertikal di Dokumen Cetak A4, serta filter `Semua PIC` (mencakup PIC kustom).
+
 ## v4.13.1 — 27 Desember 2026
 - **Perbesar Tampilan Awal Flowchart SOP, Mode Layar Penuh, Scroll Mouse Natural & Panah Anti-Tabrak Kartu (`src/components/sop/SopFlowchartCanvas.tsx`, `src/components/sop/SopWorkflowView.tsx`)**:
   - **Default Zoom Terbaca (`~82%–100%`)**: Mengganti `fitToScreen()` otomatis saat buka modul (sebelumnya menyusut ke `~44%`) dengan `initReadableView()` berbasis lebar layar, terjangkar rapi di atas-tengah agar kartu langsung besar dan terbaca jelas. Tombol **`Pas Layar`** tetap menampilkan seluruh diagram dengan padding lebih rapat.

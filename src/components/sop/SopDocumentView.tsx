@@ -4,7 +4,9 @@ import {
   SopReadAckRecord,
   SopWorkflowModule,
   ensureSopSteps,
+  formatSopPics,
   getSopNodeTypeMeta,
+  parseSopPics,
 } from '../../data/defaultSopWorkflows';
 import { SopNodeVisual } from './SopFieldIllustrations';
 
@@ -114,7 +116,7 @@ export const SopDocumentView: React.FC<SopDocumentViewProps> = ({
                   </div>
                   <div className="text-[11px] text-slate-600 space-y-1">
                     <div>
-                      <strong>PIC Area:</strong> {node.pic || '-'}
+                      <strong>PIC Area:</strong> {formatSopPics(parseSopPics(node.pic, node.pics)) || '-'}
                     </div>
                     <div>
                       <strong>Alat/Dokumen:</strong> {(node.tools || []).join(', ') || '-'}
@@ -142,17 +144,29 @@ export const SopDocumentView: React.FC<SopDocumentViewProps> = ({
                             </td>
                           </tr>
                         ) : (
-                          steps.map((s, sIdx) => (
-                            <tr key={s.id || sIdx} className="border-t border-slate-200">
-                              <td className="py-1.5 px-2 font-mono font-bold text-slate-700 text-center w-9">
-                                {sIdx + 1}
-                              </td>
-                              <td className="py-1.5 px-2 text-slate-800">{s.text}</td>
-                              <td className="py-1.5 px-2 font-semibold text-slate-900 bg-slate-50 w-44">
-                                {s.pic || node.pic || '-'}
-                              </td>
-                            </tr>
-                          ))
+                          steps.map((s, sIdx) => {
+                            const sPics = parseSopPics(s.pic, s.pics);
+                            const displayPics = sPics.length > 0 ? sPics : parseSopPics(node.pic, node.pics);
+                            return (
+                              <tr key={s.id || sIdx} className="border-t border-slate-200">
+                                <td className="py-1.5 px-2 font-mono font-bold text-slate-700 text-center w-9">
+                                  {sIdx + 1}
+                                </td>
+                                <td className="py-1.5 px-2 text-slate-800">{s.text}</td>
+                                <td className="py-1.5 px-2 font-semibold text-slate-900 bg-slate-50 w-44">
+                                  {displayPics.length > 1 ? (
+                                    <div className="space-y-0.5 leading-snug">
+                                      {displayPics.map((p) => (
+                                        <div key={p}>• {p}</div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    displayPics[0] || '-'
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>

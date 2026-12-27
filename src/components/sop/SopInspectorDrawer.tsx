@@ -27,12 +27,15 @@ import {
   SopWorkflowModule,
   SopWorkflowNode,
   ensureSopSteps,
+  formatSopPics,
   getSopNodeTypeMeta,
+  parseSopPics,
   syncSopStepsToNode,
 } from '../../data/defaultSopWorkflows';
 import { uploadSopStepPhotoToGdrive } from '../../services/sopWorkflowService';
 import { MobileExpandingTabs, type ExpandingTabItem } from '../common/MobileExpandingTabs';
 import { SOP_ANIMATION_OPTIONS, SopAnimatedSvg, SopNodeVisual } from './SopFieldIllustrations';
+import { SopMultiPicPicker } from './SopMultiPicPicker';
 
 export interface SopInspectorDrawerProps {
   isOpen: boolean;
@@ -108,12 +111,15 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
 
   const addGuideStep = () => {
     if (!node) return;
+    const inheritedPics = parseSopPics(node.pic, node.pics);
+    const finalPics = inheritedPics.length > 0 ? inheritedPics : ['Admin WH'];
     const next: SopGuideStep[] = [
       ...sopSteps,
       {
         id: `sop_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         text: '',
-        pic: node.pic || 'Admin WH',
+        pic: formatSopPics(finalPics),
+        pics: finalPics,
       },
     ];
     onUpdateNode(node.id, (prev) => syncSopStepsToNode(prev, next));
@@ -321,10 +327,20 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                               <span className="font-mono font-bold text-slate-400 mr-1">{idx + 1}.</span>
                               {s.text}
                             </p>
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
-                              <User className="w-2.5 h-2.5" />
-                              {s.pic || node.pic || '-'}
-                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              {(parseSopPics(s.pic, s.pics).length > 0
+                                ? parseSopPics(s.pic, s.pics)
+                                : parseSopPics(node.pic, node.pics)
+                              ).map((p) => (
+                                <span
+                                  key={p}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60"
+                                >
+                                  <User className="w-2.5 h-2.5" />
+                                  {p}
+                                </span>
+                              ))}
+                            </div>
                           </div>
                         </label>
                       );
@@ -431,9 +447,7 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                           </div>
                         ) : (
                           sopSteps.map((step, idx) => {
-                            const picOptions = SOP_PIC_OPTIONS.includes(step.pic)
-                              ? SOP_PIC_OPTIONS
-                              : [step.pic, ...SOP_PIC_OPTIONS].filter(Boolean);
+                            const stepPics = parseSopPics(step.pic, step.pics);
                             return (
                               <div
                                 key={step.id || idx}
@@ -467,15 +481,19 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                                     <span className="w-5 h-5 rounded-full bg-slate-900 dark:bg-slate-100 text-amber-300 dark:text-slate-900 font-mono text-[10px] font-extrabold flex items-center justify-center shrink-0">
                                       {idx + 1}
                                     </span>
-                                    <select
-                                      value={step.pic}
-                                      onChange={(e) => updateGuideStep(idx, { pic: e.target.value })}
-                                      className="w-full min-w-0 text-[10.5px] font-bold text-indigo-900 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 rounded-lg px-1.5 py-0.5 truncate focus:outline-none"
-                                    >
-                                      {picOptions.map((p) => (
-                                        <option key={p} value={p}>{p}</option>
-                                      ))}
-                                    </select>
+                                    <SopMultiPicPicker
+                                      compact
+                                      selectedPics={stepPics}
+                                      onChange={(nextPics) =>
+                                        updateGuideStep(idx, {
+                                          pics: nextPics,
+                                          pic: formatSopPics(nextPics),
+                                        })
+                                      }
+                                      allOptions={SOP_PIC_OPTIONS}
+                                      title={`PIC Urutan #${idx + 1}`}
+                                      placeholder="Pilih PIC"
+                                    />
                                   </div>
                                   <div className="flex items-center gap-0.5 shrink-0">
                                     <button
@@ -542,25 +560,24 @@ export const SopInspectorDrawer: React.FC<SopInspectorDrawerProps> = ({
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-2.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                          PIC Utama Area
+                          PIC Utama Area (Bisa Lebih dari 1)
                         </label>
-                        <select
-                          value={node.pic}
-                          onChange={(e) =>
-                            onUpdateNode(node.id, (prev) => ({ ...prev, pic: e.target.value }))
+                        <SopMultiPicPicker
+                          selectedPics={parseSopPics(node.pic, node.pics)}
+                          onChange={(nextPics) =>
+                            onUpdateNode(node.id, (prev) => ({
+                              ...prev,
+                              pics: nextPics,
+                              pic: formatSopPics(nextPics),
+                            }))
                           }
-                          className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                        >
-                          {(SOP_PIC_OPTIONS.includes(node.pic)
-                            ? SOP_PIC_OPTIONS
-                            : [node.pic, ...SOP_PIC_OPTIONS].filter(Boolean)
-                          ).map((p) => (
-                            <option key={p} value={p}>{p}</option>
-                          ))}
-                        </select>
+                          allOptions={SOP_PIC_OPTIONS}
+                          title="PIC Utama Area"
+                          placeholder="Pilih 1 atau lebih PIC..."
+                        />
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
