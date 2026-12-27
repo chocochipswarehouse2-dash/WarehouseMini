@@ -1,6 +1,6 @@
 ---
 name: wms-balancing-analytics-guardrails
-description: Guardrails, Supabase C architecture, Qty-first Hide-Value default, Non-merchandise filtering, In-Transit <=21d cap, Return Cause Attribution, anti-duplicate date merge, and dynamic outlet detection for Analisa & Balancing Stok (BalancingAnalyticsView, balancingAnalyticsEngine.ts, balancingAnalyticsService.ts).
+description: Guardrails, Supabase C architecture, Dual-Warehouse (WH 1 Online / Marketplace & WH 2 Buffer / Warehouse), 4-Pass Balancing Priority, Active Dispatched <=21d + Ghost Guard + Effective Stock, Qty-only locked UI, Non-merchandise filtering, Return Cause Attribution, anti-duplicate date merge, and dynamic outlet detection for Analisa & Balancing Stok (BalancingAnalyticsView, DispatchedInventoryTab, balancingAnalyticsEngine.ts, balancingAnalyticsService.ts).
 ---
 
 # WMS Balancing & Distribution Analytics Guardrails
@@ -12,10 +12,31 @@ Wajib dibaca setiap kali mengubah modul `Analisa & Balancing Stok` (`src/utils/b
 ## 1. Arsitektur Supabase C & Kebijakan Zero-Egress
 - **Isolasi Database**: Analisa & Balancing memakai **Supabase C** (`atdedxyiielpmzjlnriv.supabase.co`: tabel `analytics_snapshots`, `analytics_source_packs`, `analytics_store_config`, Storage bucket `analytics-blobs`), **terpisah 100%** dari Supabase A (Operasional WMS) dan Supabase B (Fulfilment).
 - **Watermark Gate & 3-Tier Snapshot**:
-  - `fetchBalancingCore()` hanya membaca baris watermark `analytics_snapshots` (`id=eq.latest&limit=1`), cek IndexedDB `wms_balancing_core_v1`, dan hanya mengunduh `latest_core.json.gz` (~110–120 KB) jika `version_tag` berubah.
-  - `latest_heavy.json.gz` (`replenish_mp_recommendations` + `active_catalog`) dan `latest_sku_history.json.gz` bersifat **lazy-load on-demand**.
-  - **DILARANG** menambah polling interval atau query detail baris per klik di tab Analisa; seluruh agregasi distribusi (`distribution_analytics`) wajib sudah terkompresi di dalam `latest_core.json.gz` (jaga ukuran `< 180 KB` gzipped).
+  - `fetchBalancingCore()` hanya membaca baris watermark `analytics_snapshots` (`id=eq.latest&limit=1`), cek IndexedDB `wms_balancing_core_v1`, dan hanya mengunduh `latest_core.json.gz` (~140–150 KB) jika `version_tag` berubah.
+  - `latest_heavy.json.gz` (`replenish_mp_recommendations` + `active_catalog` + `dispatched_items`) dan `latest_sku_history.json.gz` bersifat **lazy-load on-demand**.
+  - **DILARANG** menambah polling interval atau query detail baris per klik di tab Analisa; seluruh agregasi distribusi (`distribution_analytics`) dan ringkasan `dispatched_inventory` (`by_destination`) wajib sudah terkompresi di dalam `latest_core.json.gz` (jaga ukuran `< 180 KB` gzipped; daftar baris `dispatched_items` ditaruh di `heavy`).
 - **Recompute CLI Single-Source**: Gunakan `node tools/recompute_analytics_supabase_c.cjs` yang mem-bundle langsung `src/utils/balancingAnalyticsEngine.ts` via `esbuild` — **dilarang menduplikasi** logika rumus balancing/distribusi ke script CJS terpisah.
+
+---
+
+## 1B. Topologi Dual-Warehouse DealPOS & Mesin Balancing 4-Pass (`v4.17.0`)
+1. **Mapping Kanonik DealPOS (WAJIB dijaga di CSV export)**:
+   - `DEALPOS_WH1_ONLINE = 'Marketplace'` → **Stok Online (`Warehouse 1` / WH 1)**: stok fast-moving untuk penjualan online (Shopee, TikTok, Website, dll.).
+   - `DEALPOS_WH2_BUFFER = 'Warehouse'` → **Stok Buffer (`Warehouse 2` / WH 2)**: gudang buffer utama & prioritas #1 sumber supply ke store maupun WH 1.
+   - Nilai `donor_outlet` / `receiver_outlet` (serta ekspor CSV DealPOS) **WAJIB tetap tepat `'Warehouse'`, `'Marketplace'`, atau nama Store DealPOS** — label `WH 2 · Buffer` / `WH 1 · Online` hanya dirender sebagai badge UI.
+2. **Urutan Prioritas 4-Pass (Strict Anti-Double-Allocation & Anti-Roundtrip)**:
+   - **Pass 1 — Replenish WH 1 (`Marketplace` Online Fast-Moving)** (`replenish_wh1_recommendations`):
+     - Target WH 1 = `max(5, ceil((0.6 * sales30/30 + 0.4 * sales60/60) * 21))`, `wh1Deficit = max(0, targetWh1 - wh1Effective)`.
+     - **1A (#1)**: `Warehouse` (WH 2 Buffer) → `Marketplace` (WH 1). Jika stok WH 2 ketat (`wh2Available < wh1Deficit + totalActiveStoreNeed`), dibagi proporsional (minimal `1 pcs` ke WH 1 bila `wh1Effective <= 2`).
+     - **1B (#2 Fallback)**: Store Fisik aktif (`Jabodetabek` dulu, `days_since_movement > 30`, `dispatched_in === 0`, `daily_velocity <= 0.05`, `staticStock >= 4`) → `Marketplace` (WH 1). Cross-cluster hanya bila `wh1Effective <= 2 && onlineSales60 >= 5`.
+   - **Pass 2 — Supply ke Store Fisik** (`replenish_mp_recommendations`):
+     - **2A (#1)**: `Warehouse` (WH 2 Buffer) → Store Fisik (`max 6 pcs/SKU/store`, urut stockout efektif `=== 0` → `daily_velocity` → `net_need`).
+     - **2B (#2 Fallback)**: `Marketplace` (WH 1 Surplus di atas `wh1Safety`) → Store Fisik **HANYA** bila `wh1ReplenishedQty === 0` (anti-roundtrip) dan memakai **stok fisik `wh1Static`** (bukan `dispatched_in`).
+   - **Pass 3 — Mutasi Antar Toko** (`interstore_recommendations`): sisa `net_need` setelah Pass 2; donor wajib `days_since_movement > 30`, `dispatched_in === 0`, `received_alloc === 0`.
+   - **Pass 4 — Tarik Slow / Dead Stock ke WH 2 (`Warehouse` Buffer)** (`pull_recommendations`):
+     - **4A**: Store Fisik → `Warehouse` (WH 2): Toko Tutup (tarik semua fisik), Broken Size (`Jabodetabek`, `>= 45 hr`), atau Slow/Dead (`sales_30 === 0`, `static >= 2`, `>= 60 hr` Jabodetabek / `>= 90 hr` luar kota; dilindungi bila `dispatched_in > 0` atau `received_alloc > 0`).
+     - **4B**: `Marketplace` (WH 1) → `Warehouse` (WH 2): **HANYA** bila `wh1ReplenishedQty === 0`, `onlineSales60 === 0`, `wh1RemainingStatic >= 3`, `wh1DispatchedIn === 0`, & `wh1DaysSince >= 60` (melindungi new arrival).
+   - **Invarian Anti-Roundtrip**: Dilarang ada SKU yang sekaligus muncul masuk ke `Marketplace` (Pass 1) DAN keluar dari `Marketplace` (Pass 2B / Pass 4B). Wajib diverifikasi di audit CLI (`supplyOverlap=0, pullOverlap=0`).
 
 ---
 
@@ -36,9 +57,14 @@ Wajib dibaca setiap kali mengubah modul `Analisa & Balancing Stok` (`src/utils/b
    - WAJIB menyaring keluar item non-jualan di analisa distribusi baju lewat `isNonMerchTransferItem(sku, logType)`.
 3. **Normalisasi Tipe Mutasi (`normalizeTransferLogType`)**:
    - DealPOS memiliki inkonsistensi penulisan `'Re Stock'` vs `'Re-Stock'`. Keduanya WAJIB digabung sebagai `'Re-Stock'`.
-4. **In-Transit Aktif Cap (`<= 7 Hari`)**:
-   - Export DealPOS Transfer Order kadang menyisakan ribuan baris historis (`status = Dispatched (...)`) tanpa `Receive Date` dari minggu/bulan sebelumnya.
-   - Untuk menghitung `in_transit_qty` aktif, **HANYA** hitung transfer `Dispatched` dengan umur `0 <= diffDaysIso(refDate, evDate) <= 7` hari, dan tampilkan terpisah agar kebutuhan kotor jangka pendek tidak tertutup angka `Dispatched` lama.
+4. **Dispatched Aktif (`<= 21 Hari`), Ghost-Dispatched Guard & Stok Efektif (`v4.17.0`)**:
+   - Di DealPOS, transfer `Dispatched` (belum `Received`) sudah mengurangi stok fisik sumber tetapi belum menambah stok statis tujuan.
+   - **Active Window**: **`0 <= diffDaysIso(refDate, evDate) <= 21` hari** (naik dari `<= 7` hari agar mencakup lead time kargo Makassar/Pontianak/Medan & retur). Baris **`22–30` hari** tetap ditampilkan di tab **`Dispatched (OTW)`** sebagai audit "Cek Terima DealPOS", **tanpa** menambah stok efektif.
+   - **Ghost-Dispatched Guard**: Sebelum dihitung aktif, cocokkan setiap baris `Dispatched` dengan event `Received` berpasangan (`trNum` sama jika ada, atau multiset `(src, dest, sku, qty)` dengan `0 <= diffDaysIso(recDate, dispDate) <= 21`). Baris yang sudah `Received` wajib dibuang (`mergeTransferPacks` maupun `computeBalancingAnalytics`).
+   - **Stok Efektif**:
+     - Store Fisik & WH 1 (`Marketplace`): `effective_stock = static_stock + active_dispatched_in`. Kebutuhan (`net_need`, `wh1Deficit`) & `WOC`/`stockout` memakai **`effective_stock`** (mencegah kirim ganda!).
+     - Kapasitas Donor/Supply (`wh2Available`, `wh1Surplus`, donor store) **WAJIB memakai `static_stock` fisik** — dilarang mendonorkan barang yang masih OTW. Store dengan `dispatched_in > 0` juga dilindungi dari penarikan/donor.
+   - Tab **`Dispatched (OTW)`** (`DispatchedInventoryTab.tsx`) wajib menyajikan ringkasan per tujuan (`by_destination`, klik untuk filter), daftar produk detail (`qty`, `source`, `destination`, `age_days`, `log_type`), dan ekspor CSV (`exportDispatchedItemsCsv`).
 5. **Atribusi Penyebab Retur (`Store -> Hub`) Harus Mutually Exclusive & Sum Exact**:
    - Setiap pcs barang retur wajib masuk tepat ke 1 kategori (`reject_defect`, `closed_bazaar`, `winwin`, `slow_only`, `online_only`, `other`) agar `SUM(buckets) === return_ytd_qty` selalu 100% akurat.
 
@@ -54,6 +80,7 @@ Wajib dibaca setiap kali mengubah modul `Analisa & Balancing Stok` (`src/utils/b
 ---
 
 ## 5. Regression Checklist Sebelum Rilis
-- [ ] Jalankan `node tools/recompute_analytics_supabase_c.cjs --dry-run` -> cek `ReturnCauseSum === ReturnYTD`, `core_bytes < 180 KB`, dan angka `forecast_supply` masuk akal.
+- [ ] Jalankan `node tools/recompute_analytics_supabase_c.cjs --dry-run` -> cek `ReturnCauseSum === ReturnYTD`, `Anti-Roundtrip WH 1: supplyOverlap=0, pullOverlap=0`, `core_bytes < 180 KB`, dan angka `Dispatched Active (<=21d)` / `Pass 1..4` masuk akal.
+- [ ] Pastikan nama `donor_outlet` / `receiver_outlet` di ekspor CSV tetap kanonik DealPOS (`Warehouse`, `Marketplace`, nama Store) sementara badge UI menampilkan `WH 2 · Buffer` / `WH 1 · Online`.
 - [ ] Pastikan saat `showValue = false` tidak ada simbol `Rp` bocor di ringkasan, tabel, sort dropdown, grafik, atau modal Basis SKU.
 - [ ] Jalankan `node tools/bump_version.cjs verify-release`, `npm run lint`, dan `npm run build`.

@@ -52,10 +52,18 @@ export const BalancingSkuBasisModal: React.FC<BalancingSkuBasisModalProps> = ({
   const kind = basis.kind || 'balancing';
   const kindLabel =
     kind === 'pull'
-      ? 'Tarik ke Online'
-      : kind === 'replenish'
-        ? 'Replenish dari Marketplace'
-        : 'Mutasi Antar Toko';
+      ? 'Tarik ke WH 2 (Buffer)'
+      : kind === 'replenish_wh1'
+        ? 'Replenish WH 1 (Online)'
+        : kind === 'replenish'
+          ? 'Supply ke Store'
+          : 'Mutasi Antar Toko';
+
+  const formatHubNode = (name: string) => {
+    if (name === 'Warehouse') return 'Warehouse (WH 2 · Buffer)';
+    if (name === 'Marketplace') return 'Marketplace (WH 1 · Online)';
+    return name;
+  };
 
   const hist = (historyMap && historyMap[item.sku]) || { t: [], s: [] };
 
@@ -94,9 +102,9 @@ export const BalancingSkuBasisModal: React.FC<BalancingSkuBasisModalProps> = ({
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 font-extrabold text-slate-900 dark:text-white">
               <ArrowRightLeft className="w-4 h-4 text-indigo-600" />
-              <span>{item.donor_outlet}</span>
+              <span>{formatHubNode(item.donor_outlet)}</span>
               <span className="text-slate-400">→</span>
-              <span>{item.receiver_outlet}</span>
+              <span>{formatHubNode(item.receiver_outlet)}</span>
               <span className="ml-auto px-2 py-0.5 rounded-md bg-indigo-600 text-white font-mono">
                 Rekomendasi: {item.quantity} pcs
               </span>
@@ -108,52 +116,80 @@ export const BalancingSkuBasisModal: React.FC<BalancingSkuBasisModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {basis.donor && (
               <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <div className="font-extrabold text-slate-800 dark:text-slate-100 flex items-center justify-between">
-                  <span>Sumber / Donor: {basis.donor.outlet}</span>
-                  <span className="text-[10px] text-slate-500">{basis.donor.cluster}</span>
+                <div className="font-extrabold text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2">
+                  <span>Sumber: {formatHubNode(basis.donor.outlet)}</span>
+                  <span className="text-[10px] text-slate-500 shrink-0">{basis.donor.cluster}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div>Stok Saat Ini: <b>{basis.donor.stock} pcs</b></div>
-                  <div>Target 21 Hr: <b>{basis.donor.target_stock} pcs</b></div>
-                  <div>Jual 30 Hr: <b>{basis.donor.sales_30} pcs</b></div>
-                  <div>Jual Total: <b>{basis.donor.sales_total} pcs</b></div>
-                  <div>Umur Rak: <b>{basis.donor.days_since_movement} hari</b></div>
-                  <div>DOI: <b>{basis.donor.doi >= 999 ? '∞' : `${basis.donor.doi} hr`}</b></div>
+                  <div>Stok Fisik: <b>{basis.donor.static_stock ?? basis.donor.stock ?? 0} pcs</b></div>
+                  <div>Dispatched OTW: <b className={(basis.donor.dispatched_in || 0) > 0 ? 'text-indigo-600' : ''}>{basis.donor.dispatched_in || 0} pcs</b></div>
+                  <div>Stok Efektif: <b>{basis.donor.effective_stock ?? basis.donor.stock ?? 0} pcs</b></div>
+                  {basis.donor.target_stock != null && <div>Target 21 Hr: <b>{basis.donor.target_stock} pcs</b></div>}
+                  {basis.donor.sales_30 != null && <div>Jual 30 Hr: <b>{basis.donor.sales_30} pcs</b></div>}
+                  {basis.donor.sales_total != null && <div>Jual Total: <b>{basis.donor.sales_total} pcs</b></div>}
+                  {basis.donor.days_since_movement != null && <div>Umur Rak: <b>{basis.donor.days_since_movement} hari</b></div>}
+                  {basis.donor.doi != null && <div>DOI: <b>{basis.donor.doi >= 999 ? '∞' : `${basis.donor.doi} hr`}</b></div>}
                 </div>
               </div>
             )}
 
             {basis.receiver && (
               <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                <div className="font-extrabold text-slate-800 dark:text-slate-100 flex items-center justify-between">
-                  <span>Tujuan: {basis.receiver.outlet}</span>
-                  <span className="text-[10px] text-slate-500">{basis.receiver.cluster}</span>
+                <div className="font-extrabold text-slate-800 dark:text-slate-100 flex items-center justify-between gap-2">
+                  <span>Tujuan: {formatHubNode(basis.receiver.outlet)}</span>
+                  <span className="text-[10px] text-slate-500 shrink-0">{basis.receiver.cluster}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div>Stok Saat Ini: <b>{basis.receiver.stock} pcs</b></div>
-                  <div>Target 21 Hr: <b>{basis.receiver.target_stock} pcs</b></div>
-                  <div>Jual 30 Hr: <b>{basis.receiver.sales_30} pcs</b></div>
-                  <div>Kekurangan: <b className="text-rose-600">+{basis.receiver.net_need} pcs</b></div>
-                  <div>Velocity/Hr: <b>{basis.receiver.daily_velocity} pcs</b></div>
+                  <div>Stok Fisik: <b>{basis.receiver.static_stock ?? basis.receiver.stock ?? 0} pcs</b></div>
+                  <div>Dispatched OTW: <b className={(basis.receiver.dispatched_in || 0) > 0 ? 'text-indigo-600' : ''}>+{basis.receiver.dispatched_in || 0} pcs</b></div>
+                  <div>Stok Efektif: <b>{basis.receiver.effective_stock ?? basis.receiver.stock ?? 0} pcs</b></div>
+                  <div>Target 21 Hr: <b>{basis.receiver.target_stock ?? 0} pcs</b></div>
+                  <div>Jual 30 Hr: <b>{basis.receiver.sales_30 ?? 0} pcs</b></div>
+                  <div>Kekurangan: <b className="text-rose-600">+{Math.max(0, basis.receiver.net_need ?? 0)} pcs</b></div>
+                  <div>Velocity/Hr: <b>{basis.receiver.daily_velocity ?? 0} pcs</b></div>
                   <div>Last Sale: <b>{basis.receiver.last_sale || '-'}</b></div>
                 </div>
               </div>
             )}
 
-            {basis.online && (
-              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 sm:col-span-2">
-                <div className="font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                  <TrendingUp className="w-4 h-4 text-emerald-600" />
-                  <span>Metrik Online Hub (Marketplace + Gudang Logistik)</span>
+            {(basis.wh1 || basis.wh2 || basis.online) && (() => {
+              const wh1 = basis.wh1 || basis.online;
+              const wh2 = basis.wh2;
+              return (
+                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5 sm:col-span-2">
+                  <div className="font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <TrendingUp className="w-4 h-4 text-emerald-600" />
+                    <span>Status Dual-Warehouse (WH 1 Online &amp; WH 2 Buffer)</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                    {wh1 && (
+                      <div className="p-2.5 rounded-lg bg-sky-50/60 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-900/60 space-y-1">
+                        <div className="font-bold text-sky-800 dark:text-sky-300">WH 1 · Marketplace (Stok Online)</div>
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                          <div>Fisik: <b>{wh1.static_stock ?? wh1.marketplace_stock ?? wh1.stock ?? 0} pcs</b></div>
+                          <div>OTW: <b>+{wh1.dispatched_in || 0} pcs</b></div>
+                          <div>Efektif: <b>{wh1.effective_stock ?? wh1.stock ?? 0} pcs</b></div>
+                          <div>Target 21 Hr: <b>{wh1.target_stock ?? 0} pcs</b></div>
+                          <div>Jual 30/60 Hr: <b>{wh1.sales_30 ?? 0} / {wh1.sales_60 ?? 0}</b></div>
+                          <div>DOI: <b>{wh1.doi >= 999 ? '∞' : `${wh1.doi} hr`}</b></div>
+                        </div>
+                      </div>
+                    )}
+                    {wh2 && (
+                      <div className="p-2.5 rounded-lg bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/60 space-y-1">
+                        <div className="font-bold text-indigo-800 dark:text-indigo-300">WH 2 · Warehouse (Stok Buffer)</div>
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                          <div>Fisik Ready: <b>{wh2.static_stock ?? wh2.stock ?? 0} pcs</b></div>
+                          <div>OTW Masuk: <b>+{wh2.dispatched_in || 0} pcs</b></div>
+                          <div>Efektif: <b>{wh2.effective_stock ?? wh2.stock ?? 0} pcs</b></div>
+                          <div>Last Inbound: <b>{wh2.last_inbound || '-'}</b></div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                  <div>Stok Online: <b>{basis.online.stock} pcs</b></div>
-                  <div>Target 21 Hr: <b>{basis.online.target_stock} pcs</b></div>
-                  <div>Jual Online 30/60 Hr: <b>{basis.online.sales_30} / {basis.online.sales_60} pcs</b></div>
-                  <div>DOI Online: <b>{basis.online.doi >= 999 ? '∞' : `${basis.online.doi} hr`}</b></div>
-                </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* Lazy-Loaded Transfer & Sales Timeline */}

@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { MonthlyTrendChart, TopOutletsBarCard } from './MonthlyTrendChart';
 import { DistributionAnalyticsTab } from './DistributionAnalyticsTab';
+import { DispatchedInventoryTab } from './DispatchedInventoryTab';
 import { UserSession } from '../../types';
 import { getUserPersonName } from '../../utils/userResolver';
 import { isSuperadmin } from '../../services/permissions';
@@ -41,6 +42,8 @@ import {
   BalancingHeavySnapshot,
   BalancingRecommendation,
   COLOR_KEYS,
+  DEALPOS_WH1_ONLINE,
+  DEALPOS_WH2_BUFFER,
   DEFAULT_ANALYTICS_STORE_CONFIG,
   DEFAULT_PAPERBAG_LEAD_TIMES,
   KNOWN_CLUSTERS,
@@ -72,12 +75,32 @@ type BalancingSubTab =
   | 'inventory_intelligence'
   | 'balancing'
   | 'replenish_mp'
+  | 'replenish_wh1'
   | 'pull'
+  | 'dispatched'
   | 'distribution'
   | 'mapping'
   | 'paperbag'
   | 'analytics'
   | 'stores';
+
+function formatOutletDisplay(name: string): { main: string; tag?: string; tagCls?: string } {
+  if (name === DEALPOS_WH2_BUFFER) {
+    return {
+      main: 'Warehouse',
+      tag: 'WH 2 · Buffer',
+      tagCls: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
+    };
+  }
+  if (name === DEALPOS_WH1_ONLINE) {
+    return {
+      main: 'Marketplace',
+      tag: 'WH 1 · Online',
+      tagCls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+    };
+  }
+  return { main: name };
+}
 
 type CompPeriod = 'tw' | 'lw' | 'l30' | 'l60' | 'mtd' | 'ytd';
 type SortDir = 'asc' | 'desc';
@@ -215,6 +238,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
   const [balPage, setBalPage] = useState(1);
 
   const [repSearch, setRepSearch] = useState('');
+  const [repSourceHub, setRepSourceHub] = useState('ALL');
   const [repCluster, setRepCluster] = useState('ALL');
   const [repReceiver, setRepReceiver] = useState('ALL');
   const [repCategory, setRepCategory] = useState('ALL');
@@ -222,7 +246,17 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
   const [repSort, setRepSort] = useState<{ key: RecSortKey; dir: SortDir }>({ key: 'default', dir: 'desc' });
   const [repPage, setRepPage] = useState(1);
 
+  const [wh1Search, setWh1Search] = useState('');
+  const [wh1Source, setWh1Source] = useState('ALL');
+  const [wh1Cluster, setWh1Cluster] = useState('ALL');
+  const [wh1Donor, setWh1Donor] = useState('ALL');
+  const [wh1Category, setWh1Category] = useState('ALL');
+  const [wh1Priority, setWh1Priority] = useState('ALL');
+  const [wh1Sort, setWh1Sort] = useState<{ key: RecSortKey; dir: SortDir }>({ key: 'default', dir: 'desc' });
+  const [wh1Page, setWh1Page] = useState(1);
+
   const [pullSearch, setPullSearch] = useState('');
+  const [pullSource, setPullSource] = useState('ALL');
   const [pullCluster, setPullCluster] = useState('ALL');
   const [pullDonor, setPullDonor] = useState('ALL');
   const [pullCategory, setPullCategory] = useState('ALL');
@@ -289,9 +323,9 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
     loadAllCore(false);
   }, [loadAllCore]);
 
-  // Lazy load Tier 2 Heavy (Replenish MP + 6,897 SKU Catalog) only when user opens those tabs
+  // Lazy load Tier 2 Heavy (Supply Store + Dispatched Detail + SKU Catalog) only when user opens those tabs
   useEffect(() => {
-    if ((subTab === 'replenish_mp' || subTab === 'mapping') && meta && !heavy && !loadingHeavy) {
+    if ((subTab === 'replenish_mp' || subTab === 'mapping' || subTab === 'dispatched') && meta && !heavy && !loadingHeavy) {
       setLoadingHeavy(true);
       fetchBalancingHeavy(meta, false)
         .then((res) => setHeavy(res))
@@ -401,6 +435,10 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
     () => Array.from(new Set((heavy?.replenish_mp_recommendations || []).map((r) => r.priority).filter(Boolean))).sort(),
     [heavy]
   );
+  const wh1Priorities = useMemo(
+    () => Array.from(new Set((core?.replenish_wh1_recommendations || []).map((r) => r.priority).filter(Boolean))).sort(),
+    [core]
+  );
 
   // Filtered + Sorted Inter-Store Recommendations
   const filteredBal = useMemo(() => {
@@ -425,11 +463,13 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
     return sortRecommendationsList(filtered, balSort.key, balSort.dir);
   }, [core, balSearch, balCluster, balDonor, balReceiver, balCategory, balPriority, balSort]);
 
-  // Filtered + Sorted Replenish MP Recommendations
+  // Filtered + Sorted Supply Store Recommendations (WH 2 Buffer -> Fallback WH 1 Surplus)
   const filteredRep = useMemo(() => {
     const list = heavy?.replenish_mp_recommendations || [];
     const q = repSearch.trim().toLowerCase();
     const filtered = list.filter((r) => {
+      if (repSourceHub === 'WH2' && r.donor_outlet !== DEALPOS_WH2_BUFFER) return false;
+      if (repSourceHub === 'WH1' && r.donor_outlet !== DEALPOS_WH1_ONLINE) return false;
       if (repCluster !== 'ALL' && r.receiver_cluster !== repCluster) return false;
       if (repReceiver !== 'ALL' && r.receiver_outlet !== repReceiver) return false;
       if (repCategory !== 'ALL' && r.macro_category !== repCategory) return false;
@@ -439,18 +479,44 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
         repSearch,
         r.sku,
         r.product_name,
+        r.donor_outlet,
         r.receiver_outlet,
         r.macro_category
       );
     });
     return sortRecommendationsList(filtered, repSort.key, repSort.dir);
-  }, [heavy, repSearch, repCluster, repReceiver, repCategory, repPriority, repSort]);
+  }, [heavy, repSearch, repSourceHub, repCluster, repReceiver, repCategory, repPriority, repSort]);
 
-  // Filtered + Sorted Pull to Online Recommendations
+  // Filtered + Sorted Replenish WH 1 (Marketplace Online Fast-Moving) Recommendations
+  const filteredRepWh1 = useMemo(() => {
+    const list = core?.replenish_wh1_recommendations || [];
+    const q = wh1Search.trim().toLowerCase();
+    const filtered = list.filter((r) => {
+      if (wh1Source === 'WH2' && r.donor_outlet !== DEALPOS_WH2_BUFFER) return false;
+      if (wh1Source === 'STORE' && r.donor_outlet === DEALPOS_WH2_BUFFER) return false;
+      if (wh1Cluster !== 'ALL' && r.donor_cluster !== wh1Cluster) return false;
+      if (wh1Donor !== 'ALL' && r.donor_outlet !== wh1Donor) return false;
+      if (wh1Category !== 'ALL' && r.macro_category !== wh1Category) return false;
+      if (wh1Priority !== 'ALL' && r.priority !== wh1Priority) return false;
+      if (!q) return true;
+      return partialSearchMatch(
+        wh1Search,
+        r.sku,
+        r.product_name,
+        r.donor_outlet,
+        r.macro_category
+      );
+    });
+    return sortRecommendationsList(filtered, wh1Sort.key, wh1Sort.dir);
+  }, [core, wh1Search, wh1Source, wh1Cluster, wh1Donor, wh1Category, wh1Priority, wh1Sort]);
+
+  // Filtered + Sorted Pull to WH 2 (Warehouse Buffer) Recommendations
   const filteredPull = useMemo(() => {
     const list = core?.pull_recommendations || [];
     const q = pullSearch.trim().toLowerCase();
     const filtered = list.filter((r) => {
+      if (pullSource === 'WH1' && r.donor_outlet !== DEALPOS_WH1_ONLINE) return false;
+      if (pullSource === 'STORE' && r.donor_outlet === DEALPOS_WH1_ONLINE) return false;
       if (pullCluster !== 'ALL' && r.donor_cluster !== pullCluster) return false;
       if (pullDonor !== 'ALL' && r.donor_outlet !== pullDonor) return false;
       if (pullCategory !== 'ALL' && r.macro_category !== pullCategory) return false;
@@ -465,7 +531,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       );
     });
     return sortRecommendationsList(filtered, pullSort.key, pullSort.dir);
-  }, [core, pullSearch, pullCluster, pullDonor, pullCategory, pullPriority, pullSort]);
+  }, [core, pullSearch, pullSource, pullCluster, pullDonor, pullCategory, pullPriority, pullSort]);
 
   // Filtered + Sorted Active Catalog (Tier 2 Heavy)
   const filteredCatalog = useMemo(() => {
@@ -546,6 +612,18 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       summary?.replenish_mp_skus ??
       (heavy ? new Set(heavy.replenish_mp_recommendations.map((r) => r.sku)).size : null),
     [summary?.replenish_mp_skus, heavy]
+  );
+  const replenishWh1Skus = useMemo(
+    () =>
+      summary?.replenish_wh1_skus ??
+      (core?.replenish_wh1_recommendations
+        ? new Set(core.replenish_wh1_recommendations.map((r) => r.sku)).size
+        : 0),
+    [summary?.replenish_wh1_skus, core?.replenish_wh1_recommendations]
+  );
+  const dispatchedItemsList = useMemo(
+    () => heavy?.dispatched_items ?? core?.dispatched_inventory?.items ?? [],
+    [heavy?.dispatched_items, core?.dispatched_inventory?.items]
   );
 
   if (loadingCore) {
@@ -703,11 +781,15 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
                 <span>Periode s/d <b className="text-slate-900 dark:text-white">{formatIsoDateShort(freshnessInfo.outMax)}</b></span>
                 <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Supply Store: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.replenish_mp_qty)} pcs</b></span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Replenish WH 1: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.replenish_wh1_qty)} pcs</b></span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
                 <span>Mutasi: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.interstore_qty)} pcs</b></span>
                 <span className="text-slate-300 dark:text-slate-700">·</span>
-                <span>Replenish: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.replenish_mp_qty)} pcs</b></span>
+                <span>Tarik WH 2: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.pull_qty)} pcs</b></span>
                 <span className="text-slate-300 dark:text-slate-700">·</span>
-                <span>Tarik Online: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.pull_qty)} pcs</b></span>
+                <span>OTW: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatNum(core.dispatched_inventory?.active_total_qty)} pcs</b></span>
               </div>
               <button
                 type="button"
@@ -720,39 +802,92 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             </div>
           ) : (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              {/* Top Source Freshness Strip */}
+              {/* Top Source Freshness & Dual-Hub Strip */}
               <div className="px-4 py-2 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
                   <span>
-                    Stok Inventory: <b className="text-slate-900 dark:text-white">{formatIsoDateTime(freshnessInfo.invUpdated)}</b>{' '}
+                    Stok: <b className="text-slate-900 dark:text-white">{formatIsoDateTime(freshnessInfo.invUpdated)}</b>{' '}
                     <span className="font-mono text-slate-400">({formatNum(freshnessInfo.invSkus)} SKU)</span>
                   </span>
                   <span className="text-slate-300 dark:text-slate-700">·</span>
                   <span>
-                    Penjualan: <b className="text-slate-900 dark:text-white">s/d {formatIsoDateShort(freshnessInfo.outMax)}</b>
+                    Jual s/d <b className="text-slate-900 dark:text-white">{formatIsoDateShort(freshnessInfo.outMax)}</b>
                   </span>
                   <span className="text-slate-300 dark:text-slate-700">·</span>
                   <span>
-                    Transfer: <b className="text-slate-900 dark:text-white">{freshnessInfo.trMax ? `s/d ${formatIsoDateShort(freshnessInfo.trMax)}` : '-'}</b>
+                    Transfer s/d <b className="text-slate-900 dark:text-white">{freshnessInfo.trMax ? formatIsoDateShort(freshnessInfo.trMax) : '-'}</b>
                   </span>
-                  <span className="text-slate-300 dark:text-slate-700">·</span>
-                  <span>
-                    Outlet: <b className="text-slate-900 dark:text-white">{dynamicRetailOutlets.filter((o) => effectiveStoreConfig[o]?.status !== 'CLOSED').length} aktif</b> / {dynamicRetailOutlets.length} fisik
-                  </span>
+                  {core.distribution_analytics && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700">·</span>
+                      <span className="font-mono">
+                        WH 2 Buffer: <b className="text-indigo-700 dark:text-indigo-300">{formatNum(core.distribution_analytics.summary.wh_stock_qty)}</b>
+                        {' · '}
+                        WH 1 Online: <b className="text-sky-700 dark:text-sky-300">{formatNum(core.distribution_analytics.summary.mp_stock_qty)}</b>
+                      </span>
+                    </>
+                  )}
                 </div>
-                {freshnessInfo.autoOutlets.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => { setSubTab('stores'); setStoreFilter('AUTO_DETECTED'); }}
-                    className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold cursor-pointer"
-                  >
-                    {freshnessInfo.autoOutlets.length} Outlet Baru
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {core.dispatched_inventory && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('dispatched')}
+                      className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold font-mono cursor-pointer"
+                    >
+                      OTW Aktif (&le;{core.dispatched_inventory.active_window_days} hr): {formatNum(core.dispatched_inventory.active_total_qty)} pcs
+                    </button>
+                  )}
+                  {freshnessInfo.autoOutlets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => { setSubTab('stores'); setStoreFilter('AUTO_DETECTED'); }}
+                      className="px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-[10px] font-bold cursor-pointer"
+                    >
+                      {freshnessInfo.autoOutlets.length} Outlet Baru
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {/* Unified 4-Column KPI Grid */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+              {/* Unified 5-Column KPI Grid (100% Qty-Only) */}
+              <div className="grid grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setSubTab('replenish_mp')}
+                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                >
+                  <div className="text-[11px] font-semibold text-slate-500">Supply → Store</div>
+                  <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    {formatNum(summary?.replenish_mp_qty)} pcs{' '}
+                    <span className="text-xs font-semibold text-slate-400">
+                      / {replenishSkus !== null ? `${formatNum(replenishSkus)} SKU` : `${formatNum(summary?.replenish_mp_lines)} rute`}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {summary?.supply_store_from_wh2_qty != null
+                      ? `WH 2: ${formatNum(summary.supply_store_from_wh2_qty)} · WH 1: ${formatNum(summary.supply_store_from_wh1_qty)}`
+                      : `${formatNum(summary?.replenish_mp_lines)} rute supply`}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSubTab('replenish_wh1')}
+                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                >
+                  <div className="text-[11px] font-semibold text-slate-500">Replenish → WH 1</div>
+                  <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    {formatNum(summary?.replenish_wh1_qty)} pcs{' '}
+                    <span className="text-xs font-semibold text-slate-400">/ {formatNum(replenishWh1Skus)} SKU</span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {summary?.replenish_wh1_from_wh2_qty != null
+                      ? `WH 2: ${formatNum(summary.replenish_wh1_from_wh2_qty)} · Store: ${formatNum(summary.replenish_wh1_from_store_qty)}`
+                      : 'Stok online fast-moving'}
+                  </div>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setSubTab('balancing')}
@@ -770,68 +905,56 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setSubTab('replenish_mp')}
-                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
-                >
-                  <div className="text-[11px] font-semibold text-slate-500">Replenish MP → Toko</div>
-                  <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                    {formatNum(summary?.replenish_mp_qty)} pcs{' '}
-                    <span className="text-xs font-semibold text-slate-400">
-                      / {replenishSkus !== null ? `${formatNum(replenishSkus)} SKU` : `${formatNum(summary?.replenish_mp_lines)} rute`}
-                    </span>
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {`${formatNum(summary?.replenish_mp_lines)} rute replenish`}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => setSubTab('pull')}
                   className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
                 >
-                  <div className="text-[11px] font-semibold text-slate-500">Tarik ke Online</div>
+                  <div className="text-[11px] font-semibold text-slate-500">Tarik → WH 2 Buffer</div>
                   <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
                     {formatNum(summary?.pull_qty)} pcs{' '}
                     <span className="text-xs font-semibold text-slate-400">/ {formatNum(pullSkus)} SKU</span>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {`${formatNum(summary?.pull_lines)} rute penarikan`}
+                    {summary?.pull_to_wh2_from_store_qty != null
+                      ? `Store: ${formatNum(summary.pull_to_wh2_from_store_qty)} · WH 1: ${formatNum(summary.pull_to_wh2_from_wh1_qty)}`
+                      : `${formatNum(summary?.pull_lines)} rute penarikan`}
                   </div>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setSubTab('distribution')}
-                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                  onClick={() => setSubTab('dispatched')}
+                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer col-span-2 lg:col-span-1"
                 >
-                  <div className="text-[11px] font-semibold text-slate-500">
-                    Supply Gudang &amp; Terjual (YTD)
-                  </div>
-                  <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                    {formatNum(core.metadata.total_sales_2026?.qty)} pcs
+                  <div className="text-[11px] font-semibold text-slate-500">Dispatched (OTW)</div>
+                  <div className="text-lg font-black text-indigo-600 dark:text-indigo-400 mt-0.5 tabular-nums">
+                    {formatNum(core.dispatched_inventory?.active_total_qty)} pcs{' '}
+                    <span className="text-xs font-semibold text-slate-400">
+                      / {formatNum(core.dispatched_inventory?.active_total_skus)} SKU
+                    </span>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {core.distribution_analytics
-                      ? `Supply Store ${formatNum(core.distribution_analytics.summary.supply_ytd_qty)} pcs`
-                      : 'Cakupan qty penjualan YTD'}
+                    {core.dispatched_inventory
+                      ? `Store: ${formatNum(core.dispatched_inventory.active_to_store_qty)} · Hub: ${formatNum(core.dispatched_inventory.active_to_wh1_qty + core.dispatched_inventory.active_to_wh2_qty)}`
+                      : 'Aktif <= 21 hr'}
                   </div>
                 </button>
               </div>
             </div>
           )}
 
-          {/* 9 Sub-Tabs */}
+          {/* 11 Sub-Tabs */}
           <MobileExpandingTabs<BalancingSubTab>
             ariaLabel="Navigasi Modul Balancing & Analisa"
             activeId={subTab}
             onChange={setSubTab}
             expandOnMobile={false}
             items={[
-              { id: 'balancing', label: 'Mutasi Antar Toko', shortLabel: 'Mutasi', icon: ArrowRightLeft, badge: core.interstore_recommendations.length },
-              { id: 'replenish_mp', label: 'Replenish MP', shortLabel: 'Replenish', icon: PackagePlus, badge: summary?.replenish_mp_lines ?? 0 },
-              { id: 'pull', label: 'Tarik ke Online', shortLabel: 'Tarik Online', icon: SendToBack, badge: core.pull_recommendations.length },
-              { id: 'distribution', label: 'Distribusi Gudang', shortLabel: 'Distribusi', icon: Truck },
+              { id: 'replenish_mp', label: 'Supply Store', shortLabel: 'Supply', icon: PackagePlus, badge: summary?.replenish_mp_lines ?? 0 },
+              { id: 'replenish_wh1', label: 'Replenish WH 1', shortLabel: 'WH 1', icon: Database, badge: summary?.replenish_wh1_lines ?? core.replenish_wh1_recommendations?.length ?? 0 },
+              { id: 'balancing', label: 'Mutasi Toko', shortLabel: 'Mutasi', icon: ArrowRightLeft, badge: core.interstore_recommendations.length },
+              { id: 'pull', label: 'Tarik ke WH 2', shortLabel: 'Tarik WH 2', icon: SendToBack, badge: core.pull_recommendations.length },
+              { id: 'dispatched', label: 'Dispatched (OTW)', shortLabel: 'OTW', icon: Truck, badge: core.dispatched_inventory?.active_total_qty || null },
+              { id: 'distribution', label: 'Distribusi Gudang', shortLabel: 'Distribusi', icon: BarChart3 },
               { id: 'inventory_intelligence', label: 'Komposisi Store', shortLabel: 'Komposisi', icon: Store },
               { id: 'mapping', label: 'Matriks & Katalog', shortLabel: 'Matriks', icon: LayoutGrid },
               { id: 'paperbag', label: 'Paperbag', shortLabel: 'Paperbag', icon: ShoppingBag, badge: core.paperbag_analysis.critical_stores_count || null },
@@ -899,16 +1022,16 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             />
           )}
 
-          {/* 2. REPLENISH MP */}
+          {/* 2. SUPPLY STORE (Prioritas #1 WH 2 Buffer -> Fallback WH 1 Surplus) */}
           {subTab === 'replenish_mp' && (
             loadingHeavy && !heavy ? (
               <div className="py-12 flex items-center justify-center gap-2 text-slate-500">
                 <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
-                <span>Memuat daftar Replenish Marketplace...</span>
+                <span>Memuat daftar Supply Store...</span>
               </div>
             ) : (
               <RecommendationSection
-                title="Replenish Stok dari Marketplace ke Toko Fisik"
+                title="Supply Stok ke Store (Prioritas #1 WH 2 Buffer → Fallback WH 1 Surplus)"
                 rows={filteredRep}
                 page={repPage}
                 setPage={setRepPage}
@@ -916,7 +1039,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                 showValue={showValue}
                 searchValue={repSearch}
                 onSearchChange={(v) => { setRepSearch(v); setRepPage(1); }}
-                searchPlaceholder="Cari SKU, produk, atau toko tujuan..."
+                searchPlaceholder="Cari SKU, produk, sumber, atau toko tujuan..."
                 sortState={repSort}
                 onSortSelectChange={(next) => { setRepSort(next); setRepPage(1); }}
                 onSortChange={(nextKey) => {
@@ -924,21 +1047,26 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                   setRepSort({ key: toggled.key as RecSortKey, dir: toggled.dir });
                   setRepPage(1);
                 }}
-                hasActiveFilters={Boolean(repSearch || repCluster !== 'ALL' || repReceiver !== 'ALL' || repCategory !== 'ALL' || repPriority !== 'ALL' || repSort.key !== 'default')}
+                hasActiveFilters={Boolean(repSearch || repSourceHub !== 'ALL' || repCluster !== 'ALL' || repReceiver !== 'ALL' || repCategory !== 'ALL' || repPriority !== 'ALL' || repSort.key !== 'default')}
                 onResetFilters={() => {
-                  setRepSearch(''); setRepCluster('ALL'); setRepReceiver('ALL');
+                  setRepSearch(''); setRepSourceHub('ALL'); setRepCluster('ALL'); setRepReceiver('ALL');
                   setRepCategory('ALL'); setRepPriority('ALL'); setRepSort({ key: 'default', dir: 'desc' }); setRepPage(1);
                 }}
-                filterColsClass="grid-cols-2 lg:grid-cols-4"
+                filterColsClass="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
                 onInspect={setBasisItem}
                 onExport={() =>
                   exportRecommendationsToDealposCsv(
-                    `DealPOS_Replenish_from_Marketplace_${new Date().toISOString().slice(0, 10)}.csv`,
+                    `DealPOS_Supply_to_Store_${new Date().toISOString().slice(0, 10)}.csv`,
                     filteredRep
                   )
                 }
                 filterGrid={
                   <>
+                    <select value={repSourceHub} onChange={(e) => { setRepSourceHub(e.target.value); setRepPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                      <option value="ALL">Semua Sumber Hub</option>
+                      <option value="WH2">WH 2 · Warehouse (Buffer)</option>
+                      <option value="WH1">WH 1 · Marketplace (Surplus)</option>
+                    </select>
                     <select value={repCluster} onChange={(e) => { setRepCluster(e.target.value); setRepPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                       <option value="ALL">Semua Cluster</option>
                       {clusterList.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -951,7 +1079,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                       <option value="ALL">Semua Kategori</option>
                       {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
-                    <select value={repPriority} onChange={(e) => { setRepPriority(e.target.value); setRepPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                    <select value={repPriority} onChange={(e) => { setRepPriority(e.target.value); setRepPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs col-span-2 sm:col-span-1">
                       <option value="ALL">Semua Prioritas</option>
                       {repPriorities.map((p) => <option key={p} value={p}>{p}</option>)}
                     </select>
@@ -961,10 +1089,72 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             )
           )}
 
-          {/* 3. TARIK KE ONLINE */}
+          {/* 2B. REPLENISH WH 1 (Marketplace Online Fast-Moving) */}
+          {subTab === 'replenish_wh1' && (
+            <RecommendationSection
+              title="Replenish WH 1 · Marketplace (Stok Online Fast-Moving: #1 WH 2 Buffer → #2 Store)"
+              rows={filteredRepWh1}
+              page={wh1Page}
+              setPage={setWh1Page}
+              viewMode={viewMode}
+              showValue={showValue}
+              searchValue={wh1Search}
+              onSearchChange={(v) => { setWh1Search(v); setWh1Page(1); }}
+              searchPlaceholder="Cari SKU, nama produk, atau sumber..."
+              sortState={wh1Sort}
+              onSortSelectChange={(next) => { setWh1Sort(next); setWh1Page(1); }}
+              onSortChange={(nextKey) => {
+                const toggled = toggleSort(wh1Sort.key, wh1Sort.dir, nextKey, ['sku', 'donor', 'receiver'].includes(nextKey) ? 'asc' : 'desc');
+                setWh1Sort({ key: toggled.key as RecSortKey, dir: toggled.dir });
+                setWh1Page(1);
+              }}
+              hasActiveFilters={Boolean(wh1Search || wh1Source !== 'ALL' || wh1Cluster !== 'ALL' || wh1Donor !== 'ALL' || wh1Category !== 'ALL' || wh1Priority !== 'ALL' || wh1Sort.key !== 'default')}
+              onResetFilters={() => {
+                setWh1Search(''); setWh1Source('ALL'); setWh1Cluster('ALL'); setWh1Donor('ALL');
+                setWh1Category('ALL'); setWh1Priority('ALL'); setWh1Sort({ key: 'default', dir: 'desc' }); setWh1Page(1);
+              }}
+              filterColsClass="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+              onInspect={setBasisItem}
+              onExport={() =>
+                exportRecommendationsToDealposCsv(
+                  `DealPOS_Replenish_WH1_Marketplace_${new Date().toISOString().slice(0, 10)}.csv`,
+                  filteredRepWh1
+                )
+              }
+              filterGrid={
+                <>
+                  <select value={wh1Source} onChange={(e) => { setWh1Source(e.target.value); setWh1Page(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                    <option value="ALL">Semua Sumber</option>
+                    <option value="WH2">WH 2 · Warehouse (Buffer)</option>
+                    <option value="STORE">Store Fisik</option>
+                  </select>
+                  <select value={wh1Cluster} onChange={(e) => { setWh1Cluster(e.target.value); setWh1Page(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                    <option value="ALL">Semua Cluster Sumber</option>
+                    <option value="WH 2 · Buffer">WH 2 · Buffer</option>
+                    {clusterList.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <select value={wh1Donor} onChange={(e) => { setWh1Donor(e.target.value); setWh1Page(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                    <option value="ALL">Semua Outlet Asal</option>
+                    <option value={DEALPOS_WH2_BUFFER}>Warehouse (WH 2 · Buffer)</option>
+                    {dynamicRetailOutlets.map((o) => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                  <select value={wh1Category} onChange={(e) => { setWh1Category(e.target.value); setWh1Page(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                    <option value="ALL">Semua Kategori</option>
+                    {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <select value={wh1Priority} onChange={(e) => { setWh1Priority(e.target.value); setWh1Page(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs col-span-2 sm:col-span-1">
+                    <option value="ALL">Semua Prioritas</option>
+                    {wh1Priorities.map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </>
+              }
+            />
+          )}
+
+          {/* 3. TARIK KE WH 2 (Gudang Buffer) */}
           {subTab === 'pull' && (
             <RecommendationSection
-              title="Tarik Stok ke Marketplace (Online Hub)"
+              title="Tarik Stok Slow/Dead ke Warehouse (WH 2 · Gudang Buffer)"
               rows={filteredPull}
               page={pullPage}
               setPage={setPullPage}
@@ -972,7 +1162,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               showValue={showValue}
               searchValue={pullSearch}
               onSearchChange={(v) => { setPullSearch(v); setPullPage(1); }}
-              searchPlaceholder="Cari SKU, produk, atau toko asal..."
+              searchPlaceholder="Cari SKU, produk, atau outlet asal..."
               sortState={pullSort}
               onSortSelectChange={(next) => { setPullSort(next); setPullPage(1); }}
               onSortChange={(nextKey) => {
@@ -980,42 +1170,60 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                 setPullSort({ key: toggled.key as RecSortKey, dir: toggled.dir });
                 setPullPage(1);
               }}
-              hasActiveFilters={Boolean(pullSearch || pullCluster !== 'ALL' || pullDonor !== 'ALL' || pullCategory !== 'ALL' || pullPriority !== 'ALL' || pullSort.key !== 'default')}
+              hasActiveFilters={Boolean(pullSearch || pullSource !== 'ALL' || pullCluster !== 'ALL' || pullDonor !== 'ALL' || pullCategory !== 'ALL' || pullPriority !== 'ALL' || pullSort.key !== 'default')}
               onResetFilters={() => {
-                setPullSearch(''); setPullCluster('ALL'); setPullDonor('ALL');
+                setPullSearch(''); setPullSource('ALL'); setPullCluster('ALL'); setPullDonor('ALL');
                 setPullCategory('ALL'); setPullPriority('ALL'); setPullSort({ key: 'default', dir: 'desc' }); setPullPage(1);
               }}
-              filterColsClass="grid-cols-2 lg:grid-cols-4"
+              filterColsClass="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
               onInspect={setBasisItem}
               onExport={() =>
                 exportRecommendationsToDealposCsv(
-                  `DealPOS_Pull_to_Marketplace_${new Date().toISOString().slice(0, 10)}.csv`,
+                  `DealPOS_Pull_to_WH2_Buffer_${new Date().toISOString().slice(0, 10)}.csv`,
                   filteredPull
                 )
               }
               filterGrid={
                 <>
+                  <select value={pullSource} onChange={(e) => { setPullSource(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                    <option value="ALL">Semua Asal</option>
+                    <option value="STORE">Store Fisik</option>
+                    <option value="WH1">WH 1 · Marketplace</option>
+                  </select>
                   <select value={pullCluster} onChange={(e) => { setPullCluster(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Cluster</option>
+                    <option value="WH 1 · Online">WH 1 · Online</option>
                     {clusterList.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
                   <select value={pullDonor} onChange={(e) => { setPullDonor(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Outlet Asal</option>
+                    <option value={DEALPOS_WH1_ONLINE}>Marketplace (WH 1 · Online)</option>
                     {dynamicRetailOutlets.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
                   <select value={pullCategory} onChange={(e) => { setPullCategory(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Kategori</option>
                     {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
-                  <select value={pullPriority} onChange={(e) => { setPullPriority(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                  <select value={pullPriority} onChange={(e) => { setPullPriority(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs col-span-2 sm:col-span-1">
                     <option value="ALL">Semua Prioritas</option>
-                    <option value="Urgent">Urgent Online Restock</option>
                     <option value="Toko Tutup">Toko Tutup</option>
-                    <option value="Broken">Broken Size</option>
-                    <option value="Dead Stock">Dead Stock</option>
+                    <option value="Broken Size">Broken Size</option>
+                    <option value="Slow/Dead Stock">Slow/Dead Store</option>
+                    <option value="Slow/Dead WH 1">Slow/Dead WH 1</option>
                   </select>
                 </>
               }
+            />
+          )}
+
+          {/* 3A. DISPATCHED (OTW) */}
+          {subTab === 'dispatched' && (
+            <DispatchedInventoryTab
+              summary={core.dispatched_inventory}
+              items={dispatchedItemsList}
+              loadingItems={loadingHeavy && !heavy}
+              viewMode={viewMode}
+              onRequestRecompute={handleSaveConfigAndRecompute}
             />
           )}
 
@@ -1025,6 +1233,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               data={core.distribution_analytics}
               viewMode={viewMode}
               onRequestRecompute={handleSaveConfigAndRecompute}
+              onOpenDispatched={() => setSubTab('dispatched')}
             />
           )}
 
@@ -2262,13 +2471,20 @@ const RecommendationSection: React.FC<{
                   <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
                     <div className="min-w-0">
                       <div className="text-[10px] text-slate-400">Sumber (Donor)</div>
-                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{r.donor_outlet}</div>
-                      <div className="text-[10px] text-slate-500 truncate">{r.donor_cluster} · {r.donor_days_on_shelf} hr</div>
+                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{formatOutletDisplay(r.donor_outlet).main}</div>
+                      <div className="text-[10px] text-slate-500 truncate">{formatOutletDisplay(r.donor_outlet).tag || r.donor_cluster} · {r.donor_days_on_shelf} hr</div>
                     </div>
                     <div className="min-w-0 text-right">
                       <div className="text-[10px] text-slate-400">Tujuan (Receiver)</div>
-                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{r.receiver_outlet}</div>
-                      <div className="text-[10px] text-slate-500 truncate">{r.receiver_cluster}</div>
+                      <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{formatOutletDisplay(r.receiver_outlet).main}</div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        {formatOutletDisplay(r.receiver_outlet).tag || r.receiver_cluster}
+                        {(r.basis?.receiver?.dispatched_in || 0) > 0 && (
+                          <span className="ml-1 font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                            +{r.basis.receiver.dispatched_in} OTW
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -2318,12 +2534,45 @@ const RecommendationSection: React.FC<{
                         </div>
                       </td>
                       <td className="p-2.5">
-                        <div className="font-bold">{r.donor_outlet}</div>
-                        <div className="text-[10px] text-slate-500">{r.donor_cluster} · {r.donor_days_on_shelf} hr</div>
+                        {(() => {
+                          const dDisp = formatOutletDisplay(r.donor_outlet);
+                          return (
+                            <>
+                              <div className="font-bold">{dDisp.main}</div>
+                              <div className="flex flex-wrap items-center gap-1 mt-0.5 text-[10px] text-slate-500">
+                                {dDisp.tag ? (
+                                  <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${dDisp.tagCls}`}>{dDisp.tag}</span>
+                                ) : (
+                                  <span>{r.donor_cluster}</span>
+                                )}
+                                <span>· {r.donor_days_on_shelf} hr</span>
+                              </div>
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="p-2.5">
-                        <div className="font-bold">{r.receiver_outlet}</div>
-                        <div className="text-[10px] text-slate-500">{r.receiver_cluster}</div>
+                        {(() => {
+                          const rDisp = formatOutletDisplay(r.receiver_outlet);
+                          const otw = r.basis?.receiver?.dispatched_in || 0;
+                          return (
+                            <>
+                              <div className="font-bold">{rDisp.main}</div>
+                              <div className="flex flex-wrap items-center gap-1 mt-0.5 text-[10px] text-slate-500">
+                                {rDisp.tag ? (
+                                  <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${rDisp.tagCls}`}>{rDisp.tag}</span>
+                                ) : (
+                                  <span>{r.receiver_cluster}</span>
+                                )}
+                                {otw > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono font-bold text-[9px]">
+                                    +{otw} OTW
+                                  </span>
+                                )}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="p-2.5 text-center">
                         <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono font-black">
@@ -2363,7 +2612,26 @@ const RecommendationSection: React.FC<{
                   <span className="px-2 py-0.5 rounded bg-indigo-600 text-white font-mono font-bold">{r.quantity} pcs</span>
                 </div>
                 <div className="font-bold text-slate-900 dark:text-white">{r.product_name} ({r.variant})</div>
-                <div className="text-[11px] font-semibold">{r.donor_outlet} → {r.receiver_outlet}</div>
+                <div className="text-[11px] font-semibold flex flex-wrap items-center gap-1">
+                  <span>{formatOutletDisplay(r.donor_outlet).main}</span>
+                  {formatOutletDisplay(r.donor_outlet).tag && (
+                    <span className={`px-1 py-0.2 rounded border text-[9px] font-bold ${formatOutletDisplay(r.donor_outlet).tagCls}`}>
+                      {formatOutletDisplay(r.donor_outlet).tag}
+                    </span>
+                  )}
+                  <span className="text-slate-400">→</span>
+                  <span>{formatOutletDisplay(r.receiver_outlet).main}</span>
+                  {formatOutletDisplay(r.receiver_outlet).tag && (
+                    <span className={`px-1 py-0.2 rounded border text-[9px] font-bold ${formatOutletDisplay(r.receiver_outlet).tagCls}`}>
+                      {formatOutletDisplay(r.receiver_outlet).tag}
+                    </span>
+                  )}
+                  {(r.basis?.receiver?.dispatched_in || 0) > 0 && (
+                    <span className="px-1 py-0.2 rounded border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono font-bold text-[9px]">
+                      +{r.basis.receiver.dispatched_in} OTW
+                    </span>
+                  )}
+                </div>
                 <div className="text-[11px] text-slate-500 line-clamp-2">{r.reason}</div>
               </div>
             ))}

@@ -9,10 +9,17 @@ Panduan standar perhitungan, diagnosa, dan penyajian analisa distribusi barang u
 
 ---
 
-## 1. Prinsip Dasar Analisa Operasional (Qty-First)
+## 1. Prinsip Dasar Analisa Operasional (Qty-First & Dual-Warehouse)
 Dalam operasional gudang, merchandising, dan alokasi cabang:
 - **Gunakan satuan unit fisik (`pcs` & `SKU`) sebagai acuan utama** agar analisa tidak terdistorsi oleh promo/diskon harga atau kategori berharga tinggi (mis. Dress vs Top/Belt).
-- Metrik nilai (`Rp`) hanya bersifat pelengkap opsional untuk review manajemen keuangan.
+- Metrik nilai (`Rp`) **tidak ditampilkan** di UI Analisa & Balancing (strict Qty-Only).
+- **Peran Dual-Warehouse DealPOS**:
+  - **`Warehouse` (WH 2 · Buffer)**: gudang buffer utama dan **prioritas #1 sumber supply** ke Store Fisik maupun ke WH 1. Sekaligus menjadi tujuan penarikan stok *slow/dead* dari Store & WH 1.
+  - **`Marketplace` (WH 1 · Online)**: stok *fast-moving* untuk kanal online (Shopee, TikTok, Website, dll.). Di-replenish dari WH 2 (#1) lalu Store surplus (#2); hanya menjadi *fallback* supply ke Store bila WH 2 kurang dan memiliki surplus di atas *safety stock*.
+- **Stok Efektif (Static + Dispatched OTW)**:
+  - `Stok Efektif = Stok Fisik Statis + Dispatched Aktif (<= 21 hari, non-ghost, non-merch filtered)`.
+  - Gunakan **Stok Efektif** untuk menghitung `WOC`, `DOI`, *Stockout*, dan `net_need` (mencegah kirim ganda atas barang yang sedang dalam perjalanan).
+  - Gunakan **Stok Fisik Statis** untuk kapasitas donor/pengambilan (barang OTW tidak boleh didonorkan).
 
 ---
 
@@ -20,8 +27,8 @@ Dalam operasional gudang, merchandising, dan alokasi cabang:
 
 | KPI | Rumus (Qty) | Interpretasi Operasional |
 | :--- | :--- | :--- |
-| **WOC (Weeks of Cover)** | `Stok Saat Ini ÷ (Demand Harian Efektif × 7)` | Berapa minggu stok toko bertahan pada laju jual terbaru. **< 5 mgg**: menipis/urgent restock; **5–12 mgg**: sehat; **> 12 mgg**: stok padat/berlebih. |
-| **DOI (Days of Inventory)** | `Stok Saat Ini ÷ Velocity Harian (30 hr)` | Ketahanan stok dalam satuan hari (dipakai di alokasi SKU-level target 21 hari). |
+| **WOC (Weeks of Cover)** | `Stok Efektif (Fisik + OTW ≤21 hr) ÷ (Demand Harian Efektif × 7)` | Berapa minggu stok toko bertahan pada laju jual terbaru. **< 5 mgg**: menipis/urgent restock; **5–12 mgg**: sehat; **> 12 mgg**: stok padat/berlebih. |
+| **DOI (Days of Inventory)** | `Stok Efektif ÷ Velocity Harian (30 hr)` | Ketahanan stok dalam satuan hari (dipakai di alokasi SKU-level target 21 hari). |
 | **Sell-Through Rate (STR 30 Hr)** | `Jual 30 Hr ÷ (Stok Saat Ini + Jual 30 Hr) × 100%` | Mengukur seberapa cepat stok yang tersedia terjual habis. STR tinggi + WOC rendah = prioritas utama kirim ulang. |
 | **Supply-to-Sales Ratio (SSR)** | `Supply Diterima ÷ Penjualan Store` | **= 1,0×**: kiriman seimbang dengan barang keluar; **> 1,35×** berkelanjutan: stok menumpuk; **< 0,8×**: toko menguras cadangan raknya. |
 | **Share-Gap Allocation (`%Gap`)** | `% Share Supply Toko − % Share Sales Toko` | Memastikan toko kontributor omzet/qty terbesar mendapat porsi kiriman yang adil. Gap `<= -1,5%` = **Under-Supplied**. |
@@ -45,9 +52,9 @@ Untuk memprediksi berapa banyak barang yang berpotensi dibutuhkan toko dalam wak
    - Jika `WOC > 12 minggu`: faktor `0.80` (tahan 20% agar toko menguras stok lama terlebih dahulu).
 4. **Proyeksi Kebutuhan Supply `H` Hari (`H ∈ {7, 14, 30}`)**:
    `Need_H = max(0, round(V_weighted × M × H × WOC_Factor))`
-   *(Disandingkan langsung dengan `InTransit_Aktif_7d` di kolom outlet agar admin dapat memotong kiriman yang sedang OTW minggu ini secara transparan).*
+   *(WOC dihitung dari `Stok Efektif = Stok Fisik + Dispatched Aktif <= 21 hari`, dan qty OTW per toko disandingkan langsung di kolom outlet + tab `Dispatched (OTW)`).*
 5. **Pendamping SKU-Level (`sku_deficit_now`)**:
-   Selalu tampilkan defisit agregat level-SKU (`SUM(max(0, target_21d_sku - stock_sku))`) di samping proyeksi agregat toko, karena toko ber-WOC tinggi tetap bisa kekurangan ukuran/model *best-seller* yang stoknya nol.
+   Selalu tampilkan defisit agregat level-SKU (`SUM(max(0, target_21d_sku - effective_stock_sku))`) di samping proyeksi agregat toko, karena toko ber-WOC tinggi tetap bisa kekurangan ukuran/model *best-seller* yang stoknya nol.
 
 ---
 

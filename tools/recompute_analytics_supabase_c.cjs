@@ -151,11 +151,34 @@ async function uploadGzipBlob(storagePath, gzBuffer) {
   if (!dist) throw new Error('distribution_analytics missing from computeBalancingAnalytics output!');
 
   const ds = dist.summary;
+  console.log('\n=== DUAL-WAREHOUSE & DISPATCHED AUDIT ===');
+  const pkgVer = (() => {
+    try { return JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8')).version || 'unknown'; } catch { return 'unknown'; }
+  })();
+  const bs = full.metadata?.balancing_summary || {};
+  const di = full.dispatched_inventory || {};
+  console.log(`WH 2 (Warehouse Buffer) Ready : ${ds.wh_stock_qty} pcs | WH 1 (Marketplace Online) Ready : ${ds.mp_stock_qty} pcs`);
+  console.log(`Dispatched Active (<=${di.active_window_days || 21}d)    : ${di.active_total_qty || 0} pcs / ${di.active_total_skus || 0} SKU (Store=${di.active_to_store_qty || 0}, WH1=${di.active_to_wh1_qty || 0}, WH2=${di.active_to_wh2_qty || 0})`);
+  console.log(`Dispatched Overdue (22-30d)   : ${di.overdue_total_qty || 0} pcs / ${di.overdue_total_skus || 0} SKU | Ghosts Filtered=${di.ghosts_filtered_count || 0} rows (${di.ghosts_filtered_qty || 0} pcs)`);
+  console.log(`Top 6 Dispatched Dest         : ${(di.by_destination || []).slice(0, 6).map((d) => `${d.destination}=${d.active_qty}(${d.active_skus}sku)`).join(', ')}`);
+  console.log(`Pass 1 Replenish WH 1         : ${bs.replenish_wh1_qty || 0} pcs (${bs.replenish_wh1_lines || 0} rute, ${bs.replenish_wh1_skus || 0} SKU) | WH2=${bs.replenish_wh1_from_wh2_qty || 0}, Store=${bs.replenish_wh1_from_store_qty || 0}`);
+  console.log(`Pass 2 Supply Store           : ${bs.replenish_mp_qty || 0} pcs (${bs.replenish_mp_lines || 0} rute, ${bs.replenish_mp_skus || 0} SKU) | WH2=${bs.supply_store_from_wh2_qty || 0}, WH1=${bs.supply_store_from_wh1_qty || 0}`);
+  console.log(`Pass 3 Inter-Store            : ${bs.interstore_qty || 0} pcs (${bs.interstore_lines || 0} rute, ${bs.interstore_skus || 0} SKU)`);
+  console.log(`Pass 4 Pull -> WH 2 Buffer    : ${bs.pull_qty || 0} pcs (${bs.pull_lines || 0} rute, ${bs.pull_skus || 0} SKU) | Store=${bs.pull_to_wh2_from_store_qty || 0}, WH1=${bs.pull_to_wh2_from_wh1_qty || 0}`);
+
+  // Anti-roundtrip check on WH 1 (Marketplace)
+  const wh1InSkus = new Set((full.replenish_wh1_recommendations || []).map((r) => r.sku));
+  const wh1OutSupplySkus = new Set((full.replenish_mp_recommendations || []).filter((r) => r.donor_outlet === 'Marketplace').map((r) => r.sku));
+  const wh1OutPullSkus = new Set((full.pull_recommendations || []).filter((r) => r.donor_outlet === 'Marketplace').map((r) => r.sku));
+  const roundtripSupply = [...wh1InSkus].filter((s) => wh1OutSupplySkus.has(s));
+  const roundtripPull = [...wh1InSkus].filter((s) => wh1OutPullSkus.has(s));
+  console.log(`Anti-Roundtrip WH 1           : supplyOverlap=${roundtripSupply.length}, pullOverlap=${roundtripPull.length}`);
+
   console.log('\n=== DISTRIBUTION ANALYTICS AUDIT ===');
   console.log(`Reference Date   : ${ds.reference_date} (${ds.elapsed_weeks} weeks elapsed)`);
-  console.log(`Supply YTD       : ${ds.supply_ytd_qty} pcs (WH: ${ds.supply_wh_ytd_qty}, MP: ${ds.supply_mp_ytd_qty}) | Avg/mgg: ${ds.avg_weekly_supply_qty} pcs`);
+  console.log(`Supply YTD       : ${ds.supply_ytd_qty} pcs (WH2: ${ds.supply_wh_ytd_qty}, WH1: ${ds.supply_mp_ytd_qty}) | Avg/mgg: ${ds.avg_weekly_supply_qty} pcs`);
   console.log(`Return YTD       : ${ds.return_ytd_qty} pcs (${ds.return_rate_pct}%) | Avg/mgg: ${ds.avg_weekly_return_qty} pcs | Net Supply: ${ds.net_supply_ytd_qty} pcs`);
-  console.log(`Hub Ready Stock  : ${ds.total_hub_stock_qty} pcs (WH: ${ds.wh_stock_qty}, MP: ${ds.mp_stock_qty}) | Active In-Transit (<=7d): ${ds.in_transit_active_qty} pcs`);
+  console.log(`Hub Ready Stock  : ${ds.total_hub_stock_qty} pcs (WH2: ${ds.wh_stock_qty}, WH1: ${ds.mp_stock_qty}) | Active In-Transit (<=${ds.in_transit_window_days || 21}d): ${ds.in_transit_active_qty} pcs`);
   console.log(`Forecast Supply  : 7d = ${ds.forecast_supply_7d_total} pcs | 14d = ${ds.forecast_supply_14d_total} pcs | 30d = ${ds.forecast_supply_30d_total} pcs | SKU Deficit Now = ${ds.sku_deficit_total} pcs`);
   console.log('Return Causes    :', dist.return_causes.buckets.map((b) => `${b.key}=${b.qty} (${b.pct}%)`).join(', '));
   const causeSum = dist.return_causes.buckets.reduce((s, b) => s + b.qty, 0);
@@ -202,7 +225,7 @@ async function uploadGzipBlob(storagePath, gzBuffer) {
         version_tag: versionTag,
         reference_date: full.metadata?.reference_date || '',
         generated_at: nowIso,
-        generated_by: 'Recompute CLI (v2.59.0)',
+        generated_by: `Recompute CLI (v${pkgVer})`,
         summary_json: full.metadata?.balancing_summary || {},
         core_path: corePath,
         heavy_path: heavyPath,

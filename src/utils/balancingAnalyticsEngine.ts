@@ -4,6 +4,11 @@
 // Aggregates huge raw DealPOS Outbound & Transfer CSVs into compact packs.
 // =============================================================================
 
+export const DEALPOS_WH1_ONLINE = 'Marketplace';
+export const DEALPOS_WH2_BUFFER = 'Warehouse';
+export const ACTIVE_DISPATCHED_WINDOW_DAYS = 21;
+export const OVERDUE_DISPATCHED_MAX_DAYS = 30;
+
 export const COLOR_GROUPS: Record<string, string[]> = {
   'Monokrom (Black & White)': ['black', 'white', 'grey', 'gray', 'charcoal', 'silver', 'ash', 'bw'],
   'Earth Tone': [
@@ -278,8 +283,8 @@ export interface CompactOutboundPack {
   maxDate?: string;
 }
 
-// [eventDateYYYYMMDD, src, dest, sku, qty, logType, status, effectiveInboundDateYYYYMMDD]
-export type CompactTransferEventTuple = [string, string, string, string, number, string, string, string];
+// [eventDateYYYYMMDD, src, dest, sku, qty, logType, status, effectiveInboundDateYYYYMMDD, transferNumber?]
+export type CompactTransferEventTuple = [string, string, string, string, number, string, string, string, string?];
 
 export interface CompactTransferPack {
   periodKey: string; // YYYY-MM
@@ -364,6 +369,56 @@ export interface ActiveCatalogEntry {
   tot_sales_ytd: number;
   total_stock: number;
   total_sales: number;
+  dispatched_in?: Record<string, number>;
+  tot_dispatched_in?: number;
+}
+
+export interface DispatchedItemRow {
+  dispatch_date: string;
+  estimated_arrival: string;
+  age_days: number;
+  is_active_window: boolean;
+  source: string;
+  destination: string;
+  destination_type: 'Fisik' | 'WH1_Online' | 'WH2_Buffer' | 'Lainnya';
+  destination_cluster: string;
+  sku: string;
+  product_name: string;
+  variant: string;
+  macro_category: string;
+  qty: number;
+  log_type: string;
+}
+
+export interface DispatchedDestinationSummary {
+  destination: string;
+  destination_type: 'Fisik' | 'WH1_Online' | 'WH2_Buffer' | 'Lainnya';
+  cluster: string;
+  active_qty: number;
+  active_skus: number;
+  from_wh2_qty: number;
+  from_wh1_qty: number;
+  from_store_qty: number;
+  from_other_qty: number;
+  overdue_qty: number;
+  oldest_dispatch_date: string;
+}
+
+export interface DispatchedInventorySummary {
+  reference_date: string;
+  active_window_days: number;
+  overdue_max_days: number;
+  active_total_qty: number;
+  active_total_skus: number;
+  active_to_store_qty: number;
+  active_to_wh1_qty: number;
+  active_to_wh2_qty: number;
+  overdue_total_qty: number;
+  overdue_total_skus: number;
+  ghosts_filtered_count: number;
+  ghosts_filtered_qty: number;
+  by_destination: DispatchedDestinationSummary[];
+  items?: DispatchedItemRow[];
 }
 
 export type BalancingSkuHistoryMap = Record<string, { t: any[][]; s: any[][] }>;
@@ -494,6 +549,7 @@ export interface DistributionStoreRankingRow {
   current_stock: number;
   stock_share_pct: number;
   in_transit_qty: number;
+  effective_stock: number;
   share_gap_pct: number; // supply_share_pct - sales_share_pct
   // Return (Store -> Hub)
   return_ytd: number;
@@ -559,6 +615,10 @@ export interface DistributionAnalytics {
     wh_stock_qty: number;
     mp_stock_qty: number;
     in_transit_active_qty: number;
+    in_transit_window_days: number;
+    in_transit_to_stores_qty: number;
+    in_transit_to_wh1_qty: number;
+    in_transit_to_wh2_qty: number;
     sell_through_30d_pct: number;
     supply_sales_ratio_30d: number;
     forecast_sales_7d_total: number;
@@ -604,6 +664,19 @@ export interface BalancingCoreSnapshot {
       replenish_mp_skus?: number;
       replenish_mp_qty: number;
       replenish_mp_value: number;
+      supply_store_from_wh2_qty?: number;
+      supply_store_from_wh1_qty?: number;
+      replenish_wh1_lines?: number;
+      replenish_wh1_skus?: number;
+      replenish_wh1_qty?: number;
+      replenish_wh1_from_wh2_qty?: number;
+      replenish_wh1_from_store_qty?: number;
+      pull_to_wh2_from_store_qty?: number;
+      pull_to_wh2_from_wh1_qty?: number;
+      dispatched_active_qty?: number;
+      dispatched_active_skus?: number;
+      dispatched_to_store_qty?: number;
+      dispatched_ghosts_filtered?: number;
     };
     data_freshness?: BalancingDataFreshness;
   };
@@ -619,6 +692,8 @@ export interface BalancingCoreSnapshot {
   color_groups_reference: Record<string, string[]>;
   interstore_recommendations: BalancingRecommendation[];
   pull_recommendations: BalancingRecommendation[];
+  replenish_wh1_recommendations?: BalancingRecommendation[];
+  dispatched_inventory?: DispatchedInventorySummary;
   paperbag_analysis: {
     gudang_ready_stock: { kecil: number; besar: number; total: number };
     gudang_production_alert: any;
@@ -652,6 +727,7 @@ export interface BalancingCoreSnapshot {
 export interface BalancingHeavySnapshot {
   replenish_mp_recommendations: BalancingRecommendation[];
   active_catalog: ActiveCatalogEntry[];
+  dispatched_items?: DispatchedItemRow[];
 }
 
 export type BalancingFullData = BalancingCoreSnapshot &
@@ -1241,7 +1317,11 @@ export function aggregateTransferCsvs(rawCsvTexts: string[]): Map<string, Compac
       }
       if (!pack.minDate || eventDate < pack.minDate) pack.minDate = eventDate;
       if (!pack.maxDate || eventDate > pack.maxDate) pack.maxDate = eventDate;
-      pack.events.push([eventDate, src, dest, sku, qty, logType, status, effectiveDate]);
+      if (trNum) {
+        pack.events.push([eventDate, src, dest, sku, qty, logType, status, effectiveDate, trNum]);
+      } else {
+        pack.events.push([eventDate, src, dest, sku, qty, logType, status, effectiveDate]);
+      }
     }
   }
 
@@ -1310,10 +1390,47 @@ export function mergeTransferPacks(
     if (!incomingDates.has(dt)) keptExistingDates++;
   }
 
-  const combined = dedupEvents([
+  const combinedRaw = dedupEvents([
     ...existing.events.filter((e) => !incomingDates.has(e[0])),
     ...incoming.events,
   ]);
+  // Strip stale Dispatched rows from existing/combined when a matching Received exists
+  const recTrNums = new Set<string>();
+  const recDatesByKey = new Map<string, string[]>();
+  for (const e of combinedRaw) {
+    if (e[6] === 'Received') {
+      if (e[8]) recTrNums.add(e[8]);
+      const rk = `${e[1]}|${e[2]}|${e[3]}|${e[4]}`;
+      let list = recDatesByKey.get(rk);
+      if (!list) {
+        list = [];
+        recDatesByKey.set(rk, list);
+      }
+      list.push(e[0]);
+    }
+  }
+  const usedRecIdx = new Map<string, Set<number>>();
+  const combined = combinedRaw.filter((e) => {
+    if (!String(e[6] || '').startsWith('Dispatched')) return true;
+    if (e[8] && recTrNums.has(e[8])) return false;
+    const rk = `${e[1]}|${e[2]}|${e[3]}|${e[4]}`;
+    const rDates = recDatesByKey.get(rk);
+    if (!rDates) return true;
+    let used = usedRecIdx.get(rk);
+    if (!used) {
+      used = new Set();
+      usedRecIdx.set(rk, used);
+    }
+    for (let idx = 0; idx < rDates.length; idx++) {
+      if (used.has(idx)) continue;
+      const diff = diffDaysIso(rDates[idx], e[0]);
+      if (diff >= 0 && diff <= ACTIVE_DISPATCHED_WINDOW_DAYS) {
+        used.add(idx);
+        return false;
+      }
+    }
+    return true;
+  });
   let minDate = '';
   let maxDate = '';
   for (const e of combined) {
@@ -1943,17 +2060,258 @@ export function computeBalancingAnalytics(params: {
     };
   }
 
-  // 5. Three-Pass Balancing & Pull Engine
+  // 5. Dispatched (OTW) Active Detection + Ghost-Dispatched Guard (cross-year safe)
+  const getDestType = (name: string): DispatchedItemRow['destination_type'] => {
+    if (name === DEALPOS_WH1_ONLINE) return 'WH1_Online';
+    if (name === DEALPOS_WH2_BUFFER) return 'WH2_Buffer';
+    if (retailOutletSet.has(name)) return 'Fisik';
+    return 'Lainnya';
+  };
+
+  const recTrNumsGlobal = new Set<string>();
+  const recDatesGlobal = new Map<string, string[]>();
+  const rawDispatchedCandidates: Array<[string, string, string, string, number, string, string, string]> = [];
+
+  for (const tp of params.transferPacks) {
+    if (tp.year !== currentYear && tp.year !== prevYear) continue;
+    for (const ev of tp.events) {
+      const [evDate, src, dest, sku, qty, logType, status, effDate, trNum] = ev;
+      if (!evDate || qty <= 0) continue;
+      if (status === 'Received') {
+        if (trNum) recTrNumsGlobal.add(trNum);
+        const rk = `${src}|${dest}|${sku}|${qty}`;
+        let list = recDatesGlobal.get(rk);
+        if (!list) {
+          list = [];
+          recDatesGlobal.set(rk, list);
+        }
+        list.push(evDate);
+      } else if (String(status || '').startsWith('Dispatched') && !isNonMerchTransferItem(sku, logType)) {
+        const age = diffDaysIso(refDate, evDate);
+        if (age >= 0 && age <= OVERDUE_DISPATCHED_MAX_DAYS) {
+          rawDispatchedCandidates.push([evDate, src, dest, sku, qty, normalizeTransferLogType(logType), effDate || evDate, trNum || '']);
+        }
+      }
+    }
+  }
+
+  // Sort received dates ascending for deterministic matching
+  for (const list of recDatesGlobal.values()) {
+    list.sort();
+  }
+  const usedRecGlobal = new Map<string, Set<number>>();
+  let dispatchedGhostsCount = 0;
+  let dispatchedGhostsQty = 0;
+
+  const dispatchedInBySkuDest = new Map<string, number>();
+  const dispatchedInByOutlet: Record<string, number> = {};
+  const dispatchedInBySku = new Map<string, Record<string, number>>();
+  const dispatchedAggMap = new Map<string, DispatchedItemRow>();
+  const dispatchedDestAcc = new Map<
+    string,
+    {
+      destType: DispatchedItemRow['destination_type'];
+      cluster: string;
+      activeQty: number;
+      activeSkuSet: Set<string>;
+      fromWh2: number;
+      fromWh1: number;
+      fromStore: number;
+      fromOther: number;
+      overdueQty: number;
+      oldestDate: string;
+    }
+  >();
+
+  const activeDispSkusAll = new Set<string>();
+  const overdueDispSkusAll = new Set<string>();
+  let activeDispTotalQty = 0;
+  let activeDispToStoreQty = 0;
+  let activeDispToWh1Qty = 0;
+  let activeDispToWh2Qty = 0;
+  let overdueDispTotalQty = 0;
+
+  rawDispatchedCandidates.sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [evDate, src, dest, sku, qty, normLt, effDate, trNum] of rawDispatchedCandidates) {
+    let isGhost = false;
+    if (trNum && recTrNumsGlobal.has(trNum)) {
+      isGhost = true;
+    } else {
+      const rk = `${src}|${dest}|${sku}|${qty}`;
+      const rDates = recDatesGlobal.get(rk);
+      if (rDates) {
+        let used = usedRecGlobal.get(rk);
+        if (!used) {
+          used = new Set();
+          usedRecGlobal.set(rk, used);
+        }
+        for (let idx = 0; idx < rDates.length; idx++) {
+          if (used.has(idx)) continue;
+          const gap = diffDaysIso(rDates[idx], evDate);
+          if (gap >= 0 && gap <= ACTIVE_DISPATCHED_WINDOW_DAYS) {
+            used.add(idx);
+            isGhost = true;
+            break;
+          }
+        }
+      }
+    }
+    if (isGhost) {
+      dispatchedGhostsCount += 1;
+      dispatchedGhostsQty += qty;
+      continue;
+    }
+
+    const age = diffDaysIso(refDate, evDate);
+    const isActiveWindow = age <= ACTIVE_DISPATCHED_WINDOW_DAYS;
+    const destType = getDestType(dest);
+    const destCluster =
+      destType === 'WH1_Online'
+        ? 'WH 1 · Online'
+        : destType === 'WH2_Buffer'
+          ? 'WH 2 · Buffer'
+          : effectiveClusters[dest] || 'Other';
+
+    const invMeta = params.inventoryPack.items[sku];
+    const aggKey = `${evDate}|${src}|${dest}|${sku}|${normLt}`;
+    const existingRow = dispatchedAggMap.get(aggKey);
+    if (existingRow) {
+      existingRow.qty += qty;
+    } else {
+      dispatchedAggMap.set(aggKey, {
+        dispatch_date: evDate,
+        estimated_arrival: effDate,
+        age_days: age,
+        is_active_window: isActiveWindow,
+        source: src,
+        destination: dest,
+        destination_type: destType,
+        destination_cluster: destCluster,
+        sku,
+        product_name: invMeta?.product || sku,
+        variant: invMeta?.variant || '',
+        macro_category: invMeta?.macroCategory || 'LAINNYA',
+        qty,
+        log_type: normLt,
+      });
+    }
+
+    let dAcc = dispatchedDestAcc.get(dest);
+    if (!dAcc) {
+      dAcc = {
+        destType,
+        cluster: destCluster,
+        activeQty: 0,
+        activeSkuSet: new Set(),
+        fromWh2: 0,
+        fromWh1: 0,
+        fromStore: 0,
+        fromOther: 0,
+        overdueQty: 0,
+        oldestDate: '',
+      };
+      dispatchedDestAcc.set(dest, dAcc);
+    }
+
+    if (isActiveWindow) {
+      activeDispTotalQty += qty;
+      activeDispSkusAll.add(sku);
+      if (destType === 'Fisik') activeDispToStoreQty += qty;
+      else if (destType === 'WH1_Online') activeDispToWh1Qty += qty;
+      else if (destType === 'WH2_Buffer') activeDispToWh2Qty += qty;
+
+      const skDestKey = `${sku}::${dest}`;
+      dispatchedInBySkuDest.set(skDestKey, (dispatchedInBySkuDest.get(skDestKey) || 0) + qty);
+      dispatchedInByOutlet[dest] = (dispatchedInByOutlet[dest] || 0) + qty;
+      let perSkuDest = dispatchedInBySku.get(sku);
+      if (!perSkuDest) {
+        perSkuDest = {};
+        dispatchedInBySku.set(sku, perSkuDest);
+      }
+      perSkuDest[dest] = (perSkuDest[dest] || 0) + qty;
+
+      dAcc.activeQty += qty;
+      dAcc.activeSkuSet.add(sku);
+      if (src === DEALPOS_WH2_BUFFER) dAcc.fromWh2 += qty;
+      else if (src === DEALPOS_WH1_ONLINE) dAcc.fromWh1 += qty;
+      else if (retailOutletSet.has(src)) dAcc.fromStore += qty;
+      else dAcc.fromOther += qty;
+      if (!dAcc.oldestDate || evDate < dAcc.oldestDate) dAcc.oldestDate = evDate;
+    } else {
+      overdueDispTotalQty += qty;
+      overdueDispSkusAll.add(sku);
+      dAcc.overdueQty += qty;
+    }
+  }
+
+  const dispatchedItems: DispatchedItemRow[] = Array.from(dispatchedAggMap.values()).sort(
+    (a, b) => b.age_days - a.age_days || b.qty - a.qty || a.sku.localeCompare(b.sku)
+  );
+  const dispatchedByDestination: DispatchedDestinationSummary[] = Array.from(dispatchedDestAcc.entries())
+    .map(([destination, a]) => ({
+      destination,
+      destination_type: a.destType,
+      cluster: a.cluster,
+      active_qty: a.activeQty,
+      active_skus: a.activeSkuSet.size,
+      from_wh2_qty: a.fromWh2,
+      from_wh1_qty: a.fromWh1,
+      from_store_qty: a.fromStore,
+      from_other_qty: a.fromOther,
+      overdue_qty: a.overdueQty,
+      oldest_dispatch_date: a.oldestDate,
+    }))
+    .sort((a, b) => b.active_qty - a.active_qty || b.overdue_qty - a.overdue_qty);
+
+  const dispatchedInventory: DispatchedInventorySummary = {
+    reference_date: refDate,
+    active_window_days: ACTIVE_DISPATCHED_WINDOW_DAYS,
+    overdue_max_days: OVERDUE_DISPATCHED_MAX_DAYS,
+    active_total_qty: activeDispTotalQty,
+    active_total_skus: activeDispSkusAll.size,
+    active_to_store_qty: activeDispToStoreQty,
+    active_to_wh1_qty: activeDispToWh1Qty,
+    active_to_wh2_qty: activeDispToWh2Qty,
+    overdue_total_qty: overdueDispTotalQty,
+    overdue_total_skus: overdueDispSkusAll.size,
+    ghosts_filtered_count: dispatchedGhostsCount,
+    ghosts_filtered_qty: dispatchedGhostsQty,
+    by_destination: dispatchedByDestination,
+    items: dispatchedItems,
+  };
+
+  // Attach dispatched_in maps onto activeCatalog entries
+  for (const entry of activeCatalog) {
+    const perDest = dispatchedInBySku.get(entry.sku);
+    if (perDest) {
+      entry.dispatched_in = perDest;
+      entry.tot_dispatched_in = Object.values(perDest).reduce((a, b) => a + b, 0);
+    }
+  }
+
+  // 5B. Four-Pass Dual-Warehouse Balancing & Pull Engine
+  // Pass 1: Replenish WH 1 (Marketplace / Online Fast-Moving) <- #1 WH 2 Buffer, #2 Store Fisik
+  // Pass 2: Supply Store Fisik <- #1 WH 2 Buffer, #2 Fallback WH 1 Surplus (anti-roundtrip)
+  // Pass 3: Inter-Store Balancing (sisa net_need)
+  // Pass 4: Pull Slow/Dead Stock -> WH 2 (Warehouse / Buffer) dari Store Fisik & WH 1
   const TARGET_DAYS = 21;
   const rebalancingRecs: BalancingRecommendation[] = [];
   const pullRecs: BalancingRecommendation[] = [];
   const replenishMpRecs: BalancingRecommendation[] = [];
+  const replenishWh1Recs: BalancingRecommendation[] = [];
   const storeSkuDeficitNow: Record<string, number> = {};
   const skuHealthStats: Record<string, { healthy: number; overstock: number; stockout: number; dead: number; fresh: number }> = {};
   for (const o of effectiveRetailOutlets) {
     skuHealthStats[o] = { healthy: 0, overstock: 0, stockout: 0, dead: 0, fresh: 0 };
     storeSkuDeficitNow[o] = 0;
   }
+
+  let supplyStoreFromWh2Qty = 0;
+  let supplyStoreFromWh1Qty = 0;
+  let replenishWh1FromWh2Qty = 0;
+  let replenishWh1FromStoreQty = 0;
+  let pullToWh2FromStoreQty = 0;
+  let pullToWh2FromWh1Qty = 0;
 
   const buildOutletBasis = (sku: string, out: string, m: any) => {
     const recs = skuSalesHistory.get(sku)?.get(out) || [];
@@ -1962,13 +2320,16 @@ export function computeBalancingAnalytics(params: {
       outlet: out,
       cluster: effectiveClusters[out] || 'Other',
       stock: m.stock_initial,
+      static_stock: m.stock_initial,
+      dispatched_in: m.dispatched_in || 0,
+      effective_stock: m.effective_stock_initial ?? m.stock_initial,
       sales_30: m.sales_recent,
       sales_60: s60,
       sales_total: skuSalesByOutlet.get(sku)?.get(out) || 0,
       daily_velocity: Math.round(m.daily_velocity * 1000) / 1000,
       doi: m.doi < 999 ? Math.round(m.doi * 10) / 10 : 999,
       target_stock: m.target_stock,
-      net_need: m.target_stock - m.stock_initial,
+      net_need: m.target_stock - (m.effective_stock_initial ?? m.stock_initial),
       last_inbound: lastInbound.get(`${sku}::${out}`) || '',
       last_sale: skuLastSale.get(`${sku}::${out}`) || '',
       days_since_movement: m.days_since_movement,
@@ -1979,18 +2340,37 @@ export function computeBalancingAnalytics(params: {
     const { product: productName, category, stocks, variant, macroCategory: macroCat, colorGroup: colorGrp, price } = invData;
     const retailStocks: Record<string, number> = {};
     let totalRetailStock = 0;
+    let totalRetailDispatched = 0;
     for (const out of effectiveRetailOutlets) {
       const q = stocks[out] || 0;
+      const d = dispatchedInBySkuDest.get(`${sku}::${out}`) || 0;
       retailStocks[out] = q;
       totalRetailStock += q;
+      totalRetailDispatched += d;
     }
-    const onlineStock = (stocks['Marketplace'] || 0) + (stocks['Gudang Logistik'] || 0);
+
+    const wh2Static = stocks[DEALPOS_WH2_BUFFER] || 0;
+    const wh2DispatchedIn = dispatchedInBySkuDest.get(`${sku}::${DEALPOS_WH2_BUFFER}`) || 0;
+    const wh1Static = stocks[DEALPOS_WH1_ONLINE] || 0;
+    const wh1DispatchedIn = dispatchedInBySkuDest.get(`${sku}::${DEALPOS_WH1_ONLINE}`) || 0;
+    const wh1Effective = wh1Static + wh1DispatchedIn;
+
     const outSalesMap = skuSalesByOutlet.get(sku);
     let totalCompanySales = 0;
     if (outSalesMap) {
       for (const q of outSalesMap.values()) totalCompanySales += q;
     }
-    if (totalRetailStock === 0 && onlineStock === 0 && totalCompanySales === 0) continue;
+    if (
+      totalRetailStock === 0 &&
+      totalRetailDispatched === 0 &&
+      wh1Static === 0 &&
+      wh1DispatchedIn === 0 &&
+      wh2Static === 0 &&
+      wh2DispatchedIn === 0 &&
+      totalCompanySales === 0
+    ) {
+      continue;
+    }
 
     const siblingSkus = productVariantsMap.get(productName) || [sku];
     const varUpper = variant.toUpperCase().trim();
@@ -2015,30 +2395,59 @@ export function computeBalancingAnalytics(params: {
       const ls = skuLastSale.get(`${sku}::${ch}`) || '';
       if (ls && (!onlineLastSale || ls > onlineLastSale)) onlineLastSale = ls;
     }
-    const onlineDailyVelocity = onlineSalesRecent / 60;
-    const targetOnline = onlineSalesRecent > 0 ? Math.max(5, Math.ceil(onlineDailyVelocity * 21)) : 0;
-    let onlineDeficit = Math.max(0, targetOnline - onlineStock);
-    const onlineBasis = {
-      outlet: 'Online Hub',
-      marketplace_stock: stocks['Marketplace'] || 0,
-      gudang_stock: stocks['Gudang Logistik'] || 0,
-      stock: onlineStock,
+
+    const wh1LastIn = lastInbound.get(`${sku}::${DEALPOS_WH1_ONLINE}`) || '';
+    const wh1Anchor = wh1LastIn && onlineLastSale ? (wh1LastIn > onlineLastSale ? wh1LastIn : onlineLastSale) : wh1LastIn || onlineLastSale;
+    const wh1DaysSince = wh1Anchor ? Math.max(1, diffDaysIso(refDate, wh1Anchor)) : 285;
+    const wh1InboundDateStr = wh1LastIn ? formatDateDisplayShort(wh1LastIn) : `Stok Awal ${currentYear}`;
+
+    const wh2LastIn = lastInbound.get(`${sku}::${DEALPOS_WH2_BUFFER}`) || '';
+    const wh2InboundDateStr = wh2LastIn ? formatDateDisplayShort(wh2LastIn) : `Stok Awal ${currentYear}`;
+
+    const onlineDailyVelocity = 0.6 * (onlineSales30 / 30) + 0.4 * (onlineSalesRecent / 60);
+    const targetWh1 = onlineSalesRecent > 0 ? Math.max(5, Math.ceil(onlineDailyVelocity * TARGET_DAYS)) : 0;
+    let wh1Deficit = Math.max(0, targetWh1 - wh1Effective);
+    const wh1Safety = onlineSalesRecent > 0 ? Math.max(3, Math.ceil(onlineDailyVelocity * 14)) : wh1DaysSince <= 30 ? 3 : 0;
+
+    const wh1Basis = {
+      outlet: DEALPOS_WH1_ONLINE,
+      label: 'WH 1 · Online',
+      stock: wh1Static,
+      static_stock: wh1Static,
+      dispatched_in: wh1DispatchedIn,
+      effective_stock: wh1Effective,
+      marketplace_stock: wh1Static,
+      gudang_stock: wh2Static,
       sales_30: onlineSales30,
       sales_60: onlineSalesRecent,
       sales_total: onlineSalesTotal,
       daily_velocity: Math.round(onlineDailyVelocity * 1000) / 1000,
-      doi: onlineDailyVelocity > 0 ? Math.round((onlineStock / onlineDailyVelocity) * 10) / 10 : 999,
-      target_stock: targetOnline,
-      net_need: onlineDeficit,
-      last_inbound: lastInbound.get(`${sku}::Marketplace`) || '',
+      doi: onlineDailyVelocity > 0 ? Math.round((wh1Effective / onlineDailyVelocity) * 10) / 10 : 999,
+      target_stock: targetWh1,
+      safety_stock: wh1Safety,
+      net_need: wh1Deficit,
+      last_inbound: wh1LastIn,
       last_sale: onlineLastSale,
-      days_since_movement: null,
+      days_since_movement: wh1DaysSince,
       by_channel: onlineByChannel60,
     };
 
+    const wh2Basis = {
+      outlet: DEALPOS_WH2_BUFFER,
+      label: 'WH 2 · Buffer',
+      stock: wh2Static,
+      static_stock: wh2Static,
+      dispatched_in: wh2DispatchedIn,
+      effective_stock: wh2Static + wh2DispatchedIn,
+      last_inbound: wh2LastIn,
+    };
+
     const outletMetrics: Record<string, any> = {};
+    let totalActiveStoreNeed = 0;
     for (const out of effectiveRetailOutlets) {
-      const stk = retailStocks[out];
+      const staticStk = retailStocks[out];
+      const dispIn = dispatchedInBySkuDest.get(`${sku}::${out}`) || 0;
+      const effStk = staticStk + dispIn;
       const inDt = lastInbound.get(`${sku}::${out}`) || '';
       const saleDt = skuLastSale.get(`${sku}::${out}`) || '';
       const activeAnchor = inDt && saleDt ? (inDt > saleDt ? inDt : saleDt) : inDt || saleDt;
@@ -2046,11 +2455,17 @@ export function computeBalancingAnalytics(params: {
       const inboundDateStr = inDt ? formatDateDisplayShort(inDt) : `Stok Awal ${currentYear}`;
 
       const recs = skuSalesHistory.get(sku)?.get(out) || [];
-      const salesRecent = recs.reduce((s, [dt, q]) => (diffDaysIso(refDate, dt) <= 30 ? s + q : s), 0);
+      let salesRecent = 0;
+      let sales60 = 0;
+      for (const [dt, q] of recs) {
+        const age = diffDaysIso(refDate, dt);
+        if (age <= 30) salesRecent += q;
+        if (age <= 60) sales60 += q;
+      }
       const dailyVel = salesRecent / 30;
 
       let isBroken = false;
-      if (!isFreeSize && stk === 1 && daysSince >= 30) {
+      if (!isFreeSize && staticStk === 1 && dispIn === 0 && daysSince >= 30) {
         const siblingSum = siblingSkus.reduce(
           (acc, s) => (s === sku ? acc : acc + (params.inventoryPack.items[s]?.stocks[out] || 0)),
           0
@@ -2058,18 +2473,23 @@ export function computeBalancingAnalytics(params: {
         if (siblingSum === 0) isBroken = true;
       }
 
-      const doi = dailyVel > 0 ? stk / dailyVel : stk > 0 ? 999 : 0;
+      const doi = dailyVel > 0 ? effStk / dailyVel : effStk > 0 ? 999 : 0;
       let targetStock = Math.round(dailyVel * TARGET_DAYS);
       if (dailyVel > 0 && targetStock < 1) targetStock = 1;
-      const netNeed = targetStock - stk;
+      const netNeed = targetStock - effStk;
 
       outletMetrics[out] = {
-        stock: stk,
-        stock_initial: stk,
+        stock: staticStk,
+        stock_initial: staticStk,
+        dispatched_in: dispIn,
+        effective_stock: effStk,
+        effective_stock_initial: effStk,
+        received_alloc: 0,
         days_since_movement: daysSince,
         inbound_date_str: inboundDateStr,
         daily_velocity: dailyVel,
         sales_recent: salesRecent,
+        sales_60: sales60,
         doi,
         target_stock: targetStock,
         net_need: netNeed,
@@ -2080,24 +2500,286 @@ export function computeBalancingAnalytics(params: {
       const stHealth = skuHealthStats[out];
       if (!closedStores.has(out) && netNeed > 0) {
         storeSkuDeficitNow[out] = (storeSkuDeficitNow[out] || 0) + netNeed;
+        totalActiveStoreNeed += netNeed;
       }
-      if (stk > 0 && daysSince <= 21) {
+      if (staticStk === 0 && dispIn > 0) {
         stHealth.fresh += 1;
         stHealth.healthy += 1;
-      } else if (stk === 0 && (dailyVel > 0.03 || totalCompanySales >= 5)) {
+      } else if (effStk > 0 && daysSince <= 21) {
+        stHealth.fresh += 1;
+        stHealth.healthy += 1;
+      } else if (effStk === 0 && (dailyVel > 0.03 || totalCompanySales >= 5)) {
         stHealth.stockout += 1;
-      } else if (stk > 0 && daysSince >= 60 && salesRecent === 0) {
+      } else if (effStk > 0 && daysSince >= 60 && salesRecent === 0) {
         stHealth.dead += 1;
       } else if (doi > 60) {
         stHealth.overstock += 1;
-      } else if (stk > 0) {
+      } else if (effStk > 0) {
         stHealth.healthy += 1;
       }
     }
 
-    const pullCountBefore = pullRecs.length;
+    let wh2Available = wh2Static;
+    let wh1ReplenishedQty = 0;
+    let wh1AllocatedToStoreQty = 0;
 
-    // PASS 1: Inter-Store
+    // -------------------------------------------------------------------------
+    // PASS 1: Replenish WH 1 (Marketplace / Online Fast-Moving)
+    // -------------------------------------------------------------------------
+    if (wh1Deficit > 0) {
+      // 1A: Prioritas #1 — WH 2 (Warehouse Buffer) -> WH 1 (Marketplace Online)
+      if (wh2Available > 0) {
+        let allocWh1FromWh2 = 0;
+        if (wh2Available >= wh1Deficit + totalActiveStoreNeed) {
+          allocWh1FromWh2 = wh1Deficit;
+        } else {
+          const totalReq = wh1Deficit + totalActiveStoreNeed;
+          let share = Math.round((wh2Available * wh1Deficit) / Math.max(1, totalReq));
+          if (wh1Effective <= 2) share = Math.max(1, share);
+          allocWh1FromWh2 = Math.min(wh1Deficit, wh2Available, share);
+        }
+        if (allocWh1FromWh2 > 0) {
+          const otwNote = wh1DispatchedIn > 0 ? ` (termasuk +${wh1DispatchedIn} OTW)` : '';
+          replenishWh1Recs.push({
+            sku,
+            product_name: productName,
+            variant,
+            category,
+            macro_category: macroCat,
+            color_group: colorGrp,
+            price,
+            donor_outlet: DEALPOS_WH2_BUFFER,
+            donor_cluster: 'WH 2 · Buffer',
+            donor_days_on_shelf: 0,
+            donor_inbound_date: wh2InboundDateStr,
+            donor_inbound_iso: wh2LastIn,
+            receiver_outlet: DEALPOS_WH1_ONLINE,
+            receiver_cluster: 'WH 1 · Online',
+            receiver_days_on_shelf: wh1DaysSince,
+            receiver_inbound_iso: wh1LastIn,
+            quantity: allocWh1FromWh2,
+            priority: wh1Effective <= 2 && onlineSalesRecent >= 3 ? '🚨 High: Stockout WH 1 (dari WH 2)' : 'Medium: Replenish WH 1 (dari WH 2)',
+            reason: `Stok efektif WH 1 (Marketplace) ${wh1Effective} pcs${otwNote} di bawah target 21 hr (${targetWh1} pcs, jual ${onlineSalesRecent} pcs/60 hr). Diisi dari WH 2 Buffer (ready ${wh2Static} pcs).`,
+            route_type: 'Replenish WH 2 → WH 1 (Online)',
+            basis: {
+              kind: 'replenish_wh1',
+              source_hub: 'WH2',
+              donor: { outlet: DEALPOS_WH2_BUFFER, cluster: 'WH 2 · Buffer', stock: wh2Static, static_stock: wh2Static, dispatched_in: wh2DispatchedIn, effective_stock: wh2Static + wh2DispatchedIn },
+              receiver: { ...wh1Basis },
+              online: wh1Basis,
+              wh1: wh1Basis,
+              wh2: wh2Basis,
+              target_days: TARGET_DAYS,
+            },
+          });
+          wh2Available -= allocWh1FromWh2;
+          wh1Deficit -= allocWh1FromWh2;
+          wh1ReplenishedQty += allocWh1FromWh2;
+          replenishWh1FromWh2Qty += allocWh1FromWh2;
+        }
+      }
+
+      // 1B: Prioritas #2 — Fallback Store Fisik -> WH 1 (Marketplace Online)
+      if (wh1Deficit > 0) {
+        const pullStoreCandidates = effectiveRetailOutlets
+          .filter((out) => !closedStores.has(out))
+          .map((out) => ({ out, m: outletMetrics[out], cluster: effectiveClusters[out] || 'Jabodetabek' }))
+          .filter(({ m, cluster }) => {
+            if (m.dispatched_in > 0) return false;
+            if (cluster === 'Jabodetabek') {
+              return m.days_since_movement > 30 && m.daily_velocity <= 0.05 && m.stock >= 4;
+            }
+            return wh1Effective <= 2 && onlineSalesRecent >= 5 && m.days_since_movement >= 45 && m.sales_recent === 0 && m.stock >= 3;
+          })
+          .sort((a, b) => {
+            const aJabo = a.cluster === 'Jabodetabek' ? 0 : 1;
+            const bJabo = b.cluster === 'Jabodetabek' ? 0 : 1;
+            return aJabo - bJabo || b.m.days_since_movement - a.m.days_since_movement || b.m.stock - a.m.stock;
+          });
+
+        for (const cand of pullStoreCandidates) {
+          if (wh1Deficit <= 0) break;
+          const canPull = Math.min(wh1Deficit, cand.m.stock - 2);
+          if (canPull <= 0) continue;
+          const isJabo = cand.cluster === 'Jabodetabek';
+          const otwNote = wh1DispatchedIn > 0 ? ` (+${wh1DispatchedIn} OTW)` : '';
+          replenishWh1Recs.push({
+            sku,
+            product_name: productName,
+            variant,
+            category,
+            macro_category: macroCat,
+            color_group: colorGrp,
+            price,
+            donor_outlet: cand.out,
+            donor_cluster: cand.cluster,
+            donor_days_on_shelf: cand.m.days_since_movement,
+            donor_inbound_date: cand.m.inbound_date_str,
+            donor_inbound_iso: lastInbound.get(`${sku}::${cand.out}`) || '',
+            receiver_outlet: DEALPOS_WH1_ONLINE,
+            receiver_cluster: 'WH 1 · Online',
+            receiver_days_on_shelf: wh1DaysSince,
+            receiver_inbound_iso: wh1LastIn,
+            quantity: canPull,
+            priority: wh1Effective <= 2 && onlineSalesRecent >= 3 ? 'Urgent: Tarik Store → WH 1' : 'Medium: Tarik Store → WH 1',
+            reason: `Fallback setelah WH 2: WH 1 efektif ${wh1Effective} pcs${otwNote} (target ${targetWh1}, jual online ${onlineSalesRecent}/60 hr). Tarik surplus ${isJabo ? 'Jabodetabek' : 'cross-cluster'} dari ${cand.out} (${cand.m.stock} pcs, ${cand.m.days_since_movement} hr di rak).`,
+            route_type: isJabo ? 'Replenish Store → WH 1 (Intra)' : 'Replenish Store → WH 1 (Cross)',
+            basis: {
+              kind: 'replenish_wh1',
+              source_hub: 'STORE',
+              donor: buildOutletBasis(sku, cand.out, cand.m),
+              receiver: { ...wh1Basis },
+              online: wh1Basis,
+              wh1: wh1Basis,
+              wh2: wh2Basis,
+              target_days: TARGET_DAYS,
+            },
+          });
+          wh1Deficit -= canPull;
+          cand.m.stock -= canPull;
+          wh1ReplenishedQty += canPull;
+          replenishWh1FromStoreQty += canPull;
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // PASS 2: Supply ke Store Fisik (#1 WH 2 Buffer -> #2 Fallback WH 1 Surplus)
+    // -------------------------------------------------------------------------
+    const storeSupplyCandidates = effectiveRetailOutlets
+      .filter((out) => !closedStores.has(out))
+      .map((out) => {
+        const m = outletMetrics[out];
+        return {
+          out,
+          m,
+          need: m.net_need,
+          eff: m.effective_stock,
+          dailyVel: m.daily_velocity,
+          storeSales60: m.sales_60,
+          isJabo: effectiveClusters[out] === 'Jabodetabek' ? 1 : 0,
+        };
+      })
+      .filter((c) => c.need > 0 || (c.eff === 0 && c.storeSales60 >= 1))
+      .sort((a, b) => {
+        const aOut = a.eff === 0 ? 0 : 1;
+        const bOut = b.eff === 0 ? 0 : 1;
+        return aOut - bOut || b.dailyVel - a.dailyVel || b.need - a.need || b.isJabo - a.isJabo || b.storeSales60 - a.storeSales60;
+      });
+
+    // 2A: Prioritas #1 — WH 2 (Warehouse Buffer) -> Store Fisik
+    if (wh2Available > 0 && storeSupplyCandidates.length > 0) {
+      for (const c of storeSupplyCandidates) {
+        if (wh2Available <= 0) break;
+        const curNeed = Math.max(0, c.m.net_need);
+        if (curNeed <= 0 && !(c.m.effective_stock === 0 && c.storeSales60 >= 1)) continue;
+        const allocQty = Math.min(wh2Available, Math.max(1, curNeed), 6);
+        if (allocQty <= 0) continue;
+        const isStockout = c.m.effective_stock === 0;
+        const otwNote = c.m.dispatched_in > 0 ? ` (+${c.m.dispatched_in} OTW)` : '';
+        replenishMpRecs.push({
+          sku,
+          product_name: productName,
+          variant,
+          category,
+          macro_category: macroCat,
+          color_group: colorGrp,
+          price,
+          donor_outlet: DEALPOS_WH2_BUFFER,
+          donor_cluster: 'WH 2 · Buffer',
+          donor_days_on_shelf: 0,
+          donor_inbound_date: wh2InboundDateStr,
+          donor_inbound_iso: wh2LastIn,
+          receiver_outlet: c.out,
+          receiver_cluster: effectiveClusters[c.out] || 'Lainnya',
+          receiver_days_on_shelf: c.m.days_since_movement,
+          receiver_inbound_iso: lastInbound.get(`${sku}::${c.out}`) || '',
+          quantity: allocQty,
+          priority: isStockout ? '🚨 High: Stockout Supply (WH 2)' : 'Medium: Supply Buffer (WH 2)',
+          reason: `Prioritas #1 dari WH 2 Buffer (ready ${wh2Available} pcs). Toko ${c.out} stok fisik ${c.m.stock_initial}${otwNote} = efektif ${c.m.effective_stock_initial} pcs (target ${c.m.target_stock}, butuh +${Math.max(1, curNeed)}).`,
+          route_type: 'Supply WH 2 (Buffer) → Store',
+          basis: {
+            kind: 'replenish',
+            source_hub: 'WH2',
+            donor: { outlet: DEALPOS_WH2_BUFFER, cluster: 'WH 2 · Buffer', stock: wh2Static, static_stock: wh2Static, dispatched_in: wh2DispatchedIn, effective_stock: wh2Static + wh2DispatchedIn },
+            online: wh1Basis,
+            wh1: wh1Basis,
+            wh2: wh2Basis,
+            receiver: buildOutletBasis(sku, c.out, c.m),
+            mp_stock: wh1Static,
+            wh2_stock: wh2Static,
+            mp_safety: wh1Safety,
+            receiver_need: Math.max(1, curNeed),
+            receiver_sales_total: skuSalesByOutlet.get(sku)?.get(c.out) || 0,
+          },
+        });
+        wh2Available -= allocQty;
+        supplyStoreFromWh2Qty += allocQty;
+        c.m.net_need = Math.max(0, c.m.net_need - allocQty);
+        c.m.effective_stock += allocQty;
+        c.m.received_alloc += allocQty;
+      }
+    }
+
+    // 2B: Prioritas #2 — Fallback Surplus WH 1 (Marketplace) -> Store Fisik (anti-roundtrip)
+    let wh1Surplus = wh1ReplenishedQty > 0 ? 0 : Math.max(0, wh1Static - wh1Safety);
+    if (wh1Surplus > 0 && storeSupplyCandidates.length > 0) {
+      for (const c of storeSupplyCandidates) {
+        if (wh1Surplus <= 0) break;
+        const curNeed = Math.max(0, c.m.net_need);
+        if (curNeed <= 0 && !(c.m.effective_stock === 0 && c.storeSales60 >= 1)) continue;
+        const allocQty = Math.min(wh1Surplus, Math.max(1, curNeed), 3);
+        if (allocQty <= 0) continue;
+        const isStockout = c.m.effective_stock === 0;
+        const otwNote = c.m.dispatched_in > 0 ? ` (+${c.m.dispatched_in} OTW)` : '';
+        replenishMpRecs.push({
+          sku,
+          product_name: productName,
+          variant,
+          category,
+          macro_category: macroCat,
+          color_group: colorGrp,
+          price,
+          donor_outlet: DEALPOS_WH1_ONLINE,
+          donor_cluster: 'WH 1 · Online',
+          donor_days_on_shelf: wh1DaysSince,
+          donor_inbound_date: 'Stok Online Ready',
+          donor_inbound_iso: wh1LastIn,
+          receiver_outlet: c.out,
+          receiver_cluster: effectiveClusters[c.out] || 'Lainnya',
+          receiver_days_on_shelf: c.m.days_since_movement,
+          receiver_inbound_iso: lastInbound.get(`${sku}::${c.out}`) || '',
+          quantity: allocQty,
+          priority: isStockout ? '🚨 High: Stockout Fallback (WH 1)' : 'Medium: Surplus Fallback (WH 1)',
+          reason: `Fallback setelah WH 2: WH 1 surplus (${wh1Static} pcs, batas aman ${wh1Safety} pcs). Toko ${c.out} fisik ${c.m.stock_initial}${otwNote} (butuh +${Math.max(1, curNeed)}).`,
+          route_type: 'Fallback Surplus WH 1 → Store',
+          basis: {
+            kind: 'replenish',
+            source_hub: 'WH1',
+            donor: { ...wh1Basis },
+            online: wh1Basis,
+            wh1: wh1Basis,
+            wh2: wh2Basis,
+            receiver: buildOutletBasis(sku, c.out, c.m),
+            mp_stock: wh1Static,
+            wh2_stock: wh2Static,
+            mp_safety: wh1Safety,
+            receiver_need: Math.max(1, curNeed),
+            receiver_sales_total: skuSalesByOutlet.get(sku)?.get(c.out) || 0,
+          },
+        });
+        wh1Surplus -= allocQty;
+        wh1AllocatedToStoreQty += allocQty;
+        supplyStoreFromWh1Qty += allocQty;
+        c.m.net_need = Math.max(0, c.m.net_need - allocQty);
+        c.m.effective_stock += allocQty;
+        c.m.received_alloc += allocQty;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // PASS 3: Inter-Store Balancing (sisa net_need setelah Pass 2)
+    // -------------------------------------------------------------------------
     const receivers = effectiveRetailOutlets
       .filter((out) => outletMetrics[out].net_need > 0 && !closedStores.has(out))
       .map((out) => ({ out, need: outletMetrics[out].net_need }))
@@ -2106,7 +2788,7 @@ export function computeBalancingAnalytics(params: {
     const donors: Array<{ out: string; surplus: number; doi: number }> = [];
     for (const out of effectiveRetailOutlets) {
       const m = outletMetrics[out];
-      if (m.days_since_movement <= 30) continue;
+      if (m.days_since_movement <= 30 || m.dispatched_in > 0 || m.received_alloc > 0) continue;
       if (closedStores.has(out)) {
         if (m.stock > 0) donors.push({ out, surplus: m.stock, doi: 9999 });
       } else {
@@ -2138,6 +2820,7 @@ export function computeBalancingAnalytics(params: {
           const transferQty = Math.min(needQty, don.surplus, 3);
           if (transferQty <= 0) continue;
 
+          const recOtwNote = recMetrics.dispatched_in > 0 ? ` (+${recMetrics.dispatched_in} OTW)` : '';
           rebalancingRecs.push({
             sku,
             product_name: productName,
@@ -2155,6 +2838,8 @@ export function computeBalancingAnalytics(params: {
               kind: 'balancing',
               donor: buildOutletBasis(sku, don.out, donMetrics),
               receiver: buildOutletBasis(sku, recOut, recMetrics),
+              wh1: wh1Basis,
+              wh2: wh2Basis,
               target_days: TARGET_DAYS,
               donor_surplus: don.surplus,
               receiver_need: needQty,
@@ -2165,57 +2850,33 @@ export function computeBalancingAnalytics(params: {
             quantity: transferQty,
             priority: sameCluster ? 'High (Intra-Cluster)' : 'High (Cross-Cluster, Potensi Jual Tinggi)',
             reason: sameCluster
-              ? `Stok di ${recOut} menipis (+${needQty}, jual ${recMetrics.sales_recent} pcs/30 hr), sementara di ${don.out} surplus ${don.surplus} pcs (${donMetrics.days_since_movement} hr di rak).`
-              : `${recOut} berpotensi jual tinggi (${recMetrics.sales_recent} pcs/30 hr, stok ${recMetrics.stock_initial} pcs, butuh +${needQty}). ${don.out} tidak bergerak ${donMetrics.days_since_movement} hr. Dikirim langsung ke outlet laku.`,
+              ? `Stok ${recOut} fisik ${recMetrics.stock_initial}${recOtwNote} menipis (+${needQty}, jual ${recMetrics.sales_recent} pcs/30 hr), sementara di ${don.out} surplus ${don.surplus} pcs (${donMetrics.days_since_movement} hr di rak).`
+              : `${recOut} berpotensi jual tinggi (${recMetrics.sales_recent} pcs/30 hr, fisik ${recMetrics.stock_initial}${recOtwNote}, butuh +${needQty}). ${don.out} tidak bergerak ${donMetrics.days_since_movement} hr.`,
             route_type: sameCluster ? 'Inter-Store (Same Cluster)' : 'Inter-Store (Cross-Cluster)',
           });
 
           needQty -= transferQty;
           don.surplus -= transferQty;
           donMetrics.stock -= transferQty;
-          recMetrics.stock += transferQty;
-          recMetrics.net_need -= transferQty;
+          recMetrics.effective_stock += transferQty;
+          recMetrics.net_need = Math.max(0, recMetrics.net_need - transferQty);
+          recMetrics.received_alloc += transferQty;
           if (needQty <= 0) break;
         }
       }
     }
 
-    // PASS 2: Pull to Online Hub
+    // -------------------------------------------------------------------------
+    // PASS 4: Tarik Slow / Dead Stock -> WH 2 (Warehouse / Gudang Buffer)
+    // -------------------------------------------------------------------------
+    // 4A: Store Fisik -> WH 2 Buffer
     for (const out of effectiveRetailOutlets) {
       const m = outletMetrics[out];
-      const stk = m.stock;
       const outCluster = effectiveClusters[out] || 'Jabodetabek';
-      if (stk <= 0 || m.days_since_movement <= 30) continue;
+      if (m.stock <= 0) continue;
 
-      let pullQty = 0;
-      let pullReason = '';
-      let priority = '';
-
-      if (onlineDeficit > 0 && outCluster === 'Jabodetabek' && m.daily_velocity <= 0.05 && stk >= 4) {
-        const canPull = Math.min(onlineDeficit, stk - 2);
-        if (canPull > 0) {
-          pullQty = canPull;
-          onlineDeficit -= pullQty;
-          m.stock -= pullQty;
-          priority = onlineStock <= 2 && onlineSalesRecent >= 3 ? 'Urgent: Online High-Demand Restock' : 'Medium: Online Allocation';
-          pullReason = `Alokasi online: penjualan online ${onlineSalesRecent} pcs/60 hari, stok online ${onlineStock} pcs (target ${targetOnline}). Tarik dari surplus ${out}.`;
-        }
-      } else if (m.is_broken && stk === 1 && m.days_since_movement >= 45 && outCluster === 'Jabodetabek') {
-        pullQty = 1;
-        m.stock = 0;
-        priority = 'Medium: Broken Size Liquidation';
-        pullReason = `Broken size (sisa 1 pcs varian ${variant} di ${out} selama ${m.days_since_movement} hari), gabungkan ke Marketplace.`;
-      } else if (m.sales_recent === 0 && stk >= 2) {
-        const minDeadDays = outCluster !== 'Jabodetabek' ? 90 : 60;
-        if (m.days_since_movement >= minDeadDays) {
-          pullQty = Math.min(stk, 3);
-          m.stock -= pullQty;
-          priority = 'Low: Dead Stock Centralization';
-          pullReason = `Dead stock di ${out}: tidak ada penjualan selama ${m.days_since_movement} hari (min. ${minDeadDays} hr). Tarik ke online untuk live/clearance.`;
-        }
-      }
-
-      if (closedStores.has(out) && m.stock > 0) {
+      if (closedStores.has(out)) {
+        const pullAll = Math.round(m.stock);
         pullRecs.push({
           sku,
           product_name: productName,
@@ -2229,14 +2890,38 @@ export function computeBalancingAnalytics(params: {
           donor_days_on_shelf: m.days_since_movement,
           donor_inbound_date: m.inbound_date_str,
           donor_inbound_iso: lastInbound.get(`${sku}::${out}`) || '',
-          basis: { kind: 'pull', donor: buildOutletBasis(sku, out, m), online: onlineBasis },
-          receiver_outlet: 'Marketplace (Online Hub)',
-          receiver_cluster: 'Online Hub',
-          quantity: Math.round(m.stock),
-          priority: '🚨 Toko Tutup: Pengosongan Stok',
-          reason: `Outlet ${out} berstatus TUTUP. Tarik seluruh sisa stok (${Math.round(m.stock)} pcs) ke Marketplace.`,
+          basis: { kind: 'pull', source_hub: 'STORE', donor: buildOutletBasis(sku, out, m), online: wh1Basis, wh1: wh1Basis, wh2: wh2Basis },
+          receiver_outlet: DEALPOS_WH2_BUFFER,
+          receiver_cluster: 'WH 2 · Buffer',
+          quantity: pullAll,
+          priority: '🚨 Toko Tutup: Tarik ke WH 2',
+          reason: `Outlet ${out} berstatus TUTUP. Tarik seluruh sisa stok fisik (${pullAll} pcs) ke WH 2 (Gudang Buffer).`,
+          route_type: 'Pull Toko Tutup → WH 2',
         });
+        pullToWh2FromStoreQty += pullAll;
         m.stock = 0;
+        continue;
+      }
+
+      if (m.days_since_movement <= 30 || m.dispatched_in > 0 || m.received_alloc > 0) continue;
+
+      let pullQty = 0;
+      let pullReason = '';
+      let priority = '';
+      let routeType = 'Pull Slow/Dead Store → WH 2';
+
+      if (m.is_broken && m.stock === 1 && m.days_since_movement >= 45 && outCluster === 'Jabodetabek') {
+        pullQty = 1;
+        priority = 'Medium: Broken Size → WH 2 Buffer';
+        pullReason = `Broken size (sisa 1 pcs varian ${variant} di ${out} selama ${m.days_since_movement} hari). Tarik ke WH 2 (Gudang Buffer) untuk konsolidasi.`;
+        routeType = 'Pull Broken Size → WH 2';
+      } else if (m.sales_recent === 0 && m.stock >= 2) {
+        const minDeadDays = outCluster !== 'Jabodetabek' ? 90 : 60;
+        if (m.days_since_movement >= minDeadDays) {
+          pullQty = Math.min(m.stock, 4);
+          priority = 'Low: Slow/Dead Stock → WH 2 Buffer';
+          pullReason = `Slow/dead stock di ${out}: 0 penjualan selama ${m.days_since_movement} hari (batas ${minDeadDays} hr). Tarik ${pullQty} pcs ke WH 2 (Gudang Buffer).`;
+        }
       }
 
       if (pullQty > 0) {
@@ -2253,77 +2938,45 @@ export function computeBalancingAnalytics(params: {
           donor_days_on_shelf: m.days_since_movement,
           donor_inbound_date: m.inbound_date_str,
           donor_inbound_iso: lastInbound.get(`${sku}::${out}`) || '',
-          basis: { kind: 'pull', donor: buildOutletBasis(sku, out, m), online: onlineBasis },
-          receiver_outlet: 'Marketplace (Online Hub)',
-          receiver_cluster: 'Online Hub',
+          basis: { kind: 'pull', source_hub: 'STORE', donor: buildOutletBasis(sku, out, m), online: wh1Basis, wh1: wh1Basis, wh2: wh2Basis },
+          receiver_outlet: DEALPOS_WH2_BUFFER,
+          receiver_cluster: 'WH 2 · Buffer',
           quantity: pullQty,
           priority,
           reason: pullReason,
+          route_type: routeType,
         });
+        pullToWh2FromStoreQty += pullQty;
+        m.stock -= pullQty;
       }
     }
 
-    // PASS 3: Replenish from Marketplace to Stores (anti-roundtrip guard)
-    const mpActualStock = stocks['Marketplace'] || 0;
-    const mpSafety = Math.max(3, Math.ceil(onlineDailyVelocity * 14));
-    let mpSurplus = pullRecs.length > pullCountBefore ? 0 : Math.max(0, mpActualStock - mpSafety);
-
-    if (mpSurplus > 0) {
-      const recCandidates = effectiveRetailOutlets
-        .filter((out) => !closedStores.has(out))
-        .map((out) => {
-          const m = outletMetrics[out];
-          const storeSales = skuSalesByOutlet.get(sku)?.get(out) || 0;
-          return {
-            out,
-            need: m.net_need,
-            stk: m.stock,
-            storeSales,
-            isJabo: effectiveClusters[out] === 'Jabodetabek' ? 1 : 0,
-          };
-        })
-        .filter((c) => c.need > 0 || (c.stk <= 1 && c.storeSales >= 1))
-        .sort((a, b) => b.isJabo - a.isJabo || b.need - a.need || b.storeSales - a.storeSales);
-
-      for (const c of recCandidates) {
-        if (mpSurplus <= 0) break;
-        const allocQty = Math.min(mpSurplus, Math.max(1, c.need), 2);
-        if (allocQty <= 0) continue;
-        const m = outletMetrics[c.out];
-        replenishMpRecs.push({
-          sku,
-          product_name: productName,
-          variant,
-          category,
-          macro_category: macroCat,
-          color_group: colorGrp,
-          price,
-          donor_outlet: 'Marketplace',
-          donor_cluster: 'Online Hub',
-          donor_days_on_shelf: 14,
-          donor_inbound_date: 'Stok Online Ready',
-          receiver_inbound_iso: lastInbound.get(`${sku}::${c.out}`) || '',
-          basis: {
-            kind: 'replenish',
-            online: onlineBasis,
-            receiver: buildOutletBasis(sku, c.out, m),
-            mp_stock: mpActualStock,
-            mp_safety: mpSafety,
-            receiver_need: c.need,
-            receiver_sales_total: c.storeSales,
-          },
-          receiver_outlet: c.out,
-          receiver_cluster: effectiveClusters[c.out] || 'Lainnya',
-          receiver_days_on_shelf: m.days_since_movement,
-          quantity: allocQty,
-          priority: c.stk === 0 ? '🚨 High: Stockout Replenish' : 'Medium: Fast-Moving Restock',
-          reason: `Marketplace surplus (${mpActualStock} pcs, aman sisa ${mpActualStock - allocQty} pcs). Toko ${c.out} stok ${c.stk} pcs (butuh +${c.need}) & sales ${c.storeSales} pcs.`,
-          route_type: 'Replenish (Marketplace to Store)',
-        });
-        mpSurplus -= allocQty;
-        m.net_need -= allocQty;
-        m.stock += allocQty;
-      }
+    // 4B: WH 1 (Marketplace Online) Slow/Dead -> WH 2 (Warehouse Buffer)
+    const wh1RemainingStatic = Math.max(0, wh1Static - wh1AllocatedToStoreQty);
+    if (wh1ReplenishedQty === 0 && onlineSalesRecent === 0 && wh1RemainingStatic >= 3 && wh1DispatchedIn === 0 && wh1DaysSince >= 60) {
+      const pullWh1Qty = Math.min(wh1RemainingStatic, 6);
+      pullRecs.push({
+        sku,
+        product_name: productName,
+        variant,
+        category,
+        macro_category: macroCat,
+        color_group: colorGrp,
+        price,
+        donor_outlet: DEALPOS_WH1_ONLINE,
+        donor_cluster: 'WH 1 · Online',
+        donor_days_on_shelf: wh1DaysSince,
+        donor_inbound_date: wh1InboundDateStr,
+        donor_inbound_iso: wh1LastIn,
+        basis: { kind: 'pull', source_hub: 'WH1', donor: { ...wh1Basis }, online: wh1Basis, wh1: wh1Basis, wh2: wh2Basis },
+        receiver_outlet: DEALPOS_WH2_BUFFER,
+        receiver_cluster: 'WH 2 · Buffer',
+        quantity: pullWh1Qty,
+        priority: 'Low: Slow/Dead WH 1 → WH 2 Buffer',
+        reason: `Slow/dead stock di WH 1 (Marketplace): 0 penjualan online 60 hr terakhir & umur ${wh1DaysSince} hr (stok fisik ${wh1RemainingStatic} pcs). Tarik ke WH 2 agar rak fast-moving WH 1 tetap lega.`,
+        route_type: 'Pull Slow/Dead WH 1 → WH 2',
+      });
+      pullToWh2FromWh1Qty += pullWh1Qty;
     }
   }
 
@@ -2536,6 +3189,7 @@ export function computeBalancingAnalytics(params: {
     ...rebalancingRecs.map((r) => r.sku),
     ...pullRecs.map((r) => r.sku),
     ...replenishMpRecs.map((r) => r.sku),
+    ...replenishWh1Recs.map((r) => r.sku),
   ]);
   const skuHistory: BalancingSkuHistoryMap = {};
   for (const s of recSkus) {
@@ -2677,9 +3331,13 @@ export function computeBalancingAnalytics(params: {
   let supply30dQty = 0;
   let supplyTwQty = 0;
   let supplyLwQty = 0;
-  let inTransitActiveQty = 0;
+  // Sync in_transit_qty from deduplicated active Dispatched (<= 21d, non-ghost, merch-only, all sources)
+  for (const out of effectiveRetailOutlets) {
+    ensureStoreDist(out).in_transit_qty = dispatchedInByOutlet[out] || 0;
+  }
+  const inTransitActiveQty = activeDispToStoreQty;
 
-  for (const [evDate, src, dest, sku, qty, logType, status] of supplyEventsCurr) {
+  for (const [evDate, src, dest, sku, qty, logType] of supplyEventsCurr) {
     if (!evDate || evDate > refDate) continue;
     const isWh = src === 'Warehouse';
     const age = diffDaysIso(refDate, evDate);
@@ -2689,9 +3347,6 @@ export function computeBalancingAnalytics(params: {
     if (age < 30) supply30dQty += qty;
     if (evDate >= twStart && evDate <= refDate) supplyTwQty += qty;
     else if (evDate >= lwStart && evDate <= lwEnd) supplyLwQty += qty;
-
-    const isActiveInTransit = String(status || '').startsWith('Dispatched') && age >= 0 && age <= 7;
-    if (isActiveInTransit) inTransitActiveQty += qty;
 
     const wKey = getIsoMondayStart(evDate);
     const wk = weeklySupplyMap.get(wKey) || { tot: 0, wh: 0, mp: 0 };
@@ -2735,7 +3390,6 @@ export function computeBalancingAnalytics(params: {
     if (age < 30) sd.supply_30d += qty;
     if (evDate >= twStart && evDate <= refDate) sd.supply_tw += qty;
     else if (evDate >= lwStart && evDate <= lwEnd) sd.supply_lw += qty;
-    if (isActiveInTransit) sd.in_transit_qty += qty;
   }
 
   let returnYtdQty = 0;
@@ -3114,8 +3768,9 @@ export function computeBalancingAnalytics(params: {
       const rawMomentum = sl.lw > 0 ? sl.tw / sl.lw : sl.tw > 0 ? 1.15 : 1.0;
       const momentumFactor = Math.round(Math.min(1.35, Math.max(0.75, rawMomentum)) * 100) / 100;
       const effDailyDemand = status === 'CLOSED' ? 0 : weightedVel * momentumFactor;
+      const effStk = stk + sd.in_transit_qty;
       const wocWeeks =
-        effDailyDemand > 0 ? Math.round((stk / (effDailyDemand * 7)) * 10) / 10 : stk > 0 ? 99 : 0;
+        effDailyDemand > 0 ? Math.round((effStk / (effDailyDemand * 7)) * 10) / 10 : effStk > 0 ? 99 : 0;
       const wocFactor = wocWeeks < 5 ? 1.15 : wocWeeks > 12 ? 0.8 : 1.0;
 
       const fSales7 = status === 'CLOSED' ? 0 : Math.round(effDailyDemand * 7);
@@ -3173,6 +3828,7 @@ export function computeBalancingAnalytics(params: {
         current_stock: stk,
         stock_share_pct: stockShare,
         in_transit_qty: sd.in_transit_qty,
+        effective_stock: effStk,
         share_gap_pct: shareGap,
         return_ytd: sd.return_ytd,
         return_90d: sd.return_90d,
@@ -3249,6 +3905,10 @@ export function computeBalancingAnalytics(params: {
       wh_stock_qty: whStockQty,
       mp_stock_qty: mpStockQty,
       in_transit_active_qty: inTransitActiveQty,
+      in_transit_window_days: ACTIVE_DISPATCHED_WINDOW_DAYS,
+      in_transit_to_stores_qty: activeDispToStoreQty,
+      in_transit_to_wh1_qty: activeDispToWh1Qty,
+      in_transit_to_wh2_qty: activeDispToWh2Qty,
       sell_through_30d_pct:
         totalStoreStockQty + totalRetailSales30d > 0
           ? Math.round((totalRetailSales30d / (totalStoreStockQty + totalRetailSales30d)) * 1000) / 10
@@ -3298,6 +3958,19 @@ export function computeBalancingAnalytics(params: {
         replenish_mp_skus: new Set(replenishMpRecs.map((r) => r.sku)).size,
         replenish_mp_qty: replenishMpRecs.reduce((s, r) => s + r.quantity, 0),
         replenish_mp_value: replenishMpRecs.reduce((s, r) => s + r.quantity * r.price, 0),
+        supply_store_from_wh2_qty: supplyStoreFromWh2Qty,
+        supply_store_from_wh1_qty: supplyStoreFromWh1Qty,
+        replenish_wh1_lines: replenishWh1Recs.length,
+        replenish_wh1_skus: new Set(replenishWh1Recs.map((r) => r.sku)).size,
+        replenish_wh1_qty: replenishWh1Recs.reduce((s, r) => s + r.quantity, 0),
+        replenish_wh1_from_wh2_qty: replenishWh1FromWh2Qty,
+        replenish_wh1_from_store_qty: replenishWh1FromStoreQty,
+        pull_to_wh2_from_store_qty: pullToWh2FromStoreQty,
+        pull_to_wh2_from_wh1_qty: pullToWh2FromWh1Qty,
+        dispatched_active_qty: activeDispTotalQty,
+        dispatched_active_skus: activeDispSkusAll.size,
+        dispatched_to_store_qty: activeDispToStoreQty,
+        dispatched_ghosts_filtered: dispatchedGhostsCount,
       },
       data_freshness: {
         inventory_updated_at: params.freshnessHints?.inventoryUpdatedAt || params.inventoryPack.updatedAt,
@@ -3316,7 +3989,9 @@ export function computeBalancingAnalytics(params: {
     color_groups_reference: COLOR_GROUPS,
     interstore_recommendations: rebalancingRecs,
     pull_recommendations: pullRecs,
+    replenish_wh1_recommendations: replenishWh1Recs,
     replenish_mp_recommendations: replenishMpRecs,
+    dispatched_inventory: dispatchedInventory,
     paperbag_analysis: {
       gudang_ready_stock: gudangPb,
       gudang_production_alert: {
@@ -3375,12 +4050,23 @@ export function splitBalancingSnapshot(full: BalancingFullData): {
   heavy: BalancingHeavySnapshot;
   history: BalancingSkuHistoryMap;
 } {
-  const { replenish_mp_recommendations, active_catalog, sku_history, ...core } = full;
+  const { replenish_mp_recommendations, active_catalog, sku_history, dispatched_inventory, ...restCore } = full;
+  const dispatchedItems = dispatched_inventory?.items || [];
+  const coreDispatched: DispatchedInventorySummary | undefined = dispatched_inventory
+    ? {
+        ...dispatched_inventory,
+        items: undefined,
+      }
+    : undefined;
   return {
-    core,
+    core: {
+      ...restCore,
+      dispatched_inventory: coreDispatched,
+    },
     heavy: {
       replenish_mp_recommendations: replenish_mp_recommendations || [],
       active_catalog: active_catalog || [],
+      dispatched_items: dispatchedItems,
     },
     history: sku_history || {},
   };
@@ -3444,7 +4130,7 @@ export function exportDistributionRankingCsv(
     'Ranking', 'Outlet', 'Cluster', 'Status',
     'Supply YTD (pcs)', 'Supply WH (pcs)', 'Supply MP (pcs)', 'Avg Supply/Mgg', '% Share Supply',
     'Jual Store YTD (pcs)', 'Jual 30 Hr (pcs)', '% Share Sales', 'Gap Supply vs Sales (%)',
-    'Stok Saat Ini (pcs)', '% Share Stok', 'In-Transit Aktif (pcs)', 'WOC (Minggu)', 'Sell-Through 30 Hr (%)',
+    'Stok Saat Ini (pcs)', '% Share Stok', 'In-Transit Aktif (<=21 hr)', 'Stok Efektif (+OTW)', 'WOC (Minggu)', 'Sell-Through 30 Hr (%)',
     'Retur ke Gudang YTD (pcs)', 'Avg Retur/Mgg', 'Return Rate (%)', 'Net Supply (pcs)',
     'Proyeksi Kirim 7 Hr', 'Proyeksi Kirim 14 Hr', 'Proyeksi Kirim 30 Hr', 'Defisit SKU Sekarang', 'Status Alokasi',
   ];
@@ -3465,6 +4151,7 @@ export function exportDistributionRankingCsv(
     r.current_stock,
     r.stock_share_pct,
     r.in_transit_qty,
+    r.effective_stock ?? r.current_stock + r.in_transit_qty,
     r.woc_weeks,
     r.sell_through_30d_pct,
     r.return_ytd,
@@ -3476,6 +4163,34 @@ export function exportDistributionRankingCsv(
     r.forecast_supply_30d,
     r.sku_deficit_now,
     r.allocation_status,
+  ]);
+  downloadCsvFile(filename, headers, bodyRows);
+}
+
+export function exportDispatchedItemsCsv(
+  filename: string,
+  rows: DispatchedItemRow[]
+): void {
+  const headers = [
+    'Tgl Kirim (Dispatch)', 'Estimasi Tiba', 'Umur (Hari)', 'Status Window',
+    'Sumber', 'Tujuan', 'Tipe Tujuan', 'Cluster Tujuan',
+    'SKU', 'Produk', 'Varian', 'Kategori', 'Qty', 'Jenis Mutasi',
+  ];
+  const bodyRows = rows.map((r) => [
+    r.dispatch_date,
+    r.estimated_arrival,
+    r.age_days,
+    r.is_active_window ? `Aktif <= ${ACTIVE_DISPATCHED_WINDOW_DAYS} hr` : 'Tertunda 22-30 hr',
+    r.source,
+    r.destination,
+    r.destination_type === 'WH1_Online' ? 'WH 1 (Online)' : r.destination_type === 'WH2_Buffer' ? 'WH 2 (Buffer)' : r.destination_type,
+    r.destination_cluster,
+    r.sku,
+    r.product_name,
+    r.variant,
+    r.macro_category,
+    r.qty,
+    r.log_type,
   ]);
   downloadCsvFile(filename, headers, bodyRows);
 }

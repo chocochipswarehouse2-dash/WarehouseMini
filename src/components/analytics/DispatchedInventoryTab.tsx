@@ -1,0 +1,657 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Truck,
+  Search,
+  Download,
+  RotateCcw,
+  Loader2,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  AlertTriangle,
+  Info,
+} from 'lucide-react';
+import {
+  ACTIVE_DISPATCHED_WINDOW_DAYS,
+  DEALPOS_WH1_ONLINE,
+  DEALPOS_WH2_BUFFER,
+  DispatchedDestinationSummary,
+  DispatchedInventorySummary,
+  DispatchedItemRow,
+  MACRO_CATS,
+  exportDispatchedItemsCsv,
+} from '../../utils/balancingAnalyticsEngine';
+import { partialSearchMatch } from '../../utils/sortUtils';
+
+interface DispatchedInventoryTabProps {
+  summary?: DispatchedInventorySummary | null;
+  items: DispatchedItemRow[];
+  loadingItems?: boolean;
+  viewMode: 'table' | 'card';
+  onRequestRecompute?: () => void;
+}
+
+type SortDir = 'asc' | 'desc';
+type WindowFilter = 'active' | 'overdue' | 'all';
+
+const PAGE_SIZE = 50;
+const formatNum = (v: unknown) => Math.round(Number(v) || 0).toLocaleString('id-ID');
+
+function formatNodeLabel(name: string): { main: string; tag?: string } {
+  if (name === DEALPOS_WH2_BUFFER) return { main: 'Warehouse', tag: 'WH 2 · Buffer' };
+  if (name === DEALPOS_WH1_ONLINE) return { main: 'Marketplace', tag: 'WH 1 · Online' };
+  return { main: name };
+}
+
+function destTypeBadge(t: DispatchedDestinationSummary['destination_type']): { label: string; cls: string } {
+  if (t === 'WH1_Online') {
+    return {
+      label: 'WH 1 · Online',
+      cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+    };
+  }
+  if (t === 'WH2_Buffer') {
+    return {
+      label: 'WH 2 · Buffer',
+      cls: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
+    };
+  }
+  return {
+    label: 'Store Fisik',
+    cls: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  };
+}
+
+export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
+  summary,
+  items,
+  loadingItems = false,
+  viewMode,
+  onRequestRecompute,
+}) => {
+  const [search, setSearch] = useState('');
+  const [windowFilter, setWindowFilter] = useState<WindowFilter>('active');
+  const [destTypeFilter, setDestTypeFilter] = useState('ALL');
+  const [destFilter, setDestFilter] = useState('ALL');
+  const [srcFilter, setSrcFilter] = useState('ALL');
+  const [catFilter, setCatFilter] = useState('ALL');
+  const [sortState, setSortState] = useState<{ key: string; dir: SortDir }>({ key: 'age_days', dir: 'desc' });
+  const [page, setPage] = useState(1);
+
+  const destinationOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const d of summary?.by_destination || []) s.add(d.destination);
+    for (const it of items) s.add(it.destination);
+    return Array.from(s).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [summary?.by_destination, items]);
+
+  const sourceOptions = useMemo(() => {
+    const s = new Set<string>();
+    for (const it of items) s.add(it.source);
+    return Array.from(s).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim();
+    const list = items.filter((r) => {
+      if (windowFilter === 'active' && !r.is_active_window) return false;
+      if (windowFilter === 'overdue' && r.is_active_window) return false;
+      if (destTypeFilter !== 'ALL' && r.destination_type !== destTypeFilter) return false;
+      if (destFilter !== 'ALL' && r.destination !== destFilter) return false;
+      if (srcFilter !== 'ALL' && r.source !== srcFilter) return false;
+      if (catFilter !== 'ALL' && r.macro_category !== catFilter) return false;
+      if (q && !partialSearchMatch(q, r.sku, r.product_name, r.destination, r.source, r.log_type, r.macro_category)) {
+        return false;
+      }
+      return true;
+    });
+    const mult = sortState.dir === 'asc' ? 1 : -1;
+    return list.slice().sort((a, b) => {
+      switch (sortState.key) {
+        case 'dispatch_date':
+          return a.dispatch_date.localeCompare(b.dispatch_date) * mult;
+        case 'age_days':
+          return (a.age_days - b.age_days) * mult || b.qty - a.qty;
+        case 'qty':
+          return (a.qty - b.qty) * mult || b.age_days - a.age_days;
+        case 'sku':
+          return `${a.sku} ${a.product_name}`.localeCompare(`${b.sku} ${b.product_name}`, 'id') * mult;
+        case 'destination':
+          return a.destination.localeCompare(b.destination, 'id') * mult || b.qty - a.qty;
+        default:
+          return (a.age_days - b.age_days) * mult;
+      }
+    });
+  }, [items, search, windowFilter, destTypeFilter, destFilter, srcFilter, catFilter, sortState]);
+
+  const totalFilteredQty = useMemo(
+    () => filteredItems.reduce((s, r) => s + (Number(r.qty) || 0), 0),
+    [filteredItems]
+  );
+  const totalFilteredSkus = useMemo(() => new Set(filteredItems.map((r) => r.sku)).size, [filteredItems]);
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const slice = filteredItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const toggleSort = (key: string, defaultDir: SortDir = 'desc') => {
+    setSortState((prev) =>
+      prev.key === key ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: defaultDir }
+    );
+    setPage(1);
+  };
+
+  const renderSortIcon = (key: string) => {
+    if (sortState.key !== key) return <ArrowUpDown className="w-3 h-3 opacity-35 shrink-0" />;
+    return sortState.dir === 'desc' ? (
+      <ArrowDown className="w-3 h-3 text-indigo-600 shrink-0" />
+    ) : (
+      <ArrowUp className="w-3 h-3 text-indigo-600 shrink-0" />
+    );
+  };
+
+  if (!summary) {
+    return (
+      <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center space-y-3">
+        <Truck className="w-8 h-8 text-indigo-600 mx-auto" />
+        <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+          Data Produk Dispatched (OTW) Belum Tersedia
+        </div>
+        <p className="text-xs text-slate-500 max-w-md mx-auto">
+          Hitung ulang snapshot agar sistem membaca seluruh transfer Dispatched yang belum diterima DealPOS dan menghitung dampaknya terhadap Stok Efektif tujuan.
+        </p>
+        {onRequestRecompute && (
+          <button
+            type="button"
+            onClick={onRequestRecompute}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+          >
+            Hitung Ulang Data Sekarang
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const winDays = summary.active_window_days || ACTIVE_DISPATCHED_WINDOW_DAYS;
+  const hasActiveFilter = Boolean(
+    search ||
+      windowFilter !== 'active' ||
+      destTypeFilter !== 'ALL' ||
+      destFilter !== 'ALL' ||
+      srcFilter !== 'ALL' ||
+      catFilter !== 'ALL'
+  );
+
+  return (
+    <div className="space-y-3">
+      {/* Info Banner */}
+      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 flex items-start gap-2.5 text-[11px] text-slate-600 dark:text-slate-300">
+        <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+        <div className="leading-relaxed">
+          Produk berstatus <b className="text-slate-900 dark:text-white">Dispatched &le; {winDays} hari</b> (belum tercatat <span className="font-mono">Received</span> di DealPOS) otomatis dihitung ke{' '}
+          <b className="text-slate-900 dark:text-white">Stok Efektif tujuan</b> (<span className="font-mono">Stok Fisik + OTW</span>) sehingga tidak memicu rekomendasi kirim ganda. Kiriman{' '}
+          <b className="text-amber-700 dark:text-amber-400">22–30 hari</b> ditampilkan terpisah untuk cek penerimaan di DealPOS.
+          {summary.ghosts_filtered_count > 0 && (
+            <span className="ml-1 text-slate-500">
+              ({formatNum(summary.ghosts_filtered_count)} baris / {formatNum(summary.ghosts_filtered_qty)} pcs yang sudah diterima otomatis disaring keluar.)
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* 4-Column Mini KPI Strip */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+          <div className="p-3.5">
+            <div className="text-[11px] font-semibold text-slate-500">Dispatched Aktif (&le; {winDays} hr)</div>
+            <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums font-mono">
+              {formatNum(summary.active_total_qty)} pcs{' '}
+              <span className="text-xs font-semibold text-slate-400 font-sans">/ {formatNum(summary.active_total_skus)} SKU</span>
+            </div>
+            <div className="text-[11px] text-slate-500">Masuk ke stok efektif tujuan</div>
+          </div>
+          <div className="p-3.5">
+            <div className="text-[11px] font-semibold text-slate-500">Menuju Store Fisik</div>
+            <div className="text-lg font-black text-indigo-600 dark:text-indigo-400 mt-0.5 tabular-nums font-mono">
+              {formatNum(summary.active_to_store_qty)} pcs
+            </div>
+            <div className="text-[11px] text-slate-500">Mencegah supply ganda ke toko</div>
+          </div>
+          <div className="p-3.5">
+            <div className="text-[11px] font-semibold text-slate-500">Menuju Gudang Pusat</div>
+            <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums font-mono">
+              {formatNum(summary.active_to_wh1_qty + summary.active_to_wh2_qty)} pcs
+            </div>
+            <div className="text-[11px] font-mono text-slate-500">
+              WH 2: {formatNum(summary.active_to_wh2_qty)} · WH 1: {formatNum(summary.active_to_wh1_qty)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setWindowFilter(windowFilter === 'overdue' ? 'active' : 'overdue'); setPage(1); }}
+            className="p-3.5 text-left hover:bg-amber-50/50 dark:hover:bg-amber-950/20 transition-colors cursor-pointer"
+          >
+            <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 flex items-center justify-between gap-1">
+              <span>Tertunda 22–30 Hr</span>
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            </div>
+            <div className="text-lg font-black text-amber-700 dark:text-amber-300 mt-0.5 tabular-nums font-mono">
+              {formatNum(summary.overdue_total_qty)} pcs{' '}
+              <span className="text-xs font-semibold text-amber-600/70 font-sans">/ {formatNum(summary.overdue_total_skus)} SKU</span>
+            </div>
+            <div className="text-[11px] text-slate-500">Klik untuk cek terima DealPOS</div>
+          </button>
+        </div>
+      </div>
+
+      {/* Ringkasan per Tujuan (Clickable Filter) */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="font-extrabold text-xs text-slate-900 dark:text-white">
+              Ringkasan Dispatched per Tujuan ({summary.by_destination.length})
+            </div>
+            <div className="text-[11px] text-slate-500">Klik salah satu tujuan untuk menyaring daftar produk di bawah.</div>
+          </div>
+          {destFilter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => { setDestFilter('ALL'); setPage(1); }}
+              className="h-7 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold cursor-pointer"
+            >
+              Semua Tujuan (Reset)
+            </button>
+          )}
+        </div>
+
+        {/* Mobile List (< md) */}
+        <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800 max-h-72 overflow-y-auto">
+          {summary.by_destination.map((d) => {
+            const lbl = formatNodeLabel(d.destination);
+            const active = destFilter === d.destination;
+            const badge = destTypeBadge(d.destination_type);
+            return (
+              <button
+                key={`m-dest-${d.destination}`}
+                type="button"
+                onClick={() => { setDestFilter(active ? 'ALL' : d.destination); setPage(1); }}
+                className={`w-full text-left px-3.5 py-2.5 space-y-1 cursor-pointer ${
+                  active ? 'bg-indigo-50/70 dark:bg-indigo-950/40' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex items-center gap-1.5">
+                    <span className="font-bold text-xs text-slate-900 dark:text-white truncate">{lbl.main}</span>
+                    {lbl.tag && (
+                      <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 ${badge.cls}`}>
+                        {lbl.tag}
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-mono font-black text-xs text-indigo-600 dark:text-indigo-400 shrink-0">
+                    {formatNum(d.active_qty)} pcs
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono text-slate-500">
+                  <span>{d.active_skus} SKU · WH2 {d.from_wh2_qty} · WH1 {d.from_wh1_qty} · Toko {d.from_store_qty}</span>
+                  {d.overdue_qty > 0 && <span className="text-amber-600 font-bold">+{d.overdue_qty} tunda</span>}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Desktop Table (>= md) */}
+        <div className="hidden md:block overflow-x-auto max-h-72 overflow-y-auto">
+          <table className="w-full min-w-[760px] text-left border-collapse text-xs">
+            <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800/95 text-[11px] text-slate-500 border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th className="p-2.5 font-bold">Tujuan</th>
+                <th className="p-2.5 font-bold">Tipe / Cluster</th>
+                <th className="p-2.5 text-right font-bold">OTW Aktif</th>
+                <th className="p-2.5 text-right font-bold">Jml SKU</th>
+                <th className="p-2.5 text-right font-bold">Dari WH 2</th>
+                <th className="p-2.5 text-right font-bold">Dari WH 1</th>
+                <th className="p-2.5 text-right font-bold">Dari Store</th>
+                <th className="p-2.5 text-right font-bold">22–30 Hr</th>
+                <th className="p-2.5 text-right font-bold">Kirim Tertua</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {summary.by_destination.map((d) => {
+                const lbl = formatNodeLabel(d.destination);
+                const badge = destTypeBadge(d.destination_type);
+                const active = destFilter === d.destination;
+                return (
+                  <tr
+                    key={d.destination}
+                    onClick={() => { setDestFilter(active ? 'ALL' : d.destination); setPage(1); }}
+                    className={`cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-indigo-50/80 dark:bg-indigo-950/50'
+                        : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <td className="p-2.5 font-bold text-slate-900 dark:text-white">
+                      {lbl.main}
+                      {lbl.tag && (
+                        <span className={`ml-1.5 px-1.5 py-0.5 rounded border text-[9px] font-bold ${badge.cls}`}>
+                          {lbl.tag}
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-2.5 text-[11px] text-slate-500">{d.cluster}</td>
+                    <td className="p-2.5 text-right font-mono font-black text-indigo-600 dark:text-indigo-400">
+                      {formatNum(d.active_qty)}
+                    </td>
+                    <td className="p-2.5 text-right font-mono">{formatNum(d.active_skus)}</td>
+                    <td className="p-2.5 text-right font-mono text-slate-600 dark:text-slate-300">{formatNum(d.from_wh2_qty)}</td>
+                    <td className="p-2.5 text-right font-mono text-slate-600 dark:text-slate-300">{formatNum(d.from_wh1_qty)}</td>
+                    <td className="p-2.5 text-right font-mono text-slate-600 dark:text-slate-300">{formatNum(d.from_store_qty)}</td>
+                    <td className={`p-2.5 text-right font-mono font-bold ${d.overdue_qty > 0 ? 'text-amber-600' : 'text-slate-400'}`}>
+                      {d.overdue_qty > 0 ? formatNum(d.overdue_qty) : '-'}
+                    </td>
+                    <td className="p-2.5 text-right font-mono text-[11px] text-slate-500">{d.oldest_dispatch_date || '-'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Toolbar Detail Produk Dispatched */}
+      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div className="relative flex-1 min-w-[200px] md:max-w-sm">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              placeholder="Cari SKU, nama produk, sumber, atau tujuan..."
+              className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <select
+              value={`${sortState.key}:${sortState.dir}`}
+              onChange={(e) => {
+                const [k, d] = e.target.value.split(':');
+                setSortState({ key: k || 'age_days', dir: (d as SortDir) || 'desc' });
+                setPage(1);
+              }}
+              className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+            >
+              <option value="age_days:desc">Urut: Umur Terlama</option>
+              <option value="dispatch_date:desc">Urut: Tgl Kirim Terbaru</option>
+              <option value="qty:desc">Urut: Qty Terbanyak</option>
+              <option value="sku:asc">Urut: SKU A–Z</option>
+              <option value="destination:asc">Urut: Tujuan A–Z</option>
+            </select>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setWindowFilter('active');
+                  setDestTypeFilter('ALL');
+                  setDestFilter('ALL');
+                  setSrcFilter('ALL');
+                  setCatFilter('ALL');
+                  setPage(1);
+                }}
+                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                exportDispatchedItemsCsv(
+                  `DealPOS_Dispatched_OTW_${summary.reference_date || new Date().toISOString().slice(0, 10)}.csv`,
+                  filteredItems
+                )
+              }
+              disabled={filteredItems.length === 0}
+              className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV ({formatNum(totalFilteredQty)} pcs)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <select value={windowFilter} onChange={(e) => { setWindowFilter(e.target.value as WindowFilter); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+            <option value="active">Aktif &le; {winDays} Hr (Efektif)</option>
+            <option value="overdue">Tertunda 22–30 Hr</option>
+            <option value="all">Semua (&le; 30 Hr)</option>
+          </select>
+          <select value={destTypeFilter} onChange={(e) => { setDestTypeFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+            <option value="ALL">Semua Tipe Tujuan</option>
+            <option value="Fisik">Store Fisik</option>
+            <option value="WH1_Online">WH 1 · Marketplace</option>
+            <option value="WH2_Buffer">WH 2 · Warehouse</option>
+          </select>
+          <select value={destFilter} onChange={(e) => { setDestFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+            <option value="ALL">Semua Tujuan</option>
+            {destinationOptions.map((d) => <option key={d} value={d}>{formatNodeLabel(d).main}{formatNodeLabel(d).tag ? ` (${formatNodeLabel(d).tag})` : ''}</option>)}
+          </select>
+          <select value={srcFilter} onChange={(e) => { setSrcFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+            <option value="ALL">Semua Sumber</option>
+            {sourceOptions.map((s) => <option key={s} value={s}>{formatNodeLabel(s).main}{formatNodeLabel(s).tag ? ` (${formatNodeLabel(s).tag})` : ''}</option>)}
+          </select>
+          <select value={catFilter} onChange={(e) => { setCatFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs col-span-2 sm:col-span-1">
+            <option value="ALL">Semua Kategori</option>
+            {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+      </div>
+
+      {/* Detail List Produk Dispatched */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between font-bold text-xs">
+          <span>Daftar Produk Masih Dispatched (Belum Received)</span>
+          <span className="font-mono text-slate-500">
+            {formatNum(filteredItems.length)} baris · {formatNum(totalFilteredSkus)} SKU · {formatNum(totalFilteredQty)} pcs
+          </span>
+        </div>
+
+        {loadingItems && items.length === 0 ? (
+          <div className="py-12 flex items-center justify-center gap-2 text-slate-500 text-xs">
+            <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+            <span>Memuat daftar produk Dispatched...</span>
+          </div>
+        ) : slice.length === 0 ? (
+          <div className="py-10 text-center text-slate-400 text-xs">
+            Tidak ada produk Dispatched yang cocok dengan filter saat ini.
+          </div>
+        ) : viewMode === 'table' ? (
+          <div>
+            {/* Mobile Native List (< md) */}
+            <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+              {slice.map((r, idx) => {
+                const destLbl = formatNodeLabel(r.destination);
+                const srcLbl = formatNodeLabel(r.source);
+                return (
+                  <div key={`m-disp-${r.dispatch_date}_${r.sku}_${r.source}_${r.destination}_${idx}`} className="px-3.5 py-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-xs text-slate-900 dark:text-white leading-snug">
+                          {r.product_name}{' '}
+                          {r.variant && r.variant !== 'Default' && (
+                            <span className="font-mono text-[11px] text-slate-500">({r.variant})</span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                          <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.sku}</span>
+                          <span> · {r.macro_category} · {r.log_type}</span>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono tabular-nums font-black text-xs shrink-0">
+                        {r.qty} pcs
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+                      <div className="min-w-0">
+                        <div className="text-[10px] text-slate-400">Asal</div>
+                        <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{srcLbl.main}</div>
+                        {srcLbl.tag && <div className="text-[9.5px] text-slate-500">{srcLbl.tag}</div>}
+                      </div>
+                      <div className="min-w-0 text-right">
+                        <div className="text-[10px] text-slate-400">Tujuan</div>
+                        <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{destLbl.main}</div>
+                        {destLbl.tag && <div className="text-[9.5px] text-slate-500">{destLbl.tag}</div>}
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-500">
+                      <span>Kirim: {r.dispatch_date} · Est: {r.estimated_arrival}</span>
+                      <span className={`font-bold ${r.is_active_window ? 'text-indigo-600 dark:text-indigo-400' : 'text-amber-600'}`}>
+                        {r.age_days} hr {r.is_active_window ? '(Aktif)' : '(Tertunda)'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full min-w-[880px] text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
+                    <th className="p-2.5">
+                      <button type="button" onClick={() => toggleSort('dispatch_date', 'desc')} className="inline-flex items-center gap-1 font-bold cursor-pointer">
+                        Tgl Kirim {renderSortIcon('dispatch_date')}
+                      </button>
+                    </th>
+                    <th className="p-2.5">
+                      <button type="button" onClick={() => toggleSort('sku', 'asc')} className="inline-flex items-center gap-1 font-bold cursor-pointer">
+                        SKU &amp; Produk {renderSortIcon('sku')}
+                      </button>
+                    </th>
+                    <th className="p-2.5 font-bold">Sumber</th>
+                    <th className="p-2.5">
+                      <button type="button" onClick={() => toggleSort('destination', 'asc')} className="inline-flex items-center gap-1 font-bold cursor-pointer">
+                        Store / Hub Tujuan {renderSortIcon('destination')}
+                      </button>
+                    </th>
+                    <th className="p-2.5 text-center">
+                      <button type="button" onClick={() => toggleSort('qty', 'desc')} className="inline-flex items-center gap-1 font-bold cursor-pointer">
+                        Qty {renderSortIcon('qty')}
+                      </button>
+                    </th>
+                    <th className="p-2.5 font-bold">Jenis</th>
+                    <th className="p-2.5 text-right">
+                      <button type="button" onClick={() => toggleSort('age_days', 'desc')} className="inline-flex items-center gap-1 font-bold ml-auto cursor-pointer">
+                        Umur {renderSortIcon('age_days')}
+                      </button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {slice.map((r, idx) => {
+                    const destLbl = formatNodeLabel(r.destination);
+                    const srcLbl = formatNodeLabel(r.source);
+                    const dBadge = destTypeBadge(r.destination_type);
+                    return (
+                      <tr key={`${r.dispatch_date}_${r.sku}_${r.source}_${r.destination}_${idx}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="p-2.5 font-mono text-[11px]">
+                          <div className="font-bold text-slate-900 dark:text-white">{r.dispatch_date}</div>
+                          <div className="text-[10px] text-slate-400">Est {r.estimated_arrival}</div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.sku}</div>
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {r.product_name} {r.variant && r.variant !== 'Default' ? <span className="text-slate-400">({r.variant})</span> : null}
+                          </div>
+                          <div className="text-[10px] text-slate-500">{r.macro_category}</div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-bold">{srcLbl.main}</div>
+                          {srcLbl.tag && <div className="text-[10px] text-slate-500">{srcLbl.tag}</div>}
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-bold">{destLbl.main}</div>
+                          <div className="flex items-center gap-1 mt-0.5">
+                            <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${dBadge.cls}`}>
+                              {dBadge.label}
+                            </span>
+                            {r.destination_type === 'Fisik' && (
+                              <span className="text-[10px] text-slate-400">{r.destination_cluster}</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="p-2.5 text-center">
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono font-black">
+                            {r.qty}
+                          </span>
+                        </td>
+                        <td className="p-2.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">{r.log_type}</td>
+                        <td className="p-2.5 text-right font-mono">
+                          <div className={`font-bold ${r.is_active_window ? 'text-indigo-600 dark:text-indigo-400' : 'text-amber-600'}`}>
+                            {r.age_days} hr
+                          </div>
+                          <div className="text-[10px] text-slate-400">{r.is_active_window ? 'Efektif' : 'Cek Terima'}</div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {slice.map((r, idx) => (
+              <div key={`c-disp-${r.dispatch_date}_${r.sku}_${r.source}_${r.destination}_${idx}`} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.sku}</span>
+                  <span className="px-2 py-0.5 rounded bg-indigo-600 text-white font-mono font-bold">{r.qty} pcs</span>
+                </div>
+                <div className="font-bold text-slate-900 dark:text-white">{r.product_name} {r.variant && r.variant !== 'Default' ? `(${r.variant})` : ''}</div>
+                <div className="text-[11px] font-semibold">
+                  {formatNodeLabel(r.source).main} → {formatNodeLabel(r.destination).main}
+                </div>
+                <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-500">
+                  <span>{r.dispatch_date} · {r.log_type}</span>
+                  <span className={r.is_active_window ? 'text-indigo-600 font-bold' : 'text-amber-600 font-bold'}>
+                    {r.age_days} hr ({r.is_active_window ? 'Aktif' : 'Tertunda'})
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <div className="px-3.5 py-2.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+            <span className="text-slate-500">Halaman {safePage} / {totalPages}</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPage(Math.max(1, safePage - 1))}
+                disabled={safePage <= 1}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+              >
+                Sebelumnya
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage(Math.min(totalPages, safePage + 1))}
+                disabled={safePage >= totalPages}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.16.0",
-  "versionCode": 41600,
+  "version": "v4.17.0",
+  "versionCode": 41700,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41600-1531",
-  "releaseTitle": "WMS v4.16.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41700-1547",
+  "releaseTitle": "WMS v4.17.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Mode Layar Penuh SOP & Alur Kerja, SOP Step-by-Step QC Fashion Wanita (SOP-QC-01), Galeri Aset & Animasi Fashion/Kerusakan/Bahan, serta Antrean Pending Plan Role Akses Multi-Gedung & Peminjaman KPI HR"
+    "Analisa & Balancing Dual-Warehouse (WH 1 Online + WH 2 Buffer), Prioritas Supply WH 2, Tarik Slow/Dead ke WH 2 & Integrasi Daftar Produk Dispatched (OTW)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.16.0",
+    "versionCode": 41600,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41600-1531",
+    "releaseTitle": "WMS v4.16.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Mode Layar Penuh SOP & Alur Kerja, SOP Step-by-Step QC Fashion Wanita (SOP-QC-01), Galeri Aset & Animasi Fashion/Kerusakan/Bahan, serta Antrean Pending Plan Role Akses Multi-Gedung & Peminjaman KPI HR"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.15.0",
     "versionCode": 41500,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.11.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Dashboard Utama WMS Modular Widget: pasang/sembunyikan, drag & drop / geser urutan, ubah ukuran lebar & tinggi, plus 5 widget baru lazy-load (Marketplace, Internal Request, Retur, Mini Analisa Pesanan & Balancing Stok)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.10.1",
-    "versionCode": 41001,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v41001-2319",
-    "releaseTitle": "WMS v4.10.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Pesanan Manual/Alter dianggap selesai bila salah satu bukti pengiriman (No. Resi atau Jadwal Kirim Store) sudah terisi, mendukung perubahan jasa kirim di tengah proses"
     ],
     "minSupportedVersion": "v2.0.0"
   }

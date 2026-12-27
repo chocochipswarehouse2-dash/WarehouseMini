@@ -897,7 +897,23 @@ export const BalancingStockMiniWidget: React.FC<WidgetCommonProps> = React.memo(
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800">
+              <p className="text-[10px] font-semibold text-slate-500 line-clamp-1">Supply Store</p>
+              <p className="text-lg font-mono font-black text-indigo-700 dark:text-indigo-300">
+                {Number(bal.replenish_mp_qty || 0).toLocaleString('id-ID')}
+              </p>
+              <p className="text-[9.5px] text-slate-400 font-mono">
+                {bal.supply_store_from_wh2_qty != null ? `WH2 ${bal.supply_store_from_wh2_qty}` : 'pcs'}
+              </p>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800">
+              <p className="text-[10px] font-semibold text-slate-500 line-clamp-1">Replenish WH 1</p>
+              <p className="text-lg font-mono font-black text-sky-700 dark:text-sky-300">
+                {Number(bal.replenish_wh1_qty || 0).toLocaleString('id-ID')}
+              </p>
+              <p className="text-[9.5px] text-slate-400 font-mono">pcs</p>
+            </div>
             <div className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800">
               <p className="text-[10px] font-semibold text-slate-500 line-clamp-1">Mutasi Toko</p>
               <p className="text-lg font-mono font-black text-slate-900 dark:text-white">
@@ -906,14 +922,7 @@ export const BalancingStockMiniWidget: React.FC<WidgetCommonProps> = React.memo(
               <p className="text-[9.5px] text-slate-400 font-mono">pcs</p>
             </div>
             <div className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800">
-              <p className="text-[10px] font-semibold text-slate-500 line-clamp-1">Replenish MP</p>
-              <p className="text-lg font-mono font-black text-indigo-700 dark:text-indigo-300">
-                {Number(bal.replenish_mp_qty || 0).toLocaleString('id-ID')}
-              </p>
-              <p className="text-[9.5px] text-slate-400 font-mono">pcs</p>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800">
-              <p className="text-[10px] font-semibold text-slate-500 line-clamp-1">Tarik Online</p>
+              <p className="text-[10px] font-semibold text-slate-500 line-clamp-1">Tarik WH 2</p>
               <p className="text-lg font-mono font-black text-emerald-700 dark:text-emerald-300">
                 {Number(bal.pull_qty || 0).toLocaleString('id-ID')}
               </p>
@@ -921,7 +930,11 @@ export const BalancingStockMiniWidget: React.FC<WidgetCommonProps> = React.memo(
             </div>
           </div>
           <p className="text-[10px] text-slate-400 font-mono">
-            Data acuan: {core.metadata?.reference_date || '-'} · Penjualan 2026: {Number(core.metadata?.total_sales_2026?.qty || 0).toLocaleString('id-ID')} pcs
+            Acuan: {core.metadata?.reference_date || '-'}
+            {core.dispatched_inventory?.active_total_qty != null
+              ? ` · Dispatched OTW: ${Number(core.dispatched_inventory.active_total_qty).toLocaleString('id-ID')} pcs`
+              : ''}
+            {' · '}Jual 2026: {Number(core.metadata?.total_sales_2026?.qty || 0).toLocaleString('id-ID')} pcs
           </p>
         </>
       )}

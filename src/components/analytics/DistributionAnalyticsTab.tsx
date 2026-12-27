@@ -34,6 +34,7 @@ interface DistributionAnalyticsTabProps {
   data?: DistributionAnalytics | null;
   viewMode: 'table' | 'card';
   onRequestRecompute?: () => void;
+  onOpenDispatched?: () => void;
 }
 
 type DistSubView = 'trends' | 'ranking' | 'returns';
@@ -77,6 +78,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
   data,
   viewMode,
   onRequestRecompute,
+  onOpenDispatched,
 }) => {
   const [subView, setSubView] = useState<DistSubView>('trends');
   const [showFormula, setShowFormula] = useState(false);
@@ -203,9 +205,19 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]">
-            <span>Stok Hub: <b>{formatNum(s.total_hub_stock_qty)}</b> pcs (WH {formatNum(s.wh_stock_qty)} · MP {formatNum(s.mp_stock_qty)})</span>
+            <span>Stok Hub: <b>{formatNum(s.total_hub_stock_qty)}</b> pcs (WH 2 Buffer {formatNum(s.wh_stock_qty)} · WH 1 Online {formatNum(s.mp_stock_qty)})</span>
             <span className="text-slate-300 dark:text-slate-700">|</span>
-            <span>In-Transit Aktif: <b>{formatNum(s.in_transit_active_qty)}</b> pcs</span>
+            {onOpenDispatched ? (
+              <button
+                type="button"
+                onClick={onOpenDispatched}
+                className="text-indigo-600 dark:text-indigo-400 hover:underline font-bold cursor-pointer"
+              >
+                OTW Aktif (&le;{s.in_transit_window_days || 21} hr): {formatNum(s.in_transit_active_qty)} pcs
+              </button>
+            ) : (
+              <span>OTW Aktif (&le;{s.in_transit_window_days || 21} hr): <b>{formatNum(s.in_transit_active_qty)}</b> pcs</span>
+            )}
           </div>
         </div>
 
@@ -323,8 +335,8 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                 {/* Split bar WH vs MP */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-bold">
-                    <span>Warehouse: <b className="font-mono text-indigo-600">{formatNum(s.supply_wh_ytd_qty)} pcs</b> ({whSharePct}%)</span>
-                    <span>Marketplace: <b className="font-mono text-sky-600">{formatNum(s.supply_mp_ytd_qty)} pcs</b> ({mpSharePct}%)</span>
+                    <span>WH 2 Buffer: <b className="font-mono text-indigo-600">{formatNum(s.supply_wh_ytd_qty)} pcs</b> ({whSharePct}%)</span>
+                    <span>WH 1 Online: <b className="font-mono text-sky-600">{formatNum(s.supply_mp_ytd_qty)} pcs</b> ({mpSharePct}%)</span>
                   </div>
                   <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
                     <div className="h-full bg-indigo-600" style={{ width: `${whSharePct}%` }} />
@@ -491,7 +503,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                   {formatNum(s.total_hub_stock_qty)} pcs
                 </div>
                 <div className="text-[10.5px] font-mono text-slate-500">
-                  WH {formatNum(s.wh_stock_qty)} + MP {formatNum(s.mp_stock_qty)}
+                  WH 2 {formatNum(s.wh_stock_qty)} + WH 1 {formatNum(s.mp_stock_qty)}
                 </div>
               </div>
             </div>
@@ -511,7 +523,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                     <b>Momentum Mingguan:</b> Rasio penjualan 7 hari terakhir vs 7 hari sebelumnya (dibatasi 0,75× s/d 1,35× agar tidak ekstrem karena promo sesaat).
                   </li>
                   <li>
-                    <b>Faktor Cakupan Stok (WOC — Weeks of Cover):</b> Jika stok toko menipis (WOC &lt; 5 minggu) alokasi dinaikkan +15% (<span className="font-mono">1,15×</span>); jika stok padat (WOC &gt; 12 minggu) ditahan 0,80×; barang <b>In-Transit aktif (&le; 7 hari)</b> ditampilkan terpisah agar kebutuhan bersih mudah ditinjau.
+                    <b>Faktor Cakupan Stok (WOC — Weeks of Cover):</b> Dihitung memakai <b>Stok Efektif = Stok Fisik + Dispatched Aktif (&le; {s.in_transit_window_days || 21} hari)</b>. Jika stok efektif menipis (WOC &lt; 5 minggu) alokasi dinaikkan +15% (<span className="font-mono">1,15×</span>); jika stok padat (WOC &gt; 12 minggu) ditahan 0,80×.
                   </li>
                   <li>
                     <b>Defisit SKU Saat Ini:</b> Akumulasi kekurangan riil di tingkat SKU (target 21 hari jual per SKU minus stok saat ini) — berguna untuk memprioritaskan SKU yang langsung habis meski total stok toko terlihat aman.
@@ -633,7 +645,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                         </div>
                         <div className="text-[11px] text-slate-500">
                           {r.cluster}
-                          {r.in_transit_qty > 0 ? ` · OTW ${formatNum(r.in_transit_qty)} pcs` : ''}
+                          {r.in_transit_qty > 0 ? ` · +${formatNum(r.in_transit_qty)} OTW (${formatNum(r.effective_stock ?? r.current_stock + r.in_transit_qty)} eff)` : ''}
                         </div>
                       </div>
                       <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${statusBadgeClass(r.allocation_status)}`}>
@@ -762,7 +774,11 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                       </td>
                       <td className="p-2.5 text-right font-mono">
                         <div className="font-bold">{formatNum(r.current_stock)}</div>
-                        <div className="text-[10px] text-slate-400">{r.stock_share_pct}% share</div>
+                        <div className="text-[10px] text-slate-400">
+                          {r.in_transit_qty > 0
+                            ? `+${formatNum(r.in_transit_qty)} OTW = ${formatNum(r.effective_stock ?? r.current_stock + r.in_transit_qty)}`
+                            : `${r.stock_share_pct}% share`}
+                        </div>
                       </td>
                       <td className="p-2.5 text-right font-mono">
                         <div className={`font-bold ${r.woc_weeks < 5 ? 'text-rose-600' : ''}`}>
