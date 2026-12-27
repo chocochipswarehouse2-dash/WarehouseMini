@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.12.0",
-  "versionCode": 41200,
+  "version": "v4.13.0",
+  "versionCode": 41300,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41200-1143",
-  "releaseTitle": "WMS v4.12.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41300-1459",
+  "releaseTitle": "WMS v4.13.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Redesign Top Bar Desktop profesional anti-slop, upgrade widget Analisa Pesanan (pilih periode 7H/14H/30H/Bln Ini + komparasi periode lalu), dan perbaikan bug sync Google Calendar (GAS fallback & retry)"
+    "Integrasi Modul SOP & Alur Kerja Lapangan (Flowchart Interaktif, Daftar Langkah Mobile, Dokumen SOP Cetak PDF, Konfirmasi Baca Tim, Kontrol Akses Warehouse & Karyawan di Pengaturan, serta Penyimpanan Supabase B Hemat Egress + Foto Google Drive)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.12.0",
+    "versionCode": 41200,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41200-1143",
+    "releaseTitle": "WMS v4.12.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Redesign Top Bar Desktop profesional anti-slop, upgrade widget Analisa Pesanan (pilih periode 7H/14H/30H/Bln Ini + komparasi periode lalu), dan perbaikan bug sync Google Calendar (GAS fallback & retry)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.11.0",
     "versionCode": 41100,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.7.2 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Fix cetak SJ A4 & Tugas Picking agar ketat mengikuti Area Sumber Picking (WH 1 / WH 2 / Rak WH 2) dan tidak bocor ke rak A-E"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.7.1",
-    "versionCode": 40701,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v40701-1354",
-    "releaseTitle": "WMS v4.7.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah filter sumber picking WH 1, WH 2 & Rak WH 2 (F-I) di Keranjang Order Picking dan Distribusi Picking Modal"
     ],
     "minSupportedVersion": "v2.0.0"
   }

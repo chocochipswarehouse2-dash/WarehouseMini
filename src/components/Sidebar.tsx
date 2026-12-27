@@ -54,9 +54,10 @@ import {
   Bot,
   Scale,
   PackageOpen,
+  Workflow,
 } from 'lucide-react';
 import { UserSession, ActivePage } from '../types';
-import { hasPermission, isSuperadmin, canAccessSettings, canAccessJneRekap, canAccessBalancingAnalytics, canAccessLiveChat, canAccessWmsAi, canAccessAgendaTasks, canPacking, ROLE_DETAILS } from '../services/permissions';
+import { hasPermission, isSuperadmin, canAccessSettings, canAccessJneRekap, canAccessBalancingAnalytics, canAccessLiveChat, canAccessWmsAi, canAccessAgendaTasks, canPacking, canViewSopWorkflow, ROLE_DETAILS } from '../services/permissions';
 import { getUserPersonName } from '../utils/userResolver';
 import { CURRENT_APP_VERSION, CURRENT_APP_VERSION_INFO, isNewerVersion } from '../config/appVersion';
 import { useAppUpdate } from '../hooks/useAppUpdate';
@@ -202,6 +203,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isUpdateDownloading = updateStatus === 'downloading';
 
   const [chatUnreadCount, setChatUnreadCount] = React.useState<number>(() => liveChatManager.getTotalUnreadCount());
+  const [sopAccessTick, setSopAccessTick] = React.useState<number>(0);
+
+  React.useEffect(() => {
+    const onSopAccessChanged = () => setSopAccessTick((t) => t + 1);
+    window.addEventListener('wms_sop_access_changed', onSopAccessChanged);
+    return () => window.removeEventListener('wms_sop_access_changed', onSopAccessChanged);
+  }, []);
   const [chatOnlineCount, setChatOnlineCount] = React.useState<number>(() =>
     liveChatManager.getOnlineUsers().filter(u => u.username.toLowerCase() !== (session?.username || '').toLowerCase()).length
   );
@@ -273,6 +281,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const canCsvDistribusi = userIsAdmin || hasPermission(session, 'menu_ops_csv_distribusi') || canInventory || canPicking;
   const canJneRekap = canAccessJneRekap(session);
   const canBalancingAnalytics = canAccessBalancingAnalytics(session);
+  const canSopWorkflow = React.useMemo(() => canViewSopWorkflow(session), [session, sopAccessTick]);
   // HR
   const canViewKaryawan = userIsAdmin || hasPermission(session, 'menu_hr_karyawan');
   const canViewPresensi = userIsAdmin || hasPermission(session, 'menu_hr_presensi');
@@ -387,6 +396,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: BookOpen,
       description: 'Katalog Produk Manual',
       access: canKatalogProduk,
+    },
+    {
+      id: 'sop_workflow' as ActivePage,
+      label: 'SOP & Alur Kerja',
+      shortLabel: 'SOP',
+      icon: Workflow,
+      description: 'Flowchart, panduan & cetak SOP',
+      access: canSopWorkflow,
     },
     {
       id: 'perbaikan' as ActivePage,

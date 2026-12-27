@@ -38,6 +38,7 @@ export type ActivePage =
   | 'rekap_tagihan_jne'
   | 'balancing_analytics'
   | 'trello_up'
+  | 'sop_workflow'
   | 'live_chat'
   | 'pengaturan_sistem';
 
@@ -145,6 +146,7 @@ export type UserPermissionKey =
   | 'tab_ops_display_live_so'
   | 'tab_ops_studio_mixmatch'
   | 'menu_ops_roadmap'
+  | 'menu_ops_sop_workflow'
   | 'menu_ops_cetak_barcode'
   | 'menu_ops_csv_barcode'
   | 'menu_ops_csv_distribusi'

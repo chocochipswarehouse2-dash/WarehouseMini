@@ -11,9 +11,11 @@ import {
   canAccessWmsAi,
   canPacking,
   canProduksi,
+  canViewSopWorkflow,
   hasPermission,
   isStoreAccountSession,
   isSuperadmin,
+  isWarehouseAccountOnly,
 } from '../services/permissions';
 import { partialSearchMatch } from './sortUtils';
 
@@ -72,7 +74,8 @@ export type WmsNavIconKey =
   | 'ai'
   | 'profile'
   | 'theme'
-  | 'update';
+  | 'update'
+  | 'sop';
 
 export type WmsNavAction =
   | { type: 'page'; page: ActivePage }
@@ -102,7 +105,7 @@ export type WmsNavAction =
   | { type: 'cetak_label_tab'; tab: 'qr_prefix' | 'paket' | 'barcode' }
   | { type: 'agenda_tab'; tab: 'calendar' | 'tasks' | 'project' | 'notes' }
   | { type: 'hr_approval_tab'; section: 'lembur' | 'cuti' | 'izin_pulang' }
-  | { type: 'settings_tab'; tab: 'opname' | 'users' | 'roles' | 'database' | 'outlets' }
+  | { type: 'settings_tab'; tab: 'opname' | 'users' | 'roles' | 'sop_access' | 'database' | 'outlets' }
   | {
       type: 'popup';
       popup:
@@ -176,6 +179,7 @@ export function getAccessibleNavigationItems(session: UserSession | null): WmsSe
   const canCetakLabel = canAccessPage(session, 'cetak_label');
   const canCsvBarcode = canAccessPage(session, 'csv_barcode');
   const canCsvDistribusi = canAccessPage(session, 'csv_distribusi');
+  const canSopWorkflow = canViewSopWorkflow(session);
 
   const canKaryawan = !isStore && canAccessPage(session, 'karyawan');
   const canPresensi = !isStore && canAccessPage(session, 'presensi');
@@ -388,6 +392,17 @@ export function getAccessibleNavigationItems(session: UserSession | null): WmsSe
     keywords: 'csv distribusi alokasi toko outlet dealpos excel zip pecah pembagian',
     action: { type: 'page', page: 'csv_distribusi' },
     matchPage: 'csv_distribusi',
+  });
+
+  pushIf(canSopWorkflow, {
+    id: 'page_sop_workflow',
+    title: 'SOP & Alur Kerja',
+    subtitle: 'Flowchart lapangan, daftar langkah harian & cetak dokumen SOP A4',
+    group: 'halaman',
+    iconKey: 'sop',
+    keywords: 'sop alur kerja workflow flowchart panduan prosedur inbound distribusi retur perbaikan',
+    action: { type: 'page', page: 'sop_workflow' },
+    matchPage: 'sop_workflow',
   });
 
   pushIf(userCanAccessSettings, {
@@ -1004,6 +1019,18 @@ export function getAccessibleNavigationItems(session: UserSession | null): WmsSe
       iconKey: 'karyawan',
       keywords: 'user akun role izin permission akses login store admin',
       action: { type: 'settings_tab', tab: 'users' },
+      matchPage: 'pengaturan_sistem',
+    });
+
+    pushIf(isWarehouseAccountOnly(session), {
+      id: 'settings_sop_access',
+      title: 'Akses SOP & Alur Kerja',
+      subtitle: 'Atur akses lihat SOP bagi karyawan dan pengguna non-karyawan pilihan',
+      parentLabel: 'Pengaturan Sistem',
+      group: 'fitur',
+      iconKey: 'sop',
+      keywords: 'akses sop alur kerja izin lihat karyawan warehouse pengaturan',
+      action: { type: 'settings_tab', tab: 'sop_access' },
       matchPage: 'pengaturan_sistem',
     });
 

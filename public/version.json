@@ -1,11 +1,11 @@
 {
-  "version": "v4.12.0",
-  "versionCode": 41200,
+  "version": "v4.13.0",
+  "versionCode": 41300,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41200-1143",
-  "releaseTitle": "WMS v4.12.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41300-1459",
+  "releaseTitle": "WMS v4.13.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Redesign Top Bar Desktop profesional anti-slop, upgrade widget Analisa Pesanan (pilih periode 7H/14H/30H/Bln Ini + komparasi periode lalu), dan perbaikan bug sync Google Calendar (GAS fallback & retry)"
+    "Integrasi Modul SOP & Alur Kerja Lapangan (Flowchart Interaktif, Daftar Langkah Mobile, Dokumen SOP Cetak PDF, Konfirmasi Baca Tim, Kontrol Akses Warehouse & Karyawan di Pengaturan, serta Penyimpanan Supabase B Hemat Egress + Foto Google Drive)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -382,6 +382,7 @@ export const PERMISSION_GROUPS = [
       { key: 'tab_ops_display_live_so', label: 'Ceklis & Scan SO Stok LIVE', description: 'Cetak lembar ceklis, scan verifikasi display & pengajuan Stock Opname stok LIVE', isSuperadminOnly: false },
       { key: 'tab_ops_studio_mixmatch', label: 'Tab Studio Mix & Match (Styling)', description: 'Susun lookbook mix & match foto produk, produk produksi/custom & rekap kebutuhan studio', isSuperadminOnly: false },
       { key: 'menu_ops_roadmap', label: 'Menu Roadmap', description: 'Lihat daftar fitur baru', isSuperadminOnly: false },
+      { key: 'menu_ops_sop_workflow', label: 'Menu SOP & Alur Kerja (View)', description: 'Akses baca SOP & alur kerja lapangan (karyawan otomatis dapat akses view; edit khusus akun Warehouse)', isSuperadminOnly: false },
       { key: 'menu_ops_cetak_barcode', label: 'Menu Cetak Barcode Produk', description: 'Akses cetak barcode thermal 50x20 mm', isSuperadminOnly: false },
       { key: 'menu_ops_csv_barcode', label: 'Menu CSV Barcode', description: 'Export CSV DealPOS per outlet/lokasi & cetak barcode batch', isSuperadminOnly: false },
       { key: 'menu_ops_csv_distribusi', label: 'Menu CSV Distribusi', description: 'Pecah Excel pembagian stock menjadi CSV DealPOS per store + ZIP', isSuperadminOnly: false },
@@ -959,8 +960,95 @@ export const hasPermission = (session: UserSession | null, permission: string): 
   return false;
 };
 
+export const SOP_ACCESS_CONFIG_LS_KEY = 'wms_sop_access_config_v1';
+
+export interface SopAccessConfigLight {
+  allow_all_employees?: boolean;
+  allowed_usernames?: string[];
+  excluded_usernames?: string[];
+}
+
+export const readCachedSopAccessConfig = (): Required<SopAccessConfigLight> => {
+  try {
+    if (typeof window === 'undefined') {
+      return { allow_all_employees: true, allowed_usernames: [], excluded_usernames: [] };
+    }
+    const raw = window.localStorage.getItem(SOP_ACCESS_CONFIG_LS_KEY);
+    if (!raw) {
+      return { allow_all_employees: true, allowed_usernames: [], excluded_usernames: [] };
+    }
+    const parsed = JSON.parse(raw) as SopAccessConfigLight;
+    return {
+      allow_all_employees: parsed?.allow_all_employees !== false,
+      allowed_usernames: Array.isArray(parsed?.allowed_usernames)
+        ? parsed.allowed_usernames.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)
+        : [],
+      excluded_usernames: Array.isArray(parsed?.excluded_usernames)
+        ? parsed.excluded_usernames.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)
+        : [],
+    };
+  } catch {
+    return { allow_all_employees: true, allowed_usernames: [], excluded_usernames: [] };
+  }
+};
+
+/**
+ * Hak edit penuh modul SOP & Alur Kerja (tambah/ubah/hapus modul, langkah, koneksi, foto, reset, & atur akses view).
+ * STRICT: Hanya akun utama Warehouse. User lain (termasuk admin/chocoadm/manager/karyawan) hanya View.
+ */
+export const canEditSopWorkflow = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  return isWarehouseAccountOnly(session);
+};
+
+/**
+ * Hak lihat (View) modul SOP & Alur Kerja.
+ * Aturan ketat:
+ *  - Akun Warehouse selalu boleh (sekaligus Edit).
+ *  - User yang secara eksplisit dipilih di Pengaturan Akses SOP (`allowed_usernames`) atau memiliki `menu_ops_sop_workflow === true` boleh View.
+ *  - User yang di-exclude (`excluded_usernames`) atau `menu_ops_sop_workflow === false` ditolak.
+ *  - Semua akun karyawan (`account_type === 'employee'`) boleh View selama `allow_all_employees !== false`.
+ *  - User non-karyawan lain (termasuk superadmin non-warehouse seperti admin/chocoadm, Store, CS, dll.) TIDAK boleh View kecuali dipilih di Pengaturan.
+ */
+export const canViewSopWorkflow = (
+  session: UserSession | null,
+  overrideConfig?: SopAccessConfigLight
+): boolean => {
+  if (!session) return false;
+  if (isWarehouseAccountOnly(session)) return true;
+
+  const cfg = overrideConfig
+    ? {
+        allow_all_employees: overrideConfig.allow_all_employees !== false,
+        allowed_usernames: Array.isArray(overrideConfig.allowed_usernames)
+          ? overrideConfig.allowed_usernames.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)
+          : [],
+        excluded_usernames: Array.isArray(overrideConfig.excluded_usernames)
+          ? overrideConfig.excluded_usernames.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)
+          : [],
+      }
+    : readCachedSopAccessConfig();
+
+  const uname = String(session.username || '').trim().toLowerCase();
+  const allowedSet = new Set(cfg.allowed_usernames);
+  const excludedSet = new Set(cfg.excluded_usernames);
+
+  if (uname && allowedSet.has(uname)) return true;
+  if (session.permissions && session.permissions.menu_ops_sop_workflow === true) return true;
+  if (uname && excludedSet.has(uname)) return false;
+  if (session.permissions && session.permissions.menu_ops_sop_workflow === false) return false;
+
+  if (cfg.allow_all_employees && resolveAccountType(session) === 'employee') {
+    return true;
+  }
+
+  return false;
+};
+
 export const canAccessPage = (session: UserSession | null, page: ActivePage): boolean => {
   if (!session) return false;
+  // CRITICAL GUARD: SOP & Alur Kerja tidak boleh di-bypass oleh superadmin non-warehouse
+  if (page === 'sop_workflow') return canViewSopWorkflow(session);
   if (isSuperadmin(session)) return true;
 
   switch (page) {

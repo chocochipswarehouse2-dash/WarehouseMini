@@ -19,6 +19,8 @@ import {
   UserPermissions,
 } from './types';
 import RoadmapView from "./components/RoadmapView";
+import { SopWorkflowView } from './components/sop/SopWorkflowView';
+import { fetchSopAccessConfig } from './services/sopWorkflowService';
 import { Sidebar } from './components/Sidebar';
 import { UserAvatar } from './components/UserProfileModal';
 import { KatalogProdukView } from './components/KatalogProdukView';
@@ -268,6 +270,7 @@ const PAGE_TO_PATH: Record<ActivePage, string> = {
   hr_approval: 'hr-approval',
   hr_rekap: 'hr-rekap',
   roadmap: 'roadmap',
+  sop_workflow: 'sop-workflow',
     penerimaan_barang: 'penerimaan-barang',
   packing: 'packing',
   pengiriman: 'pengiriman',
@@ -346,6 +349,9 @@ const PATH_TO_PAGE: Record<string, ActivePage> = {
   'hr-approval': 'hr_approval',
   'hr-rekap': 'hr_rekap',
   'roadmap': 'roadmap',
+  'sop-workflow': 'sop_workflow',
+  'sop': 'sop_workflow',
+  'alur-kerja': 'sop_workflow',
     'packing': 'packing',
   'pengiriman': 'pengiriman',
   'penerimaan-barang': 'penerimaan_barang',
@@ -797,6 +803,11 @@ export default function App() {
       console.warn('[WMS Setup] Gagal sinkronisasi konfigurasi Area & Lokasi:', err)
     );
 
+    // Preload konfigurasi Akses SOP & Alur Kerja (Watermark Gate ~150B)
+    fetchSopAccessConfig(false).catch((err) =>
+      console.warn('[SOP] Gagal sinkronisasi akses SOP:', err)
+    );
+
     const handleSettingsChanged = (e: any) => {
       const settings = e.detail;
       if (settings?.gas_endpoint !== undefined) {
@@ -811,6 +822,17 @@ export default function App() {
     window.addEventListener('wms_settings_changed', handleSettingsChanged);
     return () => window.removeEventListener('wms_settings_changed', handleSettingsChanged);
   }, []);
+
+  // Re-check SOP & Alur Kerja access if warehouse updates allowed users
+  useEffect(() => {
+    const handleSopAccessChanged = () => {
+      if (activePage === 'sop_workflow' && session && !canAccessPage(session, 'sop_workflow')) {
+        setActivePage(getDefaultPageForSession(session));
+      }
+    };
+    window.addEventListener('wms_sop_access_changed', handleSopAccessChanged);
+    return () => window.removeEventListener('wms_sop_access_changed', handleSopAccessChanged);
+  }, [activePage, session]);
 
   // Sync permissions logic...
   useEffect(() => {
@@ -5668,6 +5690,9 @@ export default function App() {
                         {pageKey === 'roadmap' && (
                           <RoadmapView session={session} onShowToast={showToast} />
                         )}
+                        {pageKey === 'sop_workflow' && (
+                          <SopWorkflowView session={session} onShowToast={showToast} />
+                        )}
                         {pageKey === 'live_chat' && session && (
                           <LiveChatWorkspace
                             session={session}
@@ -5885,6 +5910,7 @@ export default function App() {
                   {companionPage === 'balancing_analytics' && <BalancingAnalyticsView session={session} onShowToast={showToast} />}
                   {companionPage === 'katalog_produk' && <KatalogProdukView session={session} onNotify={showToast} />}
                   {companionPage === 'roadmap' && <RoadmapView session={session} onShowToast={showToast} />}
+                  {companionPage === 'sop_workflow' && <SopWorkflowView session={session} onShowToast={showToast} />}
                   {companionPage === 'live_chat' && (
                     <LiveChatWorkspace
                       session={session}

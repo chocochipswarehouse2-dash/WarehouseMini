@@ -29,6 +29,7 @@ import {
   Minimize2,
   Search,
   Scale,
+  Workflow,
 } from 'lucide-react';
 import { ActivePage, UserSession } from '../../types';
 import { canAccessPage } from '../../services/permissions';
@@ -78,6 +79,7 @@ export const WORKSPACE_PAGE_META: Record<string, WorkspacePageMeta> = {
   hr_approval: { id: 'hr_approval', label: 'Approval HR', shortLabel: 'Approval HR', icon: ClipboardCheck, pickerHidden: true },
   hr_rekap: { id: 'hr_rekap', label: 'Karyawan, Rekap & Gaji', shortLabel: 'Karyawan & Gaji', icon: BarChart3 },
   roadmap: { id: 'roadmap', label: 'Roadmap Sistem', shortLabel: 'Roadmap', icon: Map },
+  sop_workflow: { id: 'sop_workflow', label: 'SOP & Alur Kerja', shortLabel: 'SOP', icon: Workflow },
   supabase_migration: { id: 'supabase_migration', label: 'Migrasi Database', shortLabel: 'Migrasi DB', icon: Database, pickerHidden: true },
   packing: { id: 'packing', label: 'Packing & Scan Paket', shortLabel: 'Packing', icon: Package },
   pengaturan_sistem: { id: 'pengaturan_sistem', label: 'Pengaturan Sistem', shortLabel: 'Pengaturan', icon: Settings },

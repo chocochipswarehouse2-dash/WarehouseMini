@@ -46,6 +46,7 @@ import {
   Truck,
   User,
   Users,
+  Workflow,
   Wrench,
   X,
   Zap,
@@ -122,6 +123,7 @@ const ICON_MAP: Record<WmsNavIconKey, React.ComponentType<{ className?: string }
   profile: User,
   theme: Palette,
   update: Smartphone,
+  sop: Workflow,
 };
 
 const GROUP_META: Record<

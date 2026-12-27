@@ -79,7 +79,8 @@ import {
   ChevronUp
 } from 'lucide-react';
 import { CURRENT_APP_VERSION } from '../config/appVersion';
-import { canAccessSettings, canAccessUpdateDatabase } from '../services/permissions';
+import { canAccessSettings, canAccessUpdateDatabase, isWarehouseAccountOnly } from '../services/permissions';
+import { SopAccessSettingsPanel } from './sop/SopAccessSettingsPanel';
 import { fetchOutlets, saveOutlet, deleteOutlet, OutletItem, getStoreContact } from '../services/gasManualShipment';
 import { UserSession, UserRole, UserPermissions, UserPermissionKey, LocalUserRecord, KaryawanRecord, ProductItem, AccountType, HrScope } from '../types';
 import { StockOpnameView } from './StockOpnameView';
@@ -185,7 +186,7 @@ export interface SettingsModalProps {
   initialTab?: SettingsTab;
 }
 
-export type SettingsTab = 'theme' | 'device' | 'database' | 'supabase' | 'supabase_migration' | 'users' | 'roles' | 'deploy_apk' | 'whatsapp' | 'outlets' | 'opname';
+export type SettingsTab = 'theme' | 'device' | 'database' | 'supabase' | 'supabase_migration' | 'users' | 'roles' | 'sop_access' | 'deploy_apk' | 'whatsapp' | 'outlets' | 'opname';
 
 interface LocalRole {
   name: string;
@@ -274,6 +275,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return;
     }
     if (activeTab === 'supabase_migration' && !canManageSettings) {
+      setActiveTab('theme');
+      return;
+    }
+    if (activeTab === 'sop_access' && !isWarehouseAccountOnly(session)) {
       setActiveTab('theme');
       return;
     }
@@ -1275,7 +1280,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-2 bg-slate-50/70 dark:bg-slate-900/70">
           {(() => {
             const settingsTabs: ExpandingTabItem<
-              'theme' | 'database' | 'supabase_migration' | 'users' | 'roles' | 'device' | 'deploy_apk' | 'whatsapp' | 'outlets' | 'opname'
+              'theme' | 'database' | 'supabase_migration' | 'users' | 'roles' | 'sop_access' | 'device' | 'deploy_apk' | 'whatsapp' | 'outlets' | 'opname'
             >[] = [];
             if (userIsSuperadmin) {
               settingsTabs.push({
@@ -1325,6 +1330,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 label: 'Role Templates',
                 shortLabel: 'Roles',
                 icon: Shield,
+              });
+            }
+            if (isWarehouseAccountOnly(session)) {
+              settingsTabs.push({
+                id: 'sop_access',
+                label: 'Akses SOP',
+                shortLabel: 'Akses SOP',
+                icon: Workflow,
               });
             }
             if (canManageSettings) {
@@ -3947,6 +3960,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
           )}
+          {/* ========================================================================= */}
+          {/* TAB: AKSES SOP & ALUR KERJA (KHUSUS AKUN WAREHOUSE) */}
+          {/* ========================================================================= */}
+          {activeTab === 'sop_access' && isWarehouseAccountOnly(session) && (
+            <SopAccessSettingsPanel session={session} onNotify={onNotify} />
+          )}
+
           {/* ========================================================================= */}
           {/* TAB: OUTLETS CONFIGURATION */}
           {/* ========================================================================= */}
