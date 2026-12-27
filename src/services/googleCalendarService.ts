@@ -29,24 +29,150 @@ export interface GCalFetchedEvent {
 
 export const LAST_GCAL_SYNC_KEY = 'wms_last_gcal_sync_timestamp';
 
+const DEAD_GAS_IDS = [
+  'AKfycbwnGgT',
+  'AKfycbyO4tMN',
+  'AKfycbwqoG7_rD_kLdO48x4W0-3f4m2A-xK7eH9fQp_6_h3Y',
+  'AKfycby4J497I-m4H99KSvBDkkSr6_kn9BoIDwALRa3lE1ZiPyJPIAd0AYE6-r6yqCdFONmpSg',
+];
+
+const GCAL_FETCH_TIMEOUT_MS = 20000;
+
+function isValidGasUrl(url?: string): boolean {
+  const clean = String(url || '').trim();
+  if (!clean || !clean.startsWith('https://script.google.com/')) return false;
+  return !DEAD_GAS_IDS.some((deadId) => clean.includes(deadId));
+}
+
 /**
- * Mendapatkan endpoint URL Google Apps Script Backend utama
+ * Daftar kandidat endpoint GAS berurutan dengan fallback akhir DEFAULT_GDRIVE_GAS_URL
  */
-function getGasEndpoint(): string {
+function getGasEndpointCandidates(): string[] {
+  const candidates: string[] = [];
+  const pushUnique = (u?: string) => {
+    const clean = String(u || '').trim();
+    if (!isValidGasUrl(clean)) return;
+    if (!candidates.includes(clean)) candidates.push(clean);
+  };
   try {
     const { gasUrl } = getGdriveConfig();
-    const candidate = (gasUrl || '').trim();
-    if (candidate && !candidate.includes('AKfycbwnGgT') && !candidate.includes('AKfycbyO4tMN')) {
-      return candidate;
-    }
-    const mainGas = getStoredGasEndpoint();
-    if (mainGas && !mainGas.includes('AKfycbwnGgT') && !mainGas.includes('AKfycbyO4tMN')) {
-      return mainGas.trim();
-    }
-    return DEFAULT_GDRIVE_GAS_URL;
+    pushUnique(gasUrl);
+    pushUnique(getStoredGasEndpoint());
   } catch {
-    return DEFAULT_GDRIVE_GAS_URL;
+    // ignore storage lookup errors
   }
+  pushUnique(DEFAULT_GDRIVE_GAS_URL);
+  return candidates;
+}
+
+/**
+ * Terjemahkan error jaringan mentah browser (Firefox/Chrome) ke pesan Indonesia yang mudah dipahami
+ */
+export function formatGcalFriendlyError(rawErr: unknown): string {
+  const msg = rawErr instanceof Error ? rawErr.message : String(rawErr || '');
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('networkerror') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('load failed') ||
+    lower.includes('aborted') ||
+    lower.includes('timeout')
+  ) {
+    return 'Koneksi ke Google Calendar gagal (jaringan terputus atau diblokir browser). Pastikan internet stabil / izinkan script.google.com, lalu coba lagi.';
+  }
+  return msg || 'Gagal menghubungi layanan Google Calendar.';
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = GCAL_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isTransientNetworkError(err: unknown): boolean {
+  const name = err instanceof Error ? err.name : '';
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    name === 'TypeError' ||
+    name === 'AbortError' ||
+    msg.includes('networkerror') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('aborted')
+  );
+}
+
+async function postToGasWithRetry<T = any>(
+  payload: Record<string, any>,
+  options?: { allowGetFallbackForFetch?: boolean }
+): Promise<T> {
+  const endpoints = getGasEndpointCandidates();
+  if (endpoints.length === 0) {
+    throw new Error('Endpoint GAS belum dikonfigurasi.');
+  }
+
+  let lastError: unknown = null;
+
+  for (const endpoint of endpoints) {
+    // 1. POST dengan 1x retry (backoff 700ms) untuk gangguan redirect 302 sesaat
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetchWithTimeout(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}: Gagal menghubungi Google Apps Script`);
+        }
+        return (await res.json()) as T;
+      } catch (err) {
+        lastError = err;
+        if (attempt === 0 && isTransientNetworkError(err)) {
+          await new Promise((r) => setTimeout(r, 700));
+          continue;
+        }
+        break;
+      }
+    }
+
+    // 2. Fallback GET khusus read-only fetchGoogleCalendar (mengatasi blokir POST->302 Firefox ETP)
+    if (options?.allowGetFallbackForFetch && payload.action === 'fetchGoogleCalendar') {
+      try {
+        const params = new URLSearchParams({ action: 'fetchGoogleCalendar' });
+        if (payload.startDate) params.set('startDate', String(payload.startDate));
+        if (payload.endDate) params.set('endDate', String(payload.endDate));
+        const res = await fetchWithTimeout(`${endpoint}?${params.toString()}`, {
+          method: 'GET',
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}: Gagal mengambil data dari Google Apps Script`);
+        }
+        const data = (await res.json()) as any;
+        if (data && Array.isArray(data.events)) {
+          return data as T;
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError || 'Network error'));
 }
 
 /**
@@ -56,11 +182,6 @@ export async function syncEventToGoogleCalendar(
   event: AgendaEvent,
   isDelete: boolean = false
 ): Promise<GCalSyncResponse> {
-  const endpoint = getGasEndpoint();
-  if (!endpoint) {
-    return { success: false, error: 'Endpoint GAS belum dikonfigurasi.' };
-  }
-
   try {
     const payload = {
       action: 'syncCalendarEvent',
@@ -81,24 +202,12 @@ export async function syncEventToGoogleCalendar(
       },
     };
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
-      body: JSON.stringify(payload),
-    });
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: Gagal menghubungi Google Apps Script`);
-    }
-
-    const data: GCalSyncResponse = await res.json();
+    const data = await postToGasWithRetry<GCalSyncResponse>(payload);
     return data;
   } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    console.warn('[GCalSync] Gagal sync event ke Google Calendar:', errMsg);
-    return { success: false, error: errMsg };
+    const friendly = formatGcalFriendlyError(err);
+    console.warn('[GCalSync] Gagal sync event ke Google Calendar:', err);
+    return { success: false, error: friendly };
   }
 }
 
@@ -109,11 +218,6 @@ export async function fetchEventsFromGoogleCalendar(
   startDate?: string,
   endDate?: string
 ): Promise<{ success: boolean; events: GCalFetchedEvent[]; error?: string }> {
-  const endpoint = getGasEndpoint();
-  if (!endpoint) {
-    return { success: false, events: [], error: 'Endpoint GAS belum dikonfigurasi.' };
-  }
-
   try {
     const payload = {
       action: 'fetchGoogleCalendar',
@@ -121,28 +225,20 @@ export async function fetchEventsFromGoogleCalendar(
       endDate: endDate || null,
     };
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8',
-      },
-      body: JSON.stringify(payload),
-    });
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: Gagal mengambil data dari Google Apps Script`);
-    }
-
-    const data = await res.json();
-    if (data.success && Array.isArray(data.events)) {
+    const data = await postToGasWithRetry<any>(payload, { allowGetFallbackForFetch: true });
+    if (data && data.success && Array.isArray(data.events)) {
       return { success: true, events: data.events };
     }
 
-    return { success: false, events: [], error: data.error || 'Respons GAS tidak valid' };
+    return {
+      success: false,
+      events: [],
+      error: formatGcalFriendlyError(data?.error || 'Respons Google Calendar tidak valid.'),
+    };
   } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    console.warn('[GCalSync] Gagal menarik event dari Google Calendar:', errMsg);
-    return { success: false, events: [], error: errMsg };
+    const friendly = formatGcalFriendlyError(err);
+    console.warn('[GCalSync] Gagal menarik event dari Google Calendar:', err);
+    return { success: false, events: [], error: friendly };
   }
 }
 

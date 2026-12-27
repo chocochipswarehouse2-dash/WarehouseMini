@@ -139,7 +139,8 @@ export const NotificationHubButton: React.FC<{
   onClick: () => void;
   username?: string;
   compact?: boolean;
-}> = ({ onClick, username, compact = false }) => {
+  variant?: 'default' | 'topbar';
+}> = ({ onClick, username, compact = false, variant = 'default' }) => {
   const [unreadCount, setUnreadCount] = useState<number>(() => getUnreadNotificationCount(username));
 
   useEffect(() => {
@@ -150,6 +151,33 @@ export const NotificationHubButton: React.FC<{
   }, [username]);
 
   const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
+
+  if (variant === 'topbar') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={
+          unreadCount > 0
+            ? `Buka Notification Hub (${unreadCount} notifikasi belum dibaca)`
+            : 'Buka Notification Hub'
+        }
+        title={
+          unreadCount > 0
+            ? `Notifikasi (${unreadCount} belum dibaca)`
+            : 'Notification Hub'
+        }
+        className="relative inline-flex items-center justify-center w-8 h-7 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent transition-colors cursor-pointer shrink-0"
+      >
+        <Bell className="w-4 h-4 shrink-0" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold font-mono tabular-nums flex items-center justify-center leading-none ring-2 ring-white dark:ring-slate-900">
+            {badgeText}
+          </span>
+        )}
+      </button>
+    );
+  }
 
   return (
     <button
@@ -173,7 +201,7 @@ export const NotificationHubButton: React.FC<{
         <span
           className={
             compact
-              ? 'absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold font-mono tabular-nums flex items-center justify-center shadow-xs ring-2 ring-white dark:ring-[#101726]'
+              ? 'absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold font-mono tabular-nums flex items-center justify-center shadow-xs ring-2 ring-white dark:ring-slate-900'
               : 'min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-bold font-mono tabular-nums flex items-center justify-center shadow-xs'
           }
         >

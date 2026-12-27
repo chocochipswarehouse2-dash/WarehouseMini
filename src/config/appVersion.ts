@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.11.0",
-  "versionCode": 41100,
-  "buildDate": "26 Desember 2026",
-  "buildHash": "wms-261226-v41100-2344",
-  "releaseTitle": "WMS v4.11.0 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v4.12.0",
+  "versionCode": 41200,
+  "buildDate": "27 Desember 2026",
+  "buildHash": "wms-261227-v41200-1143",
+  "releaseTitle": "WMS v4.12.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Dashboard Utama WMS Modular Widget: pasang/sembunyikan, drag & drop / geser urutan, ubah ukuran lebar & tinggi, plus 5 widget baru lazy-load (Marketplace, Internal Request, Retur, Mini Analisa Pesanan & Balancing Stok)"
+    "Redesign Top Bar Desktop profesional anti-slop, upgrade widget Analisa Pesanan (pilih periode 7H/14H/30H/Bln Ini + komparasi periode lalu), dan perbaikan bug sync Google Calendar (GAS fallback & retry)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.11.0",
+    "versionCode": 41100,
+    "buildDate": "26 Desember 2026",
+    "buildHash": "wms-261226-v41100-2344",
+    "releaseTitle": "WMS v4.11.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Dashboard Utama WMS Modular Widget: pasang/sembunyikan, drag & drop / geser urutan, ubah ukuran lebar & tinggi, plus 5 widget baru lazy-load (Marketplace, Internal Request, Retur, Mini Analisa Pesanan & Balancing Stok)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.10.1",
     "versionCode": 41001,
@@ -101,19 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.7.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tambah filter sumber picking WH 1, WH 2 & Rak WH 2 (F-I) di Keranjang Order Picking dan Distribusi Picking Modal"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.7.0",
-    "versionCode": 40700,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v40700-1349",
-    "releaseTitle": "WMS v4.7.0 — Tabel Otomatis & Salin 1-Klik di Live Chat",
-    "releaseNotes": [
-      "Daftar produk operasional di Live Chat (Selisih Cek SJ, Request Barcode, Manual Shipment, SPK Alterasi, Request Produk) serta tempelan tabel Excel TSV & Markdown kini otomatis tampil sebagai tabel HTML rapi kontras tinggi",
-      "Tombol 1-klik Salin Tabel (format TSV siap tempel ke Excel / Google Sheets) dan Salin WA pada setiap tabel",
-      "Tombol Salin ditambahkan di footer setiap pesan Live Chat tanpa mengubah pesan biasa"
     ],
     "minSupportedVersion": "v2.0.0"
   }

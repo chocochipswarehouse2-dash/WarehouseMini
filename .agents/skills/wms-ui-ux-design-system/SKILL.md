@@ -82,6 +82,23 @@ Maintain strict typographic hierarchy so high-density warehouse data remains eff
 
 ---
 
+## 3B. Top Workspace Bar & Navigation Chrome (Anti-Pill-Soup Standard — `v4.12.0`)
+
+Bar atas desktop (`DesktopWorkspaceTabBar`) WAJIB mengikuti estetika *flat architectural chrome* ala Linear / Vercel / Stripe — tenang, tipis, mudah dipindai, dan bebas "sup kapsul" (*pill soup*):
+1. **Satu Baris Ramping (`h-11` / `44px`)**: `bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800` (dilarang hex navy mentah).
+2. **Tab Strip Rata-Bawah (Bukan Kapsul Berborder)**:
+   - **Tab Aktif**: rata bawah dengan garis aksen `2px` (`after:h-[2px] after:bg-indigo-600 dark:after:bg-indigo-400`) + tint tipis (`bg-slate-50/70 dark:bg-slate-800/40`). **DILARANG** memakai kapsul solid `bg-indigo-600` atau titik hijau neon di dalam tab aktif.
+   - **Tab Tidak Aktif**: ghost transparan (`text-slate-500 hover:bg-slate-100/60`), tombol tutup `×` muncul saat hover/focus (`opacity-0 group-hover:opacity-100`).
+   - **Counter & Tambah Tab (`+`)**: hapus kotak kapsul `TAB 4/4` dan tombol dashed `+ Buka Tab`; gunakan tombol ikon `+` (`w-7 h-7 rounded-md`) + angka polos `font-mono text-[10px] text-slate-400`.
+3. **Utilitas Kanan Tenang (Bukan 3 Pill Berwarna Bersaing)**:
+   - Command Search bergaya input (`rounded-md h-7 bg-slate-100/80`) + pemisah vertikal halus `h-4 w-px bg-slate-200`.
+   - `NotificationHubButton variant="topbar"` (ikon lonceng ghost `w-8 h-7 rounded-md` + badge angka kecil di pojok atas, **bukan** pill merah muda lebar).
+   - Tombol `AI` & `Panel Samping` memakai gaya netral/ghost `h-7 rounded-md` agar tidak menyaingi tombol aksi utama di dalam halaman.
+4. **Error Jaringan Ramah Bahasa Indonesia**:
+   - Dilarang menampilkan error mentah browser (`NetworkError when attempting to fetch resource.`, `Failed to fetch`, `AbortError`) langsung ke toast pengguna; terjemahkan ke kalimat operasional Indonesia yang jelas dan gunakan `credentials: 'omit'` + `mode: 'cors'` + timeout + fallback `GET` saat memanggil endpoint Google Apps Script.
+
+---
+
 ## 4. Role-Aware UI Hygiene (`Store` vs. `Admin/Warehouse` vs. `CS` vs. `User Lain`)
 
 Gunakan helper terpusat di `src/services/permissions.ts` (`isSuperadmin`, `isStoreAccountSession`, `isCustomerServiceSession`, `canAccessPickingObstacles`) — **DILARANG** merender komponen internal gudang secara terbuka lalu mengandalkan penyembunyian data belaka.

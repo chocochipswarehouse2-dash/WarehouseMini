@@ -218,22 +218,13 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
   return (
     <div
       data-wms-sticky-topbar="true"
-      className="hidden lg:flex items-center justify-between gap-2 px-3 xl:px-4 py-1.5 bg-white dark:bg-[#101726] border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 print:hidden select-none"
+      className="hidden lg:flex items-center justify-between gap-3 h-11 px-3 xl:px-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-800 sticky top-0 z-30 print:hidden select-none"
     >
-      {/* Left: Multi-Tab Keep-Alive Bar + Anchored "Buka Tab" Trigger */}
-      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+      {/* Left: Flat Architectural Workspace Tab Strip + New Tab Trigger */}
+      <div className="flex items-center gap-1 min-w-0 flex-1 h-full">
         <div
-          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0"
+          className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0 h-full"
         >
-          <div
-            className="flex items-center gap-1 h-8 px-2 rounded-xl bg-slate-100 dark:bg-slate-800/90 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0 border border-slate-200/60 dark:border-slate-700/60 font-mono tabular-nums"
-            title={`Mode Multitasking Laptop/PC Aktif: Maksimal ${maxKeepAliveTabs} halaman ditahan tetap hidup (Keep-Alive) tanpa reset form/filter.`}
-          >
-            <Layers className="w-3 h-3 text-indigo-500 shrink-0" />
-            <span className="hidden xl:inline">Tab </span>
-            <span>{visibleTabs.length}/{maxKeepAliveTabs}</span>
-          </div>
-
           {visibleTabs.map((tabPage) => {
             const meta = getWorkspacePageMeta(tabPage);
             const Icon = meta.icon;
@@ -243,28 +234,34 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
             return (
               <div
                 key={tabPage}
-                className={`group flex items-center gap-1 h-8 pl-2 pr-1 rounded-xl text-xs transition-all border whitespace-nowrap ${
+                className={`group relative flex items-center gap-1.5 h-full px-2.5 text-xs transition-colors whitespace-nowrap ${
                   isActive
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs font-bold shrink-0 min-w-[96px] max-w-[165px]'
+                    ? 'font-semibold text-slate-900 dark:text-white bg-slate-50/70 dark:bg-slate-800/40 shrink-0 min-w-[88px] max-w-[172px] after:content-[""] after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-indigo-600 dark:after:bg-indigo-400'
                     : isCompanion
-                    ? 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-800 font-semibold shrink min-w-[82px] max-w-[148px]'
-                    : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium shrink min-w-[82px] max-w-[148px]'
+                    ? 'font-medium text-indigo-600 dark:text-indigo-400 hover:bg-slate-100/60 dark:hover:bg-slate-800/40 shrink min-w-[78px] max-w-[152px]'
+                    : 'font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100/60 dark:hover:bg-slate-800/40 shrink min-w-[78px] max-w-[152px]'
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => onSelectTab(tabPage)}
-                  className="flex items-center gap-1.5 cursor-pointer min-w-0 flex-1"
-                  title={`Buka tab ${meta.label} (Instan tanpa reset halaman)`}
+                  className="flex items-center gap-1.5 h-full cursor-pointer min-w-0 flex-1"
+                  title={
+                    isCompanion
+                      ? `${meta.label} (sedang tampil di Panel Samping)`
+                      : `Buka tab ${meta.label}`
+                  }
                 >
-                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-indigo-500 dark:text-indigo-400'}`} />
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                      isActive
+                        ? 'text-indigo-600 dark:text-indigo-400'
+                        : isCompanion
+                        ? 'text-indigo-500 dark:text-indigo-400'
+                        : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-600 dark:group-hover:text-slate-300'
+                    }`}
+                  />
                   <span className="truncate">{meta.shortLabel}</span>
-                  {isActive && (
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-emerald-300 shrink-0"
-                      title="Halaman Utama Aktif"
-                    />
-                  )}
                 </button>
 
                 {/* Close Tab Button (if more than 1 tab open) */}
@@ -275,12 +272,12 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
                       e.stopPropagation();
                       onCloseTab(tabPage);
                     }}
-                    className={`p-0.5 rounded-md transition-colors cursor-pointer shrink-0 ${
+                    className={`p-0.5 rounded transition-opacity cursor-pointer shrink-0 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 hover:text-slate-900 dark:hover:text-white ${
                       isActive
-                        ? 'text-indigo-200 hover:text-white hover:bg-white/20'
-                        : 'text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                        ? 'opacity-60 hover:opacity-100 text-slate-500 dark:text-slate-300'
+                        : 'opacity-0 group-hover:opacity-100 focus:opacity-100 text-slate-400'
                     }`}
-                    title={`Tutup tab ${meta.shortLabel} & bebaskan memori`}
+                    title={`Tutup tab ${meta.shortLabel}`}
                     aria-label={`Tutup tab ${meta.shortLabel}`}
                   >
                     <X className="w-3 h-3" />
@@ -292,44 +289,54 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
         </div>
 
         {/* Anchored outside overflow-x-auto so dropdown never clips horizontally or vertically */}
-        <div className="relative shrink-0" ref={tabDropdownRef}>
+        <div className="relative shrink-0 flex items-center gap-1 pl-1" ref={tabDropdownRef}>
           <button
             type="button"
             onClick={() => setOpenPicker((prev) => (prev === 'tab' ? null : 'tab'))}
-            className="flex items-center gap-1 h-8 px-2 xl:px-2.5 rounded-xl text-[11px] font-bold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer whitespace-nowrap"
-            title="Buka halaman apa saja di Tab Baru (Tanpa menutup halaman ini)"
+            className="flex items-center justify-center w-7 h-7 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            title={`Buka Tab Baru (${visibleTabs.length}/${maxKeepAliveTabs})`}
             aria-label="Buka Tab Baru"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden xl:inline">Buka Tab</span>
           </button>
+          <span
+            className="hidden xl:inline text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 pr-1"
+            title={`Mode Multitasking Desktop: maksimal ${maxKeepAliveTabs} tab tetap hidup tanpa reset halaman`}
+          >
+            {visibleTabs.length}/{maxKeepAliveTabs}
+          </span>
 
           {openPicker === 'tab' && renderPickerList('tab')}
         </div>
       </div>
 
-      {/* Right: Search Menu, Notification Hub, Asisten AI & Universal Companion Slide-Over Trigger */}
+      {/* Right: Quiet Enterprise Utility Controls */}
       <div className="flex items-center gap-1.5 shrink-0">
         {onOpenMenuSearch && (
           <button
             type="button"
             onClick={onOpenMenuSearch}
-            className="flex items-center gap-2 h-8 px-2 xl:px-2.5 rounded-xl text-xs font-medium bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center justify-center xl:justify-between gap-2 h-7 w-8 xl:w-52 px-0 xl:px-2.5 rounded-md text-xs bg-slate-100/80 hover:bg-slate-200/70 dark:bg-slate-800/70 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/70 dark:border-slate-700/70 transition-colors cursor-pointer whitespace-nowrap"
             title="Cari Menu, Halaman & Fitur (Ctrl+K)"
             aria-label="Cari Menu"
           >
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="hidden xl:inline">Cari Menu...</span>
-            <kbd className="hidden xl:inline-block px-1.5 py-0.5 text-[10px] font-mono font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-slate-500 dark:text-slate-400">
+            <span className="flex items-center gap-2 min-w-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="hidden xl:inline truncate">Cari...</span>
+            </span>
+            <kbd className="hidden xl:inline-block px-1 py-0.5 text-[10px] leading-none font-mono text-slate-400 dark:text-slate-500 bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80 rounded">
               Ctrl K
             </kbd>
           </button>
         )}
 
+        <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 mx-0.5" aria-hidden="true" />
+
         {onOpenNotificationHub && (
           <NotificationHubButton
             onClick={onOpenNotificationHub}
             username={session?.username}
+            variant="topbar"
           />
         )}
 
@@ -337,12 +344,12 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
           <button
             type="button"
             onClick={onOpenAiModal}
-            className="flex items-center gap-1.5 h-8 px-2 xl:px-2.5 rounded-xl text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/80 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
-            title="Buka Asisten AI Pintar WMS (Cek Stok, Rekap, Input Keranjang, Vision)"
+            className="flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 transition-colors cursor-pointer whitespace-nowrap"
+            title="Buka Asisten AI Pintar WMS"
             aria-label="Asisten AI"
           >
             <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="hidden xl:inline">Asisten AI</span>
+            <span className="hidden xl:inline">AI</span>
           </button>
         )}
 
@@ -350,23 +357,23 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
           <button
             type="button"
             onClick={() => onOpenCompanion(null)}
-            className="flex items-center gap-1.5 h-8 px-2 xl:px-2.5 rounded-xl text-xs font-semibold bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800 hover:bg-purple-100 dark:hover:bg-purple-900/70 transition-all cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-medium bg-indigo-50/80 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/60 transition-colors cursor-pointer whitespace-nowrap"
             title={`Tutup Panel Samping (${getWorkspacePageMeta(companionPage).shortLabel})`}
             aria-label={`Tutup Panel Samping ${getWorkspacePageMeta(companionPage).shortLabel}`}
           >
             <PanelRightClose className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden xl:inline">Tutup: {getWorkspacePageMeta(companionPage).shortLabel}</span>
+            <span className="hidden xl:inline max-w-[110px] truncate">{getWorkspacePageMeta(companionPage).shortLabel}</span>
           </button>
         ) : (
           <div className="relative shrink-0" ref={companionDropdownRef}>
             <button
               type="button"
               onClick={() => setOpenPicker((prev) => (prev === 'companion' ? null : 'companion'))}
-              className="flex items-center gap-1.5 h-8 px-2 xl:px-2.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-all cursor-pointer whitespace-nowrap"
-              title="Pilih halaman/fitur apa saja untuk dibuka berdampingan di Panel Samping"
+              className="flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              title="Buka halaman berdampingan di Panel Samping"
               aria-label="Panel Samping"
             >
-              <PanelRightOpen className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+              <PanelRightOpen className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden xl:inline">Panel Samping</span>
             </button>
 
@@ -419,12 +426,12 @@ export const DesktopCompanionDrawer: React.FC<DesktopCompanionDrawerProps> = ({
       aria-label={`Panel Pendamping ${companionMeta.label}`}
       className={`wms-split-pane hidden lg:flex flex-col ${
         isDockedSplit
-          ? `${widthClass} shrink-0 border-l-2 border-indigo-500/30 dark:border-indigo-500/40 bg-[#f8fafc] dark:bg-[#0b1120] sticky top-[45px] h-[calc(100vh-45px)] z-20 shadow-xl`
-          : `fixed top-[45px] right-0 bottom-0 ${widthClass} z-40 border-l-2 border-indigo-500/40 bg-[#f8fafc] dark:bg-[#0b1120] shadow-2xl`
+          ? `${widthClass} shrink-0 border-l border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 sticky top-[44px] h-[calc(100vh-44px)] z-20 shadow-lg`
+          : `fixed top-[44px] right-0 bottom-0 ${widthClass} z-40 border-l border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 shadow-2xl`
       } transition-all duration-200 print:hidden`}
     >
       {/* Top Header of Companion Panel */}
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-white dark:bg-[#101726] border-b border-slate-200 dark:border-slate-800 shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 shrink-0">
             <CompanionIcon className="w-4 h-4" />

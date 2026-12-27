@@ -88,6 +88,12 @@ function doPost(e) {
 }
 
 function doGet(e) {
+  if (e && e.parameter && e.parameter.action === 'fetchGoogleCalendar') {
+    return handleGoogleCalendarFetch({
+      startDate: e.parameter.startDate || null,
+      endDate: e.parameter.endDate || null,
+    });
+  }
   return jsonResponse({ success: true, status: 'WMS Webhook Active', timestamp: new Date().toISOString() });
 }
 
