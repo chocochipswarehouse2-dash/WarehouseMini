@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.18.0",
-  "versionCode": 41800,
+  "version": "v4.19.0",
+  "versionCode": 41900,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41800-1553",
-  "releaseTitle": "WMS v4.18.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41900-1601",
+  "releaseTitle": "WMS v4.19.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Minimalis bar atas (hapus 4/4 & ikon Panel Samping), tombol cepat Gelap/Terang, animasi seasonal otomatis/manual, drop-shadow halus & kalibrasi white balance Warm Neutral Paper mode terang"
+    "Paperbag Dispatched OTW Efektif, Katalog OTW, & Tab Total Stok Global + Breakdown Pemetaan Stok"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.18.0",
+    "versionCode": 41800,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41800-1553",
+    "releaseTitle": "WMS v4.18.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Minimalis bar atas (hapus 4/4 & ikon Panel Samping), tombol cepat Gelap/Terang, animasi seasonal otomatis/manual, drop-shadow halus & kalibrasi white balance Warm Neutral Paper mode terang"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.17.0",
     "versionCode": 41700,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.13.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Integrasi Modul SOP & Alur Kerja Lapangan (Flowchart Interaktif, Daftar Langkah Mobile, Dokumen SOP Cetak PDF, Konfirmasi Baca Tim, Kontrol Akses Warehouse & Karyawan di Pengaturan, serta Penyimpanan Supabase B Hemat Egress + Foto Google Drive)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.12.0",
-    "versionCode": 41200,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41200-1143",
-    "releaseTitle": "WMS v4.12.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Redesign Top Bar Desktop profesional anti-slop, upgrade widget Analisa Pesanan (pilih periode 7H/14H/30H/Bln Ini + komparasi periode lalu), dan perbaikan bug sync Google Calendar (GAS fallback & retry)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

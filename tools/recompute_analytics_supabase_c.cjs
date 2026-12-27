@@ -174,6 +174,20 @@ async function uploadGzipBlob(storagePath, gzBuffer) {
   const roundtripPull = [...wh1InSkus].filter((s) => wh1OutPullSkus.has(s));
   console.log(`Anti-Roundtrip WH 1           : supplyOverlap=${roundtripSupply.length}, pullOverlap=${roundtripPull.length}`);
 
+  console.log('\n=== PAPERBAG OTW & GLOBAL STOCK AUDIT ===');
+  const pbActive = full.paperbag_analysis?.paperbag_dispatched_active_qty || 0;
+  console.log(`Paperbag Dispatched (<=21d)   : ${pbActive} pcs (overdue 22-30d: ${di.paperbag_overdue_qty || 0} pcs)`);
+  const pkwPb = (full.paperbag_analysis?.outlet_analysis || []).find((r) => r.outlet === 'Pakuwon Mall Surabaya');
+  if (pkwPb) {
+    console.log(`Check Pakuwon Mall Surabaya   : fisik=${pkwPb.total_stock} (K:${pkwPb.stock_kecil}/B:${pkwPb.stock_besar}) + OTW=${pkwPb.otw_total} (K:${pkwPb.otw_kecil}/B:${pkwPb.otw_besar}) = eff=${pkwPb.effective_total} | doc=${pkwPb.days_of_coverage}hr | rec=${pkwPb.recommended_allocation}`);
+  }
+  const gs = full.global_stock_overview;
+  if (gs) {
+    const gShareSum = Math.round(gs.groups.reduce((s, g) => s + g.share_pct, 0) * 10) / 10;
+    console.log(`Global Stock Effective        : ${gs.total_global_effective_qty} pcs (StaticPos=${gs.total_static_positive_qty}, OTW=${gs.total_dispatched_active_qty}, NegAdj=${gs.total_negative_adjustment_qty}, Net=${gs.total_static_net_qty}, UniqueSKUs=${gs.total_unique_skus_in_stock})`);
+    console.log(`Global Groups (${gShareSum}%)        :`, gs.groups.map((g) => `${g.key}=${g.qty}(${g.share_pct}%)`).join(', '));
+  }
+
   console.log('\n=== DISTRIBUTION ANALYTICS AUDIT ===');
   console.log(`Reference Date   : ${ds.reference_date} (${ds.elapsed_weeks} weeks elapsed)`);
   console.log(`Supply YTD       : ${ds.supply_ytd_qty} pcs (WH2: ${ds.supply_wh_ytd_qty}, WH1: ${ds.supply_mp_ytd_qty}) | Avg/mgg: ${ds.avg_weekly_supply_qty} pcs`);

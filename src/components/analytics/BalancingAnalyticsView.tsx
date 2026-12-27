@@ -31,6 +31,7 @@ import {
 import { MonthlyTrendChart, TopOutletsBarCard } from './MonthlyTrendChart';
 import { DistributionAnalyticsTab } from './DistributionAnalyticsTab';
 import { DispatchedInventoryTab } from './DispatchedInventoryTab';
+import { GlobalStockOverviewTab } from './GlobalStockOverviewTab';
 import { UserSession } from '../../types';
 import { getUserPersonName } from '../../utils/userResolver';
 import { isSuperadmin } from '../../services/permissions';
@@ -78,6 +79,7 @@ type BalancingSubTab =
   | 'replenish_wh1'
   | 'pull'
   | 'dispatched'
+  | 'global_stock'
   | 'distribution'
   | 'mapping'
   | 'paperbag'
@@ -838,6 +840,15 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                       OTW Aktif (&le;{core.dispatched_inventory.active_window_days} hr): {formatNum(core.dispatched_inventory.active_total_qty)} pcs
                     </button>
                   )}
+                  {core.global_stock_overview && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('global_stock')}
+                      className="px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold font-mono cursor-pointer"
+                    >
+                      Stok Global: {formatNum(core.global_stock_overview.total_global_effective_qty)} pcs
+                    </button>
+                  )}
                   {freshnessInfo.autoOutlets.length > 0 && (
                     <button
                       type="button"
@@ -954,6 +965,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               { id: 'balancing', label: 'Mutasi Toko', shortLabel: 'Mutasi', icon: ArrowRightLeft, badge: core.interstore_recommendations.length },
               { id: 'pull', label: 'Tarik ke WH 2', shortLabel: 'Tarik WH 2', icon: SendToBack, badge: core.pull_recommendations.length },
               { id: 'dispatched', label: 'Dispatched (OTW)', shortLabel: 'OTW', icon: Truck, badge: core.dispatched_inventory?.active_total_qty || null },
+              { id: 'global_stock', label: 'Stok Global', shortLabel: 'Global', icon: Database },
               { id: 'distribution', label: 'Distribusi Gudang', shortLabel: 'Distribusi', icon: BarChart3 },
               { id: 'inventory_intelligence', label: 'Komposisi Store', shortLabel: 'Komposisi', icon: Store },
               { id: 'mapping', label: 'Matriks & Katalog', shortLabel: 'Matriks', icon: LayoutGrid },
@@ -1227,6 +1239,18 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             />
           )}
 
+          {/* 3A-2. TOTAL STOK GLOBAL & PEMETAAN */}
+          {subTab === 'global_stock' && (
+            <GlobalStockOverviewTab
+              data={core.global_stock_overview}
+              categoryMapping={core.category_mapping}
+              colorMapping={core.color_mapping}
+              viewMode={viewMode}
+              onOpenDispatched={() => setSubTab('dispatched')}
+              onRequestRecompute={handleSaveConfigAndRecompute}
+            />
+          )}
+
           {/* 3B. DISTRIBUSI GUDANG <-> STORE */}
           {subTab === 'distribution' && (
             <DistributionAnalyticsTab
@@ -1477,6 +1501,11 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                                 <div className="font-mono tabular-nums font-extrabold text-xs text-slate-900 dark:text-white">
                                   {formatNum(c.tot_stock)}
                                 </div>
+                                {(c.tot_dispatched_in || 0) > 0 && (
+                                  <div className="font-mono text-[9.5px] font-bold text-indigo-600 dark:text-indigo-400">
+                                    +{formatNum(c.tot_dispatched_in)} OTW
+                                  </div>
+                                )}
                               </div>
                             </div>
                             <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
@@ -1512,7 +1541,14 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                                 <td className="p-2.5 font-mono font-bold text-indigo-600 dark:text-indigo-400">{c.sku}</td>
                                 <td className="p-2.5 font-semibold">{c.product_name} <span className="text-slate-400">({c.variant})</span></td>
                                 <td className="p-2.5 text-[11px] text-slate-500">{c.macro_category} · {c.color_group}</td>
-                                <td className="p-2.5 text-right font-mono font-bold">{formatNum(c.tot_stock)}</td>
+                                <td className="p-2.5 text-right font-mono font-bold">
+                                  <div>{formatNum(c.tot_stock)}</div>
+                                  {(c.tot_dispatched_in || 0) > 0 && (
+                                    <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                                      +{formatNum(c.tot_dispatched_in)} OTW
+                                    </div>
+                                  )}
+                                </td>
                                 <td className="p-2.5 text-right font-mono">{formatNum(c.tot_sales_l30)}</td>
                                 <td className="p-2.5 text-right font-mono font-bold text-emerald-600">{formatNum(c.tot_sales_ytd)}</td>
                               </tr>
@@ -1556,6 +1592,19 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     </div>
                     <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                       Pemakaian nasional ~<b>{alert.total_daily_usage}/hari</b> · Ketahanan stok gudang: <b>{alert.gudang_doc_days} hari</b> · Rekomendasi produksi buffer 60 hari: <b>{formatNum(alert.rec_prod_total)} pcs</b> ({formatNum(alert.rec_prod_kecil)} Kecil + {formatNum(alert.rec_prod_besar)} Besar)
+                      {(pb.paperbag_dispatched_active_qty || 0) > 0 && (
+                        <>
+                          {' '}· Paperbag OTW Aktif (&le;21 hr):{' '}
+                          <button
+                            type="button"
+                            onClick={() => setSubTab('dispatched')}
+                            className="font-mono font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                          >
+                            +{formatNum(pb.paperbag_dispatched_active_qty)} pcs
+                          </button>{' '}
+                          (sudah dihitung ke stok efektif)
+                        </>
+                      )}
                     </div>
                   </div>
                   <button
@@ -1662,8 +1711,15 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                             <div className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">{formatNum(row.stock_besar)}</div>
                           </div>
                           <div className="text-right">
-                            <div className="text-[10px] text-slate-400">Total Stok</div>
-                            <div className="font-mono tabular-nums font-extrabold text-slate-900 dark:text-white">{formatNum(row.total_stock)}</div>
+                            <div className="text-[10px] text-slate-400">Total{(row.otw_total || 0) > 0 ? ' / Eff' : ''}</div>
+                            <div className="font-mono tabular-nums font-extrabold text-slate-900 dark:text-white">
+                              {formatNum(row.total_stock)}
+                            </div>
+                            {(row.otw_total || 0) > 0 && (
+                              <div className="font-mono text-[9.5px] font-bold text-indigo-600 dark:text-indigo-400">
+                                +{formatNum(row.otw_total)} OTW ({formatNum(row.effective_total)})
+                              </div>
+                            )}
                           </div>
                         </div>
                         {row.recommended_allocation > 0 && (
@@ -1685,6 +1741,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                         <SortableTh label="Kecil" colKey="stock_kecil" align="right" sortState={pbSort} onSort={(k, d) => setPbSort(toggleSort(pbSort.key, pbSort.dir, k, d))} />
                         <SortableTh label="Besar" colKey="stock_besar" align="right" sortState={pbSort} onSort={(k, d) => setPbSort(toggleSort(pbSort.key, pbSort.dir, k, d))} />
                         <SortableTh label="Total" colKey="total_stock" align="right" sortState={pbSort} onSort={(k, d) => setPbSort(toggleSort(pbSort.key, pbSort.dir, k, d))} />
+                        <SortableTh label="OTW / Efektif" colKey="effective_total" align="right" sortState={pbSort} onSort={(k, d) => setPbSort(toggleSort(pbSort.key, pbSort.dir, k, d))} />
                         <SortableTh label="Pakai/Hr" colKey="daily_usage" align="right" sortState={pbSort} onSort={(k, d) => setPbSort(toggleSort(pbSort.key, pbSort.dir, k, d))} />
                         <SortableTh label="Coverage" colKey="days_of_coverage" align="right" sortState={pbSort} defaultDir="asc" onSort={(k, d) => setPbSort(toggleSort(pbSort.key, pbSort.dir, k, d))} />
                         <SortableTh label="Status" colKey="status" sortState={pbSort} defaultDir="asc" onSort={(k, d) => setPbSort(toggleSort(pbSort.key, pbSort.dir, k, d))} />
@@ -1701,6 +1758,16 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                           <td className="p-2.5 text-right font-mono">{formatNum(row.stock_kecil)}</td>
                           <td className="p-2.5 text-right font-mono">{formatNum(row.stock_besar)}</td>
                           <td className="p-2.5 text-right font-mono font-bold">{formatNum(row.total_stock)}</td>
+                          <td className="p-2.5 text-right font-mono">
+                            {(row.otw_total || 0) > 0 ? (
+                              <div>
+                                <div className="font-bold text-indigo-600 dark:text-indigo-400">+{formatNum(row.otw_total)} OTW</div>
+                                <div className="text-[10px] text-slate-500">Eff {formatNum(row.effective_total)}</div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
                           <td className="p-2.5 text-right font-mono">{row.daily_usage}</td>
                           <td className="p-2.5 text-right font-mono font-bold">{row.days_of_coverage >= 999 ? '∞' : `${row.days_of_coverage} hr`}</td>
                           <td className="p-2.5 font-semibold">{row.status}</td>

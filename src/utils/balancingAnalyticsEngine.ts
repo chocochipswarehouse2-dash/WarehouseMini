@@ -388,6 +388,8 @@ export interface DispatchedItemRow {
   macro_category: string;
   qty: number;
   log_type: string;
+  item_group?: 'merch' | 'paperbag';
+  paperbag_kind?: 'kecil' | 'besar' | 'other';
 }
 
 export interface DispatchedDestinationSummary {
@@ -417,8 +419,58 @@ export interface DispatchedInventorySummary {
   overdue_total_skus: number;
   ghosts_filtered_count: number;
   ghosts_filtered_qty: number;
+  paperbag_active_qty?: number;
+  paperbag_active_lines?: number;
+  paperbag_overdue_qty?: number;
   by_destination: DispatchedDestinationSummary[];
   items?: DispatchedItemRow[];
+}
+
+export type GlobalStockGroupKey = 'wh2_buffer' | 'wh1_online' | 'store_active' | 'bazaar_closed' | 'internal_wh';
+
+export interface GlobalStockLocationRow {
+  outlet: string;
+  group: GlobalStockGroupKey;
+  group_label: string;
+  cluster: string;
+  type: 'Fisik' | 'Online' | 'Gudang';
+  status: 'ACTIVE' | 'CLOSED';
+  static_stock: number;
+  dispatched_in: number;
+  effective_stock: number;
+  share_of_global_pct: number;
+  sku_count: number;
+  top_categories: Array<{ name: string; qty: number; pct: number }>;
+}
+
+export interface GlobalStockClusterRow {
+  cluster: string;
+  outlet_count: number;
+  static_stock: number;
+  dispatched_in: number;
+  effective_stock: number;
+  share_of_store_pct: number;
+}
+
+export interface GlobalStockOverview {
+  reference_date: string;
+  total_static_positive_qty: number;
+  total_static_net_qty: number;
+  total_negative_adjustment_qty: number;
+  total_dispatched_active_qty: number;
+  total_global_effective_qty: number;
+  total_unique_skus_in_stock: number;
+  groups: Array<{
+    key: GlobalStockGroupKey | 'dispatched_otw';
+    label: string;
+    qty: number;
+    dispatched_in: number;
+    effective_qty: number;
+    share_pct: number;
+    outlet_count: number;
+  }>;
+  clusters: GlobalStockClusterRow[];
+  locations: GlobalStockLocationRow[];
 }
 
 export type BalancingSkuHistoryMap = Record<string, { t: any[][]; s: any[][] }>;
@@ -694,6 +746,7 @@ export interface BalancingCoreSnapshot {
   pull_recommendations: BalancingRecommendation[];
   replenish_wh1_recommendations?: BalancingRecommendation[];
   dispatched_inventory?: DispatchedInventorySummary;
+  global_stock_overview?: GlobalStockOverview;
   paperbag_analysis: {
     gudang_ready_stock: { kecil: number; besar: number; total: number };
     gudang_production_alert: any;
@@ -701,6 +754,7 @@ export interface BalancingCoreSnapshot {
     total_allocation_needed: number;
     total_allocation_kecil: number;
     total_allocation_besar: number;
+    paperbag_dispatched_active_qty?: number;
     outlet_analysis: any[];
   };
   category_mapping: any[];
@@ -946,6 +1000,15 @@ function normalizeTransferLogType(raw: string): string {
   if (!t) return 'Lainnya';
   if (t.toLowerCase() === 're stock' || t.toLowerCase() === 're-stock') return 'Re-Stock';
   return t;
+}
+
+function classifyPaperbagTransfer(sku: string, logType: string): 'kecil' | 'besar' | 'other' | null {
+  const ltLow = String(logType || '').trim().toLowerCase();
+  const sLow = String(sku || '').trim().toLowerCase();
+  if (ltLow !== 'paperbag' && !/(bagkecil|bagbesar|paperbag|paper bag)/i.test(sLow)) return null;
+  if (sLow.includes('kecil')) return 'kecil';
+  if (sLow.includes('besar')) return 'besar';
+  return 'other';
 }
 
 function isNonMerchTransferItem(sku: string, logType: string): boolean {
@@ -2071,6 +2134,7 @@ export function computeBalancingAnalytics(params: {
   const recTrNumsGlobal = new Set<string>();
   const recDatesGlobal = new Map<string, string[]>();
   const rawDispatchedCandidates: Array<[string, string, string, string, number, string, string, string]> = [];
+  const rawPaperbagDispatchedCandidates: Array<[string, string, string, string, number, string, string, string, 'kecil' | 'besar' | 'other']> = [];
 
   for (const tp of params.transferPacks) {
     if (tp.year !== currentYear && tp.year !== prevYear) continue;
@@ -2086,9 +2150,13 @@ export function computeBalancingAnalytics(params: {
           recDatesGlobal.set(rk, list);
         }
         list.push(evDate);
-      } else if (String(status || '').startsWith('Dispatched') && !isNonMerchTransferItem(sku, logType)) {
+      } else if (String(status || '').startsWith('Dispatched')) {
         const age = diffDaysIso(refDate, evDate);
-        if (age >= 0 && age <= OVERDUE_DISPATCHED_MAX_DAYS) {
+        if (age < 0 || age > OVERDUE_DISPATCHED_MAX_DAYS) continue;
+        const pbKind = classifyPaperbagTransfer(sku, logType);
+        if (pbKind) {
+          rawPaperbagDispatchedCandidates.push([evDate, src, dest, sku, qty, normalizeTransferLogType(logType), effDate || evDate, trNum || '', pbKind]);
+        } else if (!isNonMerchTransferItem(sku, logType)) {
           rawDispatchedCandidates.push([evDate, src, dest, sku, qty, normalizeTransferLogType(logType), effDate || evDate, trNum || '']);
         }
       }
@@ -2193,6 +2261,7 @@ export function computeBalancingAnalytics(params: {
         macro_category: invMeta?.macroCategory || 'LAINNYA',
         qty,
         log_type: normLt,
+        item_group: 'merch',
       });
     }
 
@@ -2244,6 +2313,91 @@ export function computeBalancingAnalytics(params: {
     }
   }
 
+  // Process Paperbag Dispatched separately (Ghost-Dispatched Guard; does NOT pollute merchandise totals)
+  const pbDispatchedKecil: Record<string, number> = {};
+  const pbDispatchedBesar: Record<string, number> = {};
+  const pbDispatchedTotal: Record<string, number> = {};
+  let paperbagActiveQty = 0;
+  let paperbagActiveLines = 0;
+  let paperbagOverdueQty = 0;
+
+  rawPaperbagDispatchedCandidates.sort((a, b) => a[0].localeCompare(b[0]));
+  for (const [evDate, src, dest, sku, qty, normLt, effDate, trNum, pbKind] of rawPaperbagDispatchedCandidates) {
+    let isGhost = false;
+    if (trNum && recTrNumsGlobal.has(trNum)) {
+      isGhost = true;
+    } else {
+      const rk = `${src}|${dest}|${sku}|${qty}`;
+      const rDates = recDatesGlobal.get(rk);
+      if (rDates) {
+        let used = usedRecGlobal.get(rk);
+        if (!used) {
+          used = new Set();
+          usedRecGlobal.set(rk, used);
+        }
+        for (let idx = 0; idx < rDates.length; idx++) {
+          if (used.has(idx)) continue;
+          const gap = diffDaysIso(rDates[idx], evDate);
+          if (gap >= 0 && gap <= ACTIVE_DISPATCHED_WINDOW_DAYS) {
+            used.add(idx);
+            isGhost = true;
+            break;
+          }
+        }
+      }
+    }
+    if (isGhost) {
+      dispatchedGhostsCount += 1;
+      dispatchedGhostsQty += qty;
+      continue;
+    }
+
+    const age = diffDaysIso(refDate, evDate);
+    const isActiveWindow = age <= ACTIVE_DISPATCHED_WINDOW_DAYS;
+    const destType = getDestType(dest);
+    const destCluster =
+      destType === 'WH1_Online'
+        ? 'WH 1 · Online'
+        : destType === 'WH2_Buffer'
+          ? 'WH 2 · Buffer'
+          : effectiveClusters[dest] || 'Other';
+
+    const aggKey = `PB|${evDate}|${src}|${dest}|${sku}|${normLt}`;
+    const existingRow = dispatchedAggMap.get(aggKey);
+    if (existingRow) {
+      existingRow.qty += qty;
+    } else {
+      dispatchedAggMap.set(aggKey, {
+        dispatch_date: evDate,
+        estimated_arrival: effDate,
+        age_days: age,
+        is_active_window: isActiveWindow,
+        source: src,
+        destination: dest,
+        destination_type: destType,
+        destination_cluster: destCluster,
+        sku,
+        product_name: pbKind === 'kecil' ? 'Paperbag Kecil' : pbKind === 'besar' ? 'Paperbag Besar' : 'Paperbag',
+        variant: pbKind === 'kecil' ? 'Kecil' : pbKind === 'besar' ? 'Besar' : '',
+        macro_category: 'PAPERBAG',
+        qty,
+        log_type: normLt,
+        item_group: 'paperbag',
+        paperbag_kind: pbKind,
+      });
+    }
+
+    if (isActiveWindow) {
+      paperbagActiveQty += qty;
+      paperbagActiveLines += 1;
+      if (pbKind === 'kecil') pbDispatchedKecil[dest] = (pbDispatchedKecil[dest] || 0) + qty;
+      else if (pbKind === 'besar') pbDispatchedBesar[dest] = (pbDispatchedBesar[dest] || 0) + qty;
+      pbDispatchedTotal[dest] = (pbDispatchedTotal[dest] || 0) + qty;
+    } else {
+      paperbagOverdueQty += qty;
+    }
+  }
+
   const dispatchedItems: DispatchedItemRow[] = Array.from(dispatchedAggMap.values()).sort(
     (a, b) => b.age_days - a.age_days || b.qty - a.qty || a.sku.localeCompare(b.sku)
   );
@@ -2276,6 +2430,9 @@ export function computeBalancingAnalytics(params: {
     overdue_total_skus: overdueDispSkusAll.size,
     ghosts_filtered_count: dispatchedGhostsCount,
     ghosts_filtered_qty: dispatchedGhostsQty,
+    paperbag_active_qty: paperbagActiveQty,
+    paperbag_active_lines: paperbagActiveLines,
+    paperbag_overdue_qty: paperbagOverdueQty,
     by_destination: dispatchedByDestination,
     items: dispatchedItems,
   };
@@ -3102,6 +3259,12 @@ export function computeBalancingAnalytics(params: {
     const stkTot = Math.round(params.inventoryPack.paperbagStock.total[out] || 0);
     const stkKecil = Math.round(params.inventoryPack.paperbagStock.kecil[out] || 0);
     const stkBesar = Math.round(params.inventoryPack.paperbagStock.besar[out] || 0);
+    const otwKecil = Math.round(pbDispatchedKecil[out] || 0);
+    const otwBesar = Math.round(pbDispatchedBesar[out] || 0);
+    const otwTotal = Math.round(pbDispatchedTotal[out] || 0);
+    const effKecil = stkKecil + otwKecil;
+    const effBesar = stkBesar + otwBesar;
+    const effTotal = stkTot + otwTotal;
     const usage = paperbagUsageCurr[out] || { tx_count: 0, sales_qty: 0 };
     let dailyEst = usage.tx_count > 0 ? usage.tx_count / effectivePbDays : (usage.sales_qty / effectivePbDays) * 0.5;
     if (dailyEst < 0.5 && usage.tx_count > 0) dailyEst = 0.5;
@@ -3125,16 +3288,16 @@ export function computeBalancingAnalytics(params: {
     } else if (dailyEst <= 0) {
       status = 'Non-Aktif / 0 Sales';
     } else {
-      doc = stkTot / dailyEst;
+      doc = effTotal / dailyEst;
       const targetKecil = Math.round(maxStockPcs * 0.7);
       const targetBesar = Math.round(maxStockPcs * 0.3);
-      const needKecil = Math.max(0, targetKecil - stkKecil);
-      const needBesar = Math.max(0, targetBesar - stkBesar);
+      const needKecil = Math.max(0, targetKecil - effKecil);
+      const needBesar = Math.max(0, targetBesar - effBesar);
       recKecil = needKecil > 0 ? Math.ceil(needKecil / 100) * 100 : 0;
       recBesar = needBesar > 0 ? Math.ceil(needBesar / 50) * 50 : 0;
       alloc = recKecil + recBesar;
-      if (stkTot <= minStockPcs) status = '🚨 Kritis (≤ Min Stock)';
-      else if (stkTot <= Math.round(minStockPcs * 1.5)) status = '⚠️ Waspada (Mendekati Min)';
+      if (effTotal <= minStockPcs) status = '🚨 Kritis (≤ Min Stock)';
+      else if (effTotal <= Math.round(minStockPcs * 1.5)) status = '⚠️ Waspada (Mendekati Min)';
     }
 
     return {
@@ -3153,6 +3316,12 @@ export function computeBalancingAnalytics(params: {
       total_stock: stkTot,
       stock_kecil: stkKecil,
       stock_besar: stkBesar,
+      otw_kecil: otwKecil,
+      otw_besar: otwBesar,
+      otw_total: otwTotal,
+      effective_kecil: effKecil,
+      effective_besar: effBesar,
+      effective_total: effTotal,
       daily_usage: Math.round(dailyEst * 10) / 10,
       daily_usage_rate: Math.round(dailyEst * 10) / 10,
       coverage_days: Math.round(doc * 10) / 10,
@@ -3164,7 +3333,12 @@ export function computeBalancingAnalytics(params: {
       recommended_besar: recBesar,
       recommended_allocation: alloc,
       recommended_send: alloc,
-      dealpos_note: alloc > 0 ? `Kirim ${alloc} pcs (Kecil: ${recKecil}, Besar: ${recBesar}) dari Gudang Logistik` : 'Stok Cukup / Toko Non-Aktif',
+      dealpos_note:
+        alloc > 0
+          ? `Kirim ${alloc} pcs (Kecil: ${recKecil}, Besar: ${recBesar}) dari Gudang Logistik${otwTotal > 0 ? ` [sudah hitung OTW ${otwTotal} pcs]` : ''}`
+          : otwTotal > 0
+            ? `Cukup setelah OTW masuk (+${otwTotal} pcs)`
+            : 'Stok Cukup / Toko Non-Aktif',
     };
   });
 
@@ -3939,6 +4113,177 @@ export function computeBalancingAnalytics(params: {
     category_distribution: categoryDistribution,
   };
 
+  // 11. Global Stock Overview & Location Mapping (merchandise only)
+  const GLOBAL_GROUP_LABELS: Record<GlobalStockGroupKey, string> = {
+    wh2_buffer: 'WH 2 · Warehouse (Buffer)',
+    wh1_online: 'WH 1 · Marketplace (Online)',
+    store_active: 'Store Fisik Aktif',
+    bazaar_closed: 'Bazaar / Outlet Tutup',
+    internal_wh: 'Gudang Internal / Operasional',
+  };
+  const globalLocAcc = new Map<
+    string,
+    { staticStock: number; skuCount: number; catMap: Record<string, number> }
+  >();
+  const uniqueSkusInStock = new Set<string>();
+  for (const [sku, inv] of Object.entries(params.inventoryPack.items || {})) {
+    let anyPositive = false;
+    for (const [out, rawQty] of Object.entries(inv.stocks || {})) {
+      const q = Number(rawQty) || 0;
+      if (q === 0) continue;
+      let acc = globalLocAcc.get(out);
+      if (!acc) {
+        acc = { staticStock: 0, skuCount: 0, catMap: {} };
+        globalLocAcc.set(out, acc);
+      }
+      acc.staticStock += q;
+      if (q > 0) {
+        acc.skuCount += 1;
+        acc.catMap[inv.macroCategory] = (acc.catMap[inv.macroCategory] || 0) + q;
+        anyPositive = true;
+      }
+    }
+    if (anyPositive) uniqueSkusInStock.add(sku);
+  }
+  for (const [out, dQty] of Object.entries(dispatchedInByOutlet)) {
+    if (dQty > 0 && !globalLocAcc.has(out)) {
+      globalLocAcc.set(out, { staticStock: 0, skuCount: 0, catMap: {} });
+    }
+  }
+
+  let totalStaticPos = 0;
+  let totalStaticNet = 0;
+  let totalNegAdj = 0;
+  for (const acc of globalLocAcc.values()) {
+    totalStaticNet += acc.staticStock;
+    if (acc.staticStock > 0) totalStaticPos += acc.staticStock;
+    else if (acc.staticStock < 0) totalNegAdj += acc.staticStock;
+  }
+  const totalGlobalEffective = Math.max(1, totalStaticPos + activeDispTotalQty);
+
+  const groupAcc: Record<
+    GlobalStockGroupKey,
+    { qty: number; dispatched: number; count: number }
+  > = {
+    wh2_buffer: { qty: 0, dispatched: 0, count: 0 },
+    wh1_online: { qty: 0, dispatched: 0, count: 0 },
+    store_active: { qty: 0, dispatched: 0, count: 0 },
+    bazaar_closed: { qty: 0, dispatched: 0, count: 0 },
+    internal_wh: { qty: 0, dispatched: 0, count: 0 },
+  };
+  const clusterAcc = new Map<
+    string,
+    { count: number; staticStock: number; dispatched: number }
+  >();
+
+  const globalLocations: GlobalStockLocationRow[] = Array.from(globalLocAcc.entries())
+    .map(([outlet, acc]) => {
+      const cfg = storeConfigMap[outlet] || inferOutletMeta(outlet);
+      const dispIn = dispatchedInByOutlet[outlet] || 0;
+      let group: GlobalStockGroupKey;
+      if (outlet === DEALPOS_WH2_BUFFER) group = 'wh2_buffer';
+      else if (outlet === DEALPOS_WH1_ONLINE) group = 'wh1_online';
+      else if (cfg.type === 'Fisik' && cfg.status !== 'CLOSED') group = 'store_active';
+      else if (cfg.type === 'Fisik' && cfg.status === 'CLOSED') group = 'bazaar_closed';
+      else group = 'internal_wh';
+
+      const posQty = Math.max(0, acc.staticStock);
+      const g = groupAcc[group];
+      g.qty += posQty;
+      g.dispatched += dispIn;
+      g.count += 1;
+
+      if (group === 'store_active') {
+        const cl = cfg.cluster || 'Other';
+        const ca = clusterAcc.get(cl) || { count: 0, staticStock: 0, dispatched: 0 };
+        ca.count += 1;
+        ca.staticStock += posQty;
+        ca.dispatched += dispIn;
+        clusterAcc.set(cl, ca);
+      }
+
+      const catTot = Math.max(1, Object.values(acc.catMap).reduce((a, b) => a + b, 0));
+      const topCats = Object.entries(acc.catMap)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([name, qty]) => ({
+          name,
+          qty: Math.round(qty),
+          pct: Math.round((qty / catTot) * 1000) / 10,
+        }));
+
+      const effStk = acc.staticStock + dispIn;
+      return {
+        outlet,
+        group,
+        group_label: GLOBAL_GROUP_LABELS[group],
+        cluster: cfg.cluster || 'Other',
+        type: cfg.type,
+        status: cfg.status,
+        static_stock: Math.round(acc.staticStock),
+        dispatched_in: Math.round(dispIn),
+        effective_stock: Math.round(effStk),
+        share_of_global_pct:
+          effStk > 0 ? Math.round((effStk / totalGlobalEffective) * 1000) / 10 : 0,
+        sku_count: acc.skuCount,
+        top_categories: topCats,
+      };
+    })
+    .sort((a, b) => b.effective_stock - a.effective_stock);
+
+  const storeTotalPosPlusOtw = Math.max(
+    1,
+    groupAcc.store_active.qty + groupAcc.store_active.dispatched
+  );
+  const globalClusters: GlobalStockClusterRow[] = Array.from(clusterAcc.entries())
+    .map(([cluster, ca]) => ({
+      cluster,
+      outlet_count: ca.count,
+      static_stock: Math.round(ca.staticStock),
+      dispatched_in: Math.round(ca.dispatched),
+      effective_stock: Math.round(ca.staticStock + ca.dispatched),
+      share_of_store_pct:
+        Math.round(((ca.staticStock + ca.dispatched) / storeTotalPosPlusOtw) * 1000) / 10,
+    }))
+    .sort((a, b) => b.effective_stock - a.effective_stock);
+
+  const globalStockOverview: GlobalStockOverview = {
+    reference_date: refDate,
+    total_static_positive_qty: Math.round(totalStaticPos),
+    total_static_net_qty: Math.round(totalStaticNet),
+    total_negative_adjustment_qty: Math.round(totalNegAdj),
+    total_dispatched_active_qty: Math.round(activeDispTotalQty),
+    total_global_effective_qty: Math.round(totalStaticPos + activeDispTotalQty),
+    total_unique_skus_in_stock: uniqueSkusInStock.size,
+    groups: [
+      ...(['wh2_buffer', 'wh1_online', 'store_active', 'bazaar_closed', 'internal_wh'] as GlobalStockGroupKey[]).map(
+        (key) => {
+          const g = groupAcc[key];
+          return {
+            key,
+            label: GLOBAL_GROUP_LABELS[key],
+            qty: Math.round(g.qty),
+            dispatched_in: Math.round(g.dispatched),
+            effective_qty: Math.round(g.qty + g.dispatched),
+            share_pct: Math.round((g.qty / totalGlobalEffective) * 1000) / 10,
+            outlet_count: g.count,
+          };
+        }
+      ),
+      {
+        key: 'dispatched_otw',
+        label: `Dispatched (OTW ≤ ${ACTIVE_DISPATCHED_WINDOW_DAYS} hr)`,
+        qty: Math.round(activeDispTotalQty),
+        dispatched_in: Math.round(activeDispTotalQty),
+        effective_qty: Math.round(activeDispTotalQty),
+        share_pct: Math.round((activeDispTotalQty / totalGlobalEffective) * 1000) / 10,
+        outlet_count: dispatchedByDestination.filter((d) => d.active_qty > 0).length,
+      },
+    ],
+    clusters: globalClusters,
+    locations: globalLocations,
+  };
+
   return {
     metadata: {
       generated_at: new Date().toISOString(),
@@ -3992,6 +4337,7 @@ export function computeBalancingAnalytics(params: {
     replenish_wh1_recommendations: replenishWh1Recs,
     replenish_mp_recommendations: replenishMpRecs,
     dispatched_inventory: dispatchedInventory,
+    global_stock_overview: globalStockOverview,
     paperbag_analysis: {
       gudang_ready_stock: gudangPb,
       gudang_production_alert: {
@@ -4013,6 +4359,7 @@ export function computeBalancingAnalytics(params: {
       total_allocation_needed: paperbagOutletAnalysis.reduce((s, r) => s + r.recommended_allocation, 0),
       total_allocation_kecil: paperbagOutletAnalysis.reduce((s, r) => s + r.recommended_kecil, 0),
       total_allocation_besar: paperbagOutletAnalysis.reduce((s, r) => s + r.recommended_besar, 0),
+      paperbag_dispatched_active_qty: paperbagActiveQty,
       outlet_analysis: paperbagOutletAnalysis,
     },
     category_mapping: categoryMappingAll,
@@ -4112,11 +4459,13 @@ export function exportRecommendationsToDealposCsv(
 export function exportPaperbagAllocationCsv(rows: any[]): void {
   const headers = [
     'Outlet', 'Cluster', 'Zona', 'Lead Time (Hr)', 'Stok Kecil', 'Stok Besar',
-    'Total Stok', 'Pakai/Hari', 'Coverage (Hr)', 'Status', 'Rekomendasi Kecil', 'Rekomendasi Besar', 'Total Kirim', 'Keterangan',
+    'Total Stok', 'OTW Kecil', 'OTW Besar', 'Stok Efektif (+OTW)',
+    'Pakai/Hari', 'Coverage (Hr)', 'Status', 'Rekomendasi Kecil', 'Rekomendasi Besar', 'Total Kirim', 'Keterangan',
   ];
   const bodyRows = rows.map((r) => [
     r.outlet, r.cluster, r.zone_label, r.lead_time, r.stock_kecil, r.stock_besar,
-    r.total_stock, r.daily_usage, r.days_of_coverage, r.status, r.recommended_kecil,
+    r.total_stock, r.otw_kecil || 0, r.otw_besar || 0, r.effective_total ?? r.total_stock,
+    r.daily_usage, r.days_of_coverage, r.status, r.recommended_kecil,
     r.recommended_besar, r.recommended_allocation, r.dealpos_note,
   ]);
   downloadCsvFile(`DealPOS_Paperbag_Allocation_${new Date().toISOString().slice(0, 10)}.csv`, headers, bodyRows);
@@ -4172,11 +4521,12 @@ export function exportDispatchedItemsCsv(
   rows: DispatchedItemRow[]
 ): void {
   const headers = [
-    'Tgl Kirim (Dispatch)', 'Estimasi Tiba', 'Umur (Hari)', 'Status Window',
+    'Grup Item', 'Tgl Kirim (Dispatch)', 'Estimasi Tiba', 'Umur (Hari)', 'Status Window',
     'Sumber', 'Tujuan', 'Tipe Tujuan', 'Cluster Tujuan',
     'SKU', 'Produk', 'Varian', 'Kategori', 'Qty', 'Jenis Mutasi',
   ];
   const bodyRows = rows.map((r) => [
+    r.item_group === 'paperbag' ? 'Paperbag' : 'Produk Jualan',
     r.dispatch_date,
     r.estimated_arrival,
     r.age_days,
@@ -4191,6 +4541,31 @@ export function exportDispatchedItemsCsv(
     r.macro_category,
     r.qty,
     r.log_type,
+  ]);
+  downloadCsvFile(filename, headers, bodyRows);
+}
+
+export function exportGlobalStockCsv(
+  filename: string,
+  rows: GlobalStockLocationRow[]
+): void {
+  const headers = [
+    'Lokasi / Outlet', 'Grup Stok', 'Cluster', 'Tipe', 'Status',
+    'Stok Fisik', 'Dispatched OTW (<=21 hr)', 'Stok Efektif (+OTW)',
+    '% Global Efektif', 'Jml SKU (>0)', 'Top Kategori',
+  ];
+  const bodyRows = rows.map((r) => [
+    r.outlet,
+    r.group_label,
+    r.cluster,
+    r.type,
+    r.status,
+    r.static_stock,
+    r.dispatched_in,
+    r.effective_stock,
+    r.share_of_global_pct,
+    r.sku_count,
+    r.top_categories.map((c) => `${c.name} ${c.pct}%`).join(', '),
   ]);
   downloadCsvFile(filename, headers, bodyRows);
 }

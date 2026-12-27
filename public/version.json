@@ -1,11 +1,11 @@
 {
-  "version": "v4.18.0",
-  "versionCode": 41800,
+  "version": "v4.19.0",
+  "versionCode": 41900,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41800-1553",
-  "releaseTitle": "WMS v4.18.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41900-1601",
+  "releaseTitle": "WMS v4.19.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Minimalis bar atas (hapus 4/4 & ikon Panel Samping), tombol cepat Gelap/Terang, animasi seasonal otomatis/manual, drop-shadow halus & kalibrasi white balance Warm Neutral Paper mode terang"
+    "Paperbag Dispatched OTW Efektif, Katalog OTW, & Tab Total Stok Global + Breakdown Pemetaan Stok"
   ],
   "minSupportedVersion": "v2.0.0"
 }

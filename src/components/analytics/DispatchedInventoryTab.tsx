@@ -70,6 +70,7 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
   onRequestRecompute,
 }) => {
   const [search, setSearch] = useState('');
+  const [groupFilter, setGroupFilter] = useState<'merch' | 'paperbag' | 'all'>('merch');
   const [windowFilter, setWindowFilter] = useState<WindowFilter>('active');
   const [destTypeFilter, setDestTypeFilter] = useState('ALL');
   const [destFilter, setDestFilter] = useState('ALL');
@@ -94,6 +95,8 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
   const filteredItems = useMemo(() => {
     const q = search.trim();
     const list = items.filter((r) => {
+      const rGroup = r.item_group === 'paperbag' ? 'paperbag' : 'merch';
+      if (groupFilter !== 'all' && rGroup !== groupFilter) return false;
       if (windowFilter === 'active' && !r.is_active_window) return false;
       if (windowFilter === 'overdue' && r.is_active_window) return false;
       if (destTypeFilter !== 'ALL' && r.destination_type !== destTypeFilter) return false;
@@ -122,7 +125,7 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
           return (a.age_days - b.age_days) * mult;
       }
     });
-  }, [items, search, windowFilter, destTypeFilter, destFilter, srcFilter, catFilter, sortState]);
+  }, [items, search, groupFilter, windowFilter, destTypeFilter, destFilter, srcFilter, catFilter, sortState]);
 
   const totalFilteredQty = useMemo(
     () => filteredItems.reduce((s, r) => s + (Number(r.qty) || 0), 0),
@@ -175,6 +178,7 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
   const winDays = summary.active_window_days || ACTIVE_DISPATCHED_WINDOW_DAYS;
   const hasActiveFilter = Boolean(
     search ||
+      groupFilter !== 'merch' ||
       windowFilter !== 'active' ||
       destTypeFilter !== 'ALL' ||
       destFilter !== 'ALL' ||
@@ -195,6 +199,15 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
             <span className="ml-1 text-slate-500">
               ({formatNum(summary.ghosts_filtered_count)} baris / {formatNum(summary.ghosts_filtered_qty)} pcs yang sudah diterima otomatis disaring keluar.)
             </span>
+          )}
+          {(summary.paperbag_active_qty || 0) > 0 && (
+            <button
+              type="button"
+              onClick={() => { setGroupFilter(groupFilter === 'paperbag' ? 'merch' : 'paperbag'); setPage(1); }}
+              className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-mono font-bold text-[10px] cursor-pointer hover:underline"
+            >
+              {groupFilter === 'paperbag' ? 'Kembali ke Produk Jualan' : `Lihat Paperbag OTW: ${formatNum(summary.paperbag_active_qty)} pcs`}
+            </button>
           )}
         </div>
       </div>
@@ -395,6 +408,7 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
                 type="button"
                 onClick={() => {
                   setSearch('');
+                  setGroupFilter('merch');
                   setWindowFilter('active');
                   setDestTypeFilter('ALL');
                   setDestFilter('ALL');
@@ -425,7 +439,12 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <select value={groupFilter} onChange={(e) => { setGroupFilter(e.target.value as 'merch' | 'paperbag' | 'all'); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold">
+            <option value="merch">Produk Jualan</option>
+            <option value="paperbag">Paperbag</option>
+            <option value="all">Semua Item</option>
+          </select>
           <select value={windowFilter} onChange={(e) => { setWindowFilter(e.target.value as WindowFilter); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
             <option value="active">Aktif &le; {winDays} Hr (Efektif)</option>
             <option value="overdue">Tertunda 22–30 Hr</option>
@@ -445,9 +464,10 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
             <option value="ALL">Semua Sumber</option>
             {sourceOptions.map((s) => <option key={s} value={s}>{formatNodeLabel(s).main}{formatNodeLabel(s).tag ? ` (${formatNodeLabel(s).tag})` : ''}</option>)}
           </select>
-          <select value={catFilter} onChange={(e) => { setCatFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs col-span-2 sm:col-span-1">
+          <select value={catFilter} onChange={(e) => { setCatFilter(e.target.value); setPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
             <option value="ALL">Semua Kategori</option>
             {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
+            <option value="PAPERBAG">PAPERBAG</option>
           </select>
         </div>
       </div>
@@ -565,7 +585,14 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
                           <div className="text-[10px] text-slate-400">Est {r.estimated_arrival}</div>
                         </td>
                         <td className="p-2.5">
-                          <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.sku}</div>
+                          <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                            <span>{r.sku}</span>
+                            {r.item_group === 'paperbag' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-sans text-[9px] font-bold">
+                                Paperbag
+                              </span>
+                            )}
+                          </div>
                           <div className="font-semibold text-slate-900 dark:text-white">
                             {r.product_name} {r.variant && r.variant !== 'Default' ? <span className="text-slate-400">({r.variant})</span> : null}
                           </div>
@@ -655,3 +682,4 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
     </div>
   );
 };
+

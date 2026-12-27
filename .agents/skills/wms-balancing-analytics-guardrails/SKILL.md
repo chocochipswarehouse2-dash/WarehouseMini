@@ -64,8 +64,14 @@ Wajib dibaca setiap kali mengubah modul `Analisa & Balancing Stok` (`src/utils/b
    - **Stok Efektif**:
      - Store Fisik & WH 1 (`Marketplace`): `effective_stock = static_stock + active_dispatched_in`. Kebutuhan (`net_need`, `wh1Deficit`) & `WOC`/`stockout` memakai **`effective_stock`** (mencegah kirim ganda!).
      - Kapasitas Donor/Supply (`wh2Available`, `wh1Surplus`, donor store) **WAJIB memakai `static_stock` fisik** — dilarang mendonorkan barang yang masih OTW. Store dengan `dispatched_in > 0` juga dilindungi dari penarikan/donor.
-   - Tab **`Dispatched (OTW)`** (`DispatchedInventoryTab.tsx`) wajib menyajikan ringkasan per tujuan (`by_destination`, klik untuk filter), daftar produk detail (`qty`, `source`, `destination`, `age_days`, `log_type`), dan ekspor CSV (`exportDispatchedItemsCsv`).
-5. **Atribusi Penyebab Retur (`Store -> Hub`) Harus Mutually Exclusive & Sum Exact**:
+   - Tab **`Dispatched (OTW)`** (`DispatchedInventoryTab.tsx`) wajib menyajikan ringkasan per tujuan (`by_destination`, klik untuk filter), daftar produk detail (`qty`, `source`, `destination`, `age_days`, `log_type`), filter **`Grup Item`** (`Produk Jualan` default | `Paperbag` | `Semua`), dan ekspor CSV (`exportDispatchedItemsCsv`).
+5. **Paperbag Dispatched OTW & Stok Efektif (`v4.18.0`)**:
+   - Transfer `Dispatched` Paperbag (`bagkecil`, `BAGKECILFORSALE`, `bagbesar`, `paperbag`, atau `log_type === 'Paperbag'`) **WAJIB** diekstrak lewat `classifyPaperbagTransfer()` dengan Ghost-Dispatched Guard yang sama (`<= 21 hr` aktif, `22–30 hr` tertunda), **tanpa** mencampuri total qty/metrik produk jualan (baju).
+   - `paperbag_analysis` WAJIB menghitung `days_of_coverage`, `status`, dan `recommended_kecil`/`recommended_besar` memakai **`effective_kecil = stock_kecil + otw_kecil`**, **`effective_besar = stock_besar + otw_besar`**, dan **`effective_total = total_stock + otw_total`** (mencegah refill ganda seperti insiden `Pakuwon Mall Surabaya`: fisik `131` + OTW `200` → rekomendasi `0`, bukan `+100`).
+6. **Total Stok Global & Pemetaan Stok (`global_stock_overview`, `v4.18.0`)**:
+   - Tab **`Stok Global`** (`GlobalStockOverviewTab.tsx`) menyajikan **Total Stok Global Efektif = `total_static_positive_qty + active_dispatched_qty`** (100% produk jualan, non-paperbag) beserta stacked bar proporsi `100%` ke 5 grup lokasi (`wh2_buffer`, `wh1_online`, `store_active`, `bazaar_closed`, `internal_wh`) + 1 segmen `dispatched_otw`.
+   - Penyesuaian stok minus (mis. `Gudang QC: -517`) **wajib** ditampilkan transparan sebagai `total_negative_adjustment_qty` & `total_static_net_qty` (bukan disembunyikan atau merusak proporsi %).
+6. **Atribusi Penyebab Retur (`Store -> Hub`) Harus Mutually Exclusive & Sum Exact**:
    - Setiap pcs barang retur wajib masuk tepat ke 1 kategori (`reject_defect`, `closed_bazaar`, `winwin`, `slow_only`, `online_only`, `other`) agar `SUM(buckets) === return_ytd_qty` selalu 100% akurat.
 
 ---
