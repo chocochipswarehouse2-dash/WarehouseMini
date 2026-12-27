@@ -1,11 +1,11 @@
 {
-  "version": "v4.13.1",
-  "versionCode": 41301,
+  "version": "v4.14.0",
+  "versionCode": 41400,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41301-1505",
-  "releaseTitle": "WMS v4.13.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41400-1511",
+  "releaseTitle": "WMS v4.14.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Perbesar tampilan awal Flowchart SOP (~85-100% terbaca jelas), tambah mode Layar Penuh, scroll mouse natural, floating controls, dan lengkung panah anti-tabrak kartu"
+    "Upgrade Internal Request: Adopsi Tampilan Tabel 11 Kolom & Mesin Batch Picking, Label A6, Hambatan Picking, Tarik Store, Packing/Handover Universal & Semua Pesanan (Fase 2)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

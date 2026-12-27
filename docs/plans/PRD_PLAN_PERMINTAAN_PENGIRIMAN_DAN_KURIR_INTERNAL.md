@@ -1,6 +1,6 @@
 # 📋 Blueprint Final & PRD: Tab `Internal Request` (Pesanan Saya) & Modul `Kurir Internal`
 
-> **Status**: `✅ BLUEPRINT FINAL — SIAP EKSEKUSI BERTAHAP (Fase 1 → 3)`  
+> **Status**: `🚧 IN PROGRESS — Fase 1 & Fase 2 Selesai (v4.14.0) · Fase 3 (Kurir Internal) Pending`  
 > **Tanggal Dibuat / Finalisasi**: 2026-12-26  
 > **Pemilik Proses**: Tim Marketing/Pengaju Internal, Admin/Warehouse (Fulfilment & Dispatcher), Picker/Packer, Store (Request Pickup), & Kurir Internal  
 > **Keterkaitan Modul**: `PesananSayaView` (`InternalRequestTab`), `AllOrdersUnifiedTab`, `PickingTasksView`, `UniversalPackingWorkspace`, `UniversalHandoverWorkspace`, `ManualShipmentTab`, `AlterationRepairTab`, `ReturBarangTab`, `PengirimanStoreTab`, `permissions.ts`

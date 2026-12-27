@@ -1,7 +1,19 @@
 import { ManualShipmentOrder, ProductItem, UserSession } from '../types';
 import { buildProductLookupMap, lookupProductBySku } from '../utils/productLookup';
 import { isStandaloneArOrder } from '../utils/alterationUtils';
-import { hasPermission, isStoreAccountSession, isSuperadmin } from './permissions';
+import {
+  canAccessInternalRequestTab,
+  hasPermission,
+  isMarketingOnlySession,
+  isStoreAccountSession,
+  isSuperadmin,
+} from './permissions';
+import {
+  fetchInternalRequestsData,
+  INTERNAL_REQUEST_STATUS_META,
+  InternalRequestShipment,
+  patchInternalRequestTrackingNoDirect,
+} from './internalRequestService';
 import {
   fetchOnlineArchivePage,
   fetchOnlineOrders,
@@ -42,6 +54,7 @@ import {
 export type UnifiedOrderChannel =
   | 'manual'
   | 'alter'
+  | 'internal_request'
   | 'shopee'
   | 'tiktok'
   | 'website'
@@ -101,6 +114,7 @@ export interface UnifiedOrderRecord {
 export const ALL_UNIFIED_CHANNELS: UnifiedOrderChannel[] = [
   'manual',
   'alter',
+  'internal_request',
   'shopee',
   'tiktok',
   'website',
@@ -128,6 +142,12 @@ export const UNIFIED_CHANNEL_META: Record<
     shortLabel: 'Alter',
     badgeClass:
       'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800',
+  },
+  internal_request: {
+    label: 'Internal Request',
+    shortLabel: 'Internal',
+    badgeClass:
+      'bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-950/60 dark:text-pink-300 dark:border-pink-800',
   },
   shopee: {
     label: 'Shopee',
@@ -217,6 +237,9 @@ export function resolveAllowedUnifiedChannels(
   const allowed: UnifiedOrderChannel[] = [];
   if (hasPermission(session, 'tab_ops_pesanan_manual_shipment')) {
     allowed.push('manual', 'alter');
+  }
+  if (!isMarketingOnlySession(session) && canAccessInternalRequestTab(session)) {
+    allowed.push('internal_request');
   }
   if (hasPermission(session, 'tab_ops_pesanan_shopee')) {
     allowed.push('shopee');
@@ -760,6 +783,23 @@ export async function fetchUnifiedOrders(params: {
     );
   }
 
+  if (allowedSet.has('internal_request')) {
+    tasks.push(
+      fetchInternalRequestsData(forceRefresh)
+        .then((ds) => {
+          for (const s of ds.shipments || []) {
+            if (s.wms_status === 'draft') continue;
+            const norm = normalizeInternalRequestToUnified(s, catalogLookup);
+            if (norm) records.push(norm);
+          }
+        })
+        .catch((err: unknown) => {
+          channelErrors.internal_request =
+            (err as Error)?.message || 'Gagal memuat Internal Request';
+        })
+    );
+  }
+
   await Promise.allSettled(tasks);
 
   // Dedupe by uid and sort newest first
@@ -910,6 +950,17 @@ export async function updateUnifiedOrderResi(params: {
     };
   }
 
+  if (order.channel === 'internal_request') {
+    await patchInternalRequestTrackingNoDirect(order.orderNo, cleanResi, actor);
+    return {
+      success: true,
+      updatedOrder: { ...order, trackingNo: cleanResi, updatedAt: nowIso, sortTs: Date.now() },
+      message: cleanResi
+        ? `Resi Internal Request ${order.orderNo} diperbarui (${cleanResi}).`
+        : `Resi Internal Request ${order.orderNo} dikosongkan.`,
+    };
+  }
+
   if (order.channel === 'manual' || order.channel === 'alter') {
     const ok = await updateShipmentResi(order.rawId || order.orderNo, cleanResi);
     if (!ok) {
@@ -1051,5 +1102,68 @@ export async function updateUnifiedOrderResi(params: {
   return {
     success: false,
     message: 'Kanal pesanan tidak mendukung pembaruan resi langsung.',
+  };
+}
+
+function normalizeInternalRequestToUnified(
+  s: InternalRequestShipment,
+  catalogLookup: Map<string, ProductItem>
+): UnifiedOrderRecord | null {
+  if (!s || s.wms_status === 'draft') return null;
+  let phase: UnifiedOrderPhase = 'siap_diproses';
+  if (s.wms_status === 'processing') phase = 'sedang_diproses';
+  else if (s.wms_status === 'ready_pickup') phase = 'menunggu_pickup';
+  else if (s.wms_status === 'shipped' || s.wms_status === 'delivered') phase = 'selesai';
+  else if (s.wms_status === 'on_hold' || s.wms_status === 'cancelled') phase = 'kendala_batal';
+
+  const items: UnifiedOrderItemRow[] = (s.items || [])
+    .filter((it) => it.item_status !== 'cancelled' && it.item_status !== 'sold_out')
+    .map((it) => {
+      if (it.item_type === 'catalog' && it.sku && it.sku !== 'NON-CATALOG') {
+        const resolved = resolveItemWithCatalog(it.sku, it.nama_produk, it.size, catalogLookup);
+        return {
+          sku: resolved.sku,
+          nama_produk: resolved.nama_produk,
+          size: resolved.size,
+          qty: Math.max(1, Number(it.qty) || 1),
+        };
+      }
+      return {
+        sku: 'NON-CATALOG',
+        nama_produk: it.nama_produk || 'Item Non-Jualan',
+        size: it.size || '-',
+        qty: Math.max(1, Number(it.qty) || 1),
+      };
+    });
+
+  const totalQty = items.reduce((sum, it) => sum + it.qty, 0);
+  const statusLabel = INTERNAL_REQUEST_STATUS_META[s.wms_status]?.label || s.wms_status;
+  return {
+    uid: `internal_request:${s.id || s.shipment_no}`,
+    rawId: String(s.id || s.shipment_no),
+    channel: 'internal_request',
+    channelLabel: 'Internal Request',
+    subSourceLabel: s.category || undefined,
+    orderNo: s.shipment_no,
+    referenceOrderNo: s.request_no || undefined,
+    trackingNo: cleanResiValue(s.tracking_no),
+    courierName: String(s.courier_name || '-').trim(),
+    dailySeqNo: s.daily_seq_no ?? null,
+    dailySeqDate: s.daily_seq_date || '',
+    batchId: s.batch_id || '',
+    phase,
+    rawStatus: s.wms_status,
+    statusLabel,
+    customerName: String(s.recipient_name || '-').trim(),
+    customerPhone: String(s.recipient_phone || '').trim(),
+    customerAddress: String(s.recipient_address || '').trim(),
+    buyerUsername: s.social_handle || undefined,
+    notes: s.package_notes || undefined,
+    items,
+    totalQty,
+    createdAt: s.created_at || '',
+    updatedAt: s.updated_at || s.created_at || '',
+    sortTs: parseTimestampMs(s.updated_at, s.created_at),
+    canUpdateResi: s.wms_status !== 'cancelled',
   };
 }

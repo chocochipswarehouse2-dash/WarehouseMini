@@ -34,6 +34,14 @@ import {
   markReturOrderPackedInDb,
 } from './returBarangService';
 import { invalidateIgLiveOrdersCache } from './igLiveService';
+import {
+  INTERNAL_REQUEST_STATUS_META,
+  InternalRequestShipment,
+  lookupInternalRequestShipmentByCode,
+  markInternalRequestHandedOverInDb,
+  markInternalRequestPackedInDb,
+  patchInternalRequestTrackingNoDirect,
+} from './internalRequestService';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 
 export type UniversalOrderSource =
@@ -46,6 +54,7 @@ export type UniversalOrderSource =
   | 'manual_shipment'
   | 'alteration_repair'
   | 'retur_barang'
+  | 'internal_request'
   | 'manual_packing';
 
 export interface UniversalOrderItem {
@@ -251,6 +260,7 @@ export const UNIVERSAL_SOURCE_LABELS: Record<UniversalOrderSource, string> = {
   manual_shipment: 'Manual Shipment',
   alteration_repair: 'Alteration & Repair',
   retur_barang: 'Retur Barang',
+  internal_request: 'Internal Request',
   manual_packing: 'Scan Manual',
 };
 
@@ -1334,9 +1344,63 @@ export async function lookupUniversalOrderByCode(
     return { bestMatch: cachedList[0] || null, candidates: cachedList, fromOfflineCache: true };
   }
 
+  const normalizeInternalRequestRow = (
+    s: InternalRequestShipment
+  ): UniversalOrderRecord => {
+    const hasPendingChange = s.pending_change_request?.status === 'pending';
+    const items: UniversalOrderItem[] = (s.items || [])
+      .filter((it) => it.item_status !== 'cancelled' && it.item_status !== 'sold_out')
+      .map((it) => {
+        if (it.item_type === 'catalog' && it.sku && it.sku !== 'NON-CATALOG') {
+          const enriched = enrichItemMaster(it.sku, it.nama_produk, it.size, options?.productCatalog);
+          return {
+            sku: enriched.sku,
+            nama_produk: enriched.nama_produk,
+            size: enriched.size,
+            qty: Math.max(1, Number(it.qty) || 1),
+            item_type: 'sale',
+            check_mode: 'scan',
+          };
+        }
+        return {
+          sku: 'NON-CATALOG',
+          nama_produk: it.nama_produk || 'Item Non-Jualan',
+          size: it.size || '-',
+          qty: Math.max(1, Number(it.qty) || 1),
+          item_type: 'gift',
+          check_mode: 'manual_check',
+        };
+      });
+    return {
+      uid: `internal_request:${s.id || s.shipment_no}`,
+      raw_id: String(s.id || s.shipment_no),
+      source: 'internal_request',
+      source_label: 'Internal Request',
+      order_no: s.shipment_no,
+      reference_order_no: s.request_no || undefined,
+      tracking_no: String(s.tracking_no || '').trim(),
+      courier_name: String(s.courier_name || '-').trim(),
+      courier_group: String(s.courier_type || '').toUpperCase(),
+      recipient_name: String(s.recipient_name || '-').trim(),
+      recipient_phone: String(s.recipient_phone || '').trim(),
+      shipping_address: String(s.recipient_address || '').trim(),
+      daily_seq_no: s.daily_seq_no ?? undefined,
+      batch_id: s.batch_id || undefined,
+      current_status: hasPendingChange ? 'pending' : s.wms_status,
+      status_label: hasPendingChange
+        ? 'Ada Pengajuan Perubahan'
+        : INTERNAL_REQUEST_STATUS_META[s.wms_status]?.label || s.wms_status,
+      pending_reason: hasPendingChange
+        ? `Pengajuan perubahan Marketing: ${s.pending_change_request?.reason || '-'}`
+        : undefined,
+      hold_reason: s.stock_issue_note || undefined,
+      items,
+    };
+  };
+
   const failedSources: string[] = [];
   const shouldQueryOnline = candidates.length === 0;
-  const [onlineRows, manualRows, returRows, igLiveRows] = await Promise.all([
+  const [onlineRows, manualRows, returRows, igLiveRows, internalRows] = await Promise.all([
     shouldQueryOnline
       ? searchOnlineOrdersByTrackingOrOrderNo(safeClean).catch(() => {
           failedSources.push('Pesanan Online');
@@ -1370,8 +1434,15 @@ export async function lookupUniversalOrderByCode(
       failedSources.push('IG Live');
       return [] as any[];
     }),
+    lookupInternalRequestShipmentByCode(safeClean).catch(() => {
+      return [] as InternalRequestShipment[];
+    }),
   ]);
   const anyNetworkFailed = failedSources.length > 0;
+
+  for (const ir of Array.isArray(internalRows) ? internalRows : []) {
+    pushCandidate(normalizeInternalRequestRow(ir));
+  }
 
   for (const o of Array.isArray(onlineRows) ? onlineRows : []) {
     pushCandidate(normalizeOnlineOrder(o, options?.productCatalog));
@@ -1677,6 +1748,8 @@ export async function attachTrackingNoToUniversalOrder(
       `no_pesanan=eq.${encodeURIComponent(order.order_no)}`
     );
     invalidateIgLiveOrdersCache(false);
+  } else if (order.source === 'internal_request') {
+    await patchInternalRequestTrackingNoDirect(order.order_no, cleanResi, actor);
   } else {
     return { updatedOrder: order, saved: false, skippedReason: 'unsupported' };
   }
@@ -1704,6 +1777,18 @@ export function validateOrderForHandover(
   order: UniversalOrderRecord
 ): { allowed: boolean; reason?: string; warning?: string } {
   const st = String(order.current_status || '').toLowerCase();
+  if (st === 'draft') {
+    return {
+      allowed: false,
+      reason: `DITOLAK (DRAFT): Paket ${order.order_no} (${order.source_label}) masih berstatus Draft dan belum dikirim ke Warehouse.`,
+    };
+  }
+  if (st === 'on_hold') {
+    return {
+      allowed: false,
+      reason: `DITOLAK (ON HOLD): Paket ${order.order_no} (${order.source_label}) sedang menunggu konfirmasi${order.hold_reason ? ` — ${order.hold_reason}` : ''}.`,
+    };
+  }
   if (st === 'hold') {
     const detail = order.cancel_reason || order.hold_reason || 'dibatalkan pembeli / ditahan';
     return {
@@ -1756,6 +1841,18 @@ export function validateOrderForPacking(
   order: UniversalOrderRecord
 ): { allowed: boolean; reason?: string; warning?: string } {
   const st = String(order.current_status || '').toLowerCase();
+  if (st === 'draft') {
+    return {
+      allowed: false,
+      reason: `DITOLAK (DRAFT): Paket ${order.order_no} (${order.source_label}) masih berstatus Draft dan belum dikirim ke Warehouse.`,
+    };
+  }
+  if (st === 'on_hold') {
+    return {
+      allowed: false,
+      reason: `DITOLAK (ON HOLD): Paket ${order.order_no} (${order.source_label}) sedang menunggu konfirmasi${order.hold_reason ? ` — ${order.hold_reason}` : ''}. Jangan di-packing dulu!`,
+    };
+  }
   if (st === 'hold') {
     const detail = order.cancel_reason || order.hold_reason || 'dibatalkan pembeli / ditahan';
     return {
@@ -2208,6 +2305,25 @@ export async function commitUniversalHandoverSession(params: {
     invalidateIgLiveOrdersCache(false);
   }
 
+  // 4.2. Internal Request -> ubah status ke shipped + catat handover_no
+  const internalEntries = entries.filter((e) => e.order.source === 'internal_request');
+  if (internalEntries.length > 0) {
+    await Promise.all(
+      internalEntries.map(async (e) => {
+        try {
+          await markInternalRequestHandedOverInDb({
+            shipmentNo: e.order.order_no,
+            handoverNo,
+            handedOverAt: nowIso,
+            operatorName: params.operatorName || 'Admin',
+          });
+        } catch (err: any) {
+          syncWarnings.push(`Internal Request ${e.order.order_no}: ${err?.message || err}`);
+        }
+      })
+    );
+  }
+
   // 4.5. Idempotent Staging Exit (ONLINE) untuk setiap pesanan yang diserahkan ke kurir
   import('./stockReservationService')
     .then(({ triggerIdempotentStagingExit }) =>
@@ -2218,7 +2334,7 @@ export async function commitUniversalHandoverSession(params: {
             refCode: e.order.order_no,
             operator: params.operatorName || 'Admin',
             items: (e.order.items || [])
-              .filter((it) => it.item_type !== 'packaging' && it.sku)
+              .filter((it) => it.item_type === 'sale' && it.sku && it.sku !== 'NON-CATALOG')
               .map((it) => ({
                 sku: it.sku,
                 nama_produk: it.nama_produk,
@@ -3297,27 +3413,43 @@ export async function saveUniversalPackingRecord(params: {
     });
   }
 
+  // Internal Request: tandai is_packed & pindah ke ready_pickup ("Menunggu Pickup/Drop")
+  if (effectiveOrder.source === 'internal_request' && computedStatus === 'sesuai') {
+    await markInternalRequestPackedInDb({
+      shipmentNo: effectiveOrder.order_no || effectiveOrder.raw_id,
+      packingNo: newRecord.packing_no,
+      packedAt: nowIso,
+      packedBy: params.operatorName || 'Admin',
+      packingStation: params.stationName || '',
+    }).catch((err) => {
+      console.warn('[UniversalPacking] Gagal sinkron status ready_pickup internal_request:', err);
+    });
+  }
+
   // Idempotent Staging Exit (ONLINE) saat Scan Packing selesai ('sesuai') untuk order non-manual
   if (computedStatus === 'sesuai' && effectiveOrder.source !== 'manual_packing') {
-    import('./stockReservationService')
-      .then(({ triggerIdempotentStagingExit }) =>
-        triggerIdempotentStagingExit({
-          stagingLoc: 'ONLINE',
-          refCode: effectiveOrder.order_no,
-          operator: params.operatorName || 'Packer',
-          items: (params.expectedItems || [])
-            .filter((it) => it.item_type !== 'packaging' && it.sku)
-            .map((it) => ({
+    const saleItems = (params.expectedItems || []).filter(
+      (it) => it.item_type === 'sale' && it.sku && it.sku !== 'NON-CATALOG'
+    );
+    if (saleItems.length > 0) {
+      import('./stockReservationService')
+        .then(({ triggerIdempotentStagingExit }) =>
+          triggerIdempotentStagingExit({
+            stagingLoc: 'ONLINE',
+            refCode: effectiveOrder.order_no,
+            operator: params.operatorName || 'Packer',
+            items: saleItems.map((it) => ({
               sku: it.sku,
               nama_produk: it.nama_produk,
               size: it.size,
               qty: Math.max(1, Number(it.scanned_qty) || Number(it.expected_qty) || 1),
             })),
-        })
-      )
-      .catch((err) => {
-        console.warn('[UniversalPacking] Gagal exit Staging ONLINE (non-blocking):', err);
-      });
+          })
+        )
+        .catch((err) => {
+          console.warn('[UniversalPacking] Gagal exit Staging ONLINE (non-blocking):', err);
+        });
+    }
   }
 
   // Auto-Tutup Tugas Picking Kadaluarsa (Kondisi 1: >= 1 pesanan batch selesai Packing -> tutup seluruh zona batch tanpa #OUT palsu)

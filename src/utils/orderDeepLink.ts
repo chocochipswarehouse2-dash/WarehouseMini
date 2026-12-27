@@ -38,7 +38,9 @@ export function isInlineClickableOrderToken(rawToken: string): boolean {
     /^MS[A-Z0-9]{2,}-[A-Z0-9-]{3,}$/.test(clean) ||
     /^AR-[A-Z0-9-]{4,}$/.test(clean) ||
     /^ALT-[A-Z0-9-]{3,}$/.test(clean) ||
-    /^REP-[A-Z0-9-]{4,}$/.test(clean)
+    /^REP-[A-Z0-9-]{4,}$/.test(clean) ||
+    /^IRQ-\d{6}-\d{3,5}(?:-T\d+)?$/.test(clean) ||
+    /^REQ-\d{6}-\d{3,5}$/.test(clean)
   );
 }
 
@@ -219,6 +221,26 @@ export function navigateFromChatReference(params: {
       }, 160);
       return { handled: true, label: `Retur Barang (${cleanCode})` };
     }
+  }
+
+  // 3d-2. Internal Request (IRQ-... / REQ-...)
+  if (upper.startsWith('IRQ-') || upper.startsWith('REQ-')) {
+    const internalTarget = {
+      tab: 'internal_request',
+      subTab: 'internal_request',
+      orderId: cleanCode,
+    };
+    (window as any).__wms_pending_pesanan_target = internalTarget;
+    window.dispatchEvent(
+      new CustomEvent('wms_navigate_page', {
+        detail: { page: 'pesanan_saya', ...internalTarget },
+      })
+    );
+    window.dispatchEvent(new CustomEvent('wms_open_pesanan_target', { detail: internalTarget }));
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('wms_open_pesanan_target', { detail: internalTarget }));
+    }, 160);
+    return { handled: true, label: `Internal Request (${cleanCode})` };
   }
 
   // 3e. Manual Shipment & Alteration / Repair (MS..., AR-..., ALT-..., REP-...)

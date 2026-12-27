@@ -39,7 +39,7 @@ export interface AllOrdersUnifiedTabProps {
   allowedChannels: UnifiedOrderChannel[];
   onShowToast: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
   onOpenChannelTab: (
-    tabId: 'manual_shipment' | 'shopee' | 'tiktok' | 'website' | 'woocommerce' | 'iglive',
+    tabId: 'manual_shipment' | 'internal_request' | 'shopee' | 'tiktok' | 'website' | 'woocommerce' | 'iglive',
     opts?: { manualOrderType?: 'manual_shipment' | 'alteration_repair' }
   ) => void;
   isTabActive: boolean;

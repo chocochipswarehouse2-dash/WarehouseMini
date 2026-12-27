@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.13.1",
-  "versionCode": 41301,
+  "version": "v4.14.0",
+  "versionCode": 41400,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41301-1505",
-  "releaseTitle": "WMS v4.13.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41400-1511",
+  "releaseTitle": "WMS v4.14.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Perbesar tampilan awal Flowchart SOP (~85-100% terbaca jelas), tambah mode Layar Penuh, scroll mouse natural, floating controls, dan lengkung panah anti-tabrak kartu"
+    "Upgrade Internal Request: Adopsi Tampilan Tabel 11 Kolom & Mesin Batch Picking, Label A6, Hambatan Picking, Tarik Store, Packing/Handover Universal & Semua Pesanan (Fase 2)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.13.1",
+    "versionCode": 41301,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41301-1505",
+    "releaseTitle": "WMS v4.13.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Perbesar tampilan awal Flowchart SOP (~85-100% terbaca jelas), tambah mode Layar Penuh, scroll mouse natural, floating controls, dan lengkung panah anti-tabrak kartu"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.13.0",
     "versionCode": 41300,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.9.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tab Internal Request (Endorsement/KOL/Hamper/Event) di Pesanan Saya berbasis Supabase B, role Marketing kolaboratif tanpa indikator stok, input multi-penerima manual & Excel, cek stok ATP khusus Warehouse, SJ mutasi DealPOS batch/terpisah, dan notifikasi barang retur"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.8.0",
-    "versionCode": 40800,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v40800-1614",
-    "releaseTitle": "WMS v4.8.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Sinkronisasi penuh Prioritas Picking Multi-Gedung di semua 4 jalur (SJ Store, Refill, Peminjaman, Manual/Retur, Tugas Picking, & Katalog) + live event sync dan panduan 2-lapis Area vs Gedung"
     ],
     "minSupportedVersion": "v2.0.0"
   }
