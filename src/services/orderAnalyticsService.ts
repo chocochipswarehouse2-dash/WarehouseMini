@@ -155,6 +155,15 @@ export interface AnalyticsKpiSummary {
   periodDays: number;
 }
 
+export interface TrendChannelBucketMetrics {
+  totalOrders: number;
+  netOrders: number;
+  cancelledOrders: number;
+  returnedOrders: number;
+  netQty: number;
+  instantSamedayOrders: number;
+}
+
 export interface TrendBucketPoint {
   key: string;
   label: string;
@@ -173,6 +182,7 @@ export interface TrendBucketPoint {
   prevYearNetOrders?: number;
   prevYearNetQty?: number;
   prevYearLabel?: string;
+  byChannel?: Partial<Record<AnalyticsChannel, TrendChannelBucketMetrics>>;
 }
 
 export interface YoYMonthRow {
@@ -1424,6 +1434,90 @@ function formatMonthLabelId(monthKey: string): string {
   return `${MONTH_LABELS_ID[Number(m[2]) - 1] || m[2]} ${m[1]}`;
 }
 
+function attachPrevYearTrendComparison(
+  trendSeries: TrendBucketPoint[],
+  scopedRecords: AnalyticsOrderRecord[],
+  granularity: AnalyticsGranularity
+): void {
+  if (trendSeries.length === 0 || scopedRecords.length === 0) return;
+
+  const dailyTotals = new Map<string, { total: number; net: number; qty: number }>();
+  for (const r of scopedRecords) {
+    let acc = dailyTotals.get(r.dateKeyWib);
+    if (!acc) {
+      acc = { total: 0, net: 0, qty: 0 };
+      dailyTotals.set(r.dateKeyWib, acc);
+    }
+    acc.total += 1;
+    if (r.outcome !== 'cancelled' && r.outcome !== 'returned') {
+      acc.net += 1;
+      acc.qty += r.totalQty;
+    }
+  }
+
+  const toPrevYearKey = (ymd: string): string => {
+    const y = Number(ymd.slice(0, 4));
+    if (!Number.isFinite(y) || y <= 2000) return '';
+    const md = ymd.slice(4); // -MM-DD
+    return `${y - 1}${md}`;
+  };
+
+  for (const pt of trendSeries) {
+    if (granularity === 'monthly') {
+      const y = Number(pt.key.slice(0, 4));
+      const mm = pt.key.slice(5, 7);
+      const prevPrefix = `${y - 1}-${mm}-`;
+      let total = 0;
+      let net = 0;
+      let qty = 0;
+      for (const [dk, acc] of dailyTotals.entries()) {
+        if (dk.startsWith(prevPrefix)) {
+          total += acc.total;
+          net += acc.net;
+          qty += acc.qty;
+        }
+      }
+      pt.prevYearTotalOrders = total;
+      pt.prevYearNetOrders = net;
+      pt.prevYearNetQty = qty;
+      pt.prevYearLabel = `${MONTH_LABELS_ID[Math.max(0, Number(mm) - 1)] || mm} ${y - 1}`;
+    } else {
+      const pStart = toPrevYearKey(pt.startDate);
+      const pEnd = toPrevYearKey(pt.endDate);
+      if (!pStart || !pEnd) continue;
+      let total = 0;
+      let net = 0;
+      let qty = 0;
+      if (pStart === pEnd) {
+        const acc = dailyTotals.get(pStart);
+        if (acc) {
+          total = acc.total;
+          net = acc.net;
+          qty = acc.qty;
+        }
+      } else {
+        let cursor = pStart;
+        for (let guard = 0; guard < 40 && cursor <= pEnd; guard++) {
+          const acc = dailyTotals.get(cursor);
+          if (acc) {
+            total += acc.total;
+            net += acc.net;
+            qty += acc.qty;
+          }
+          cursor = shiftDateKey(cursor, 1);
+        }
+      }
+      pt.prevYearTotalOrders = total;
+      pt.prevYearNetOrders = net;
+      pt.prevYearNetQty = qty;
+      pt.prevYearLabel =
+        pStart === pEnd
+          ? `${formatShortDateId(pStart)} ${pStart.slice(0, 4)}`
+          : `${formatShortDateId(pStart)} – ${formatShortDateId(pEnd)} ${pEnd.slice(0, 4)}`;
+    }
+  }
+}
+
 export function computeOrderAnalytics(
   allRecords: AnalyticsOrderRecord[],
   filter: OrderAnalyticsFilter,
@@ -1621,16 +1715,35 @@ export function computeOrderAnalytics(
     }
 
     b.totalOrders += 1;
+    if (!b.byChannel) b.byChannel = {};
+    let chAcc = b.byChannel[r.channel];
+    if (!chAcc) {
+      chAcc = {
+        totalOrders: 0,
+        netOrders: 0,
+        cancelledOrders: 0,
+        returnedOrders: 0,
+        netQty: 0,
+        instantSamedayOrders: 0,
+      };
+      b.byChannel[r.channel] = chAcc;
+    }
+    chAcc.totalOrders += 1;
     if (r.serviceTier === 'instant' || r.serviceTier === 'sameday') {
       b.instantSamedayOrders += 1;
+      chAcc.instantSamedayOrders += 1;
     }
     if (r.outcome === 'cancelled') {
       b.cancelledOrders += 1;
+      chAcc.cancelledOrders += 1;
     } else if (r.outcome === 'returned') {
       b.returnedOrders += 1;
+      chAcc.returnedOrders += 1;
     } else {
       b.netOrders += 1;
       b.netQty += r.totalQty;
+      chAcc.netOrders += 1;
+      chAcc.netQty += r.totalQty;
     }
   }
 
@@ -1650,83 +1763,7 @@ export function computeOrderAnalytics(
   }
 
   // Lampirkan pembanding tahun sebelumnya (YoY) untuk Harian, Mingguan, dan Bulanan (0 byte egress tambahan)
-  if (trendSeries.length > 0 && scopedRecords.length > 0) {
-    const dailyTotals = new Map<string, { total: number; net: number; qty: number }>();
-    for (const r of scopedRecords) {
-      let acc = dailyTotals.get(r.dateKeyWib);
-      if (!acc) {
-        acc = { total: 0, net: 0, qty: 0 };
-        dailyTotals.set(r.dateKeyWib, acc);
-      }
-      acc.total += 1;
-      if (r.outcome !== 'cancelled' && r.outcome !== 'returned') {
-        acc.net += 1;
-        acc.qty += r.totalQty;
-      }
-    }
-
-    const toPrevYearKey = (ymd: string): string => {
-      const y = Number(ymd.slice(0, 4));
-      if (!Number.isFinite(y) || y <= 2000) return '';
-      const md = ymd.slice(4); // -MM-DD
-      return `${y - 1}${md}`;
-    };
-
-    for (const pt of trendSeries) {
-      if (filter.granularity === 'monthly') {
-        const y = Number(pt.key.slice(0, 4));
-        const mm = pt.key.slice(5, 7);
-        const prevPrefix = `${y - 1}-${mm}-`;
-        let total = 0;
-        let net = 0;
-        let qty = 0;
-        for (const [dk, acc] of dailyTotals.entries()) {
-          if (dk.startsWith(prevPrefix)) {
-            total += acc.total;
-            net += acc.net;
-            qty += acc.qty;
-          }
-        }
-        pt.prevYearTotalOrders = total;
-        pt.prevYearNetOrders = net;
-        pt.prevYearNetQty = qty;
-        pt.prevYearLabel = `${MONTH_LABELS_ID[Math.max(0, Number(mm) - 1)] || mm} ${y - 1}`;
-      } else {
-        const pStart = toPrevYearKey(pt.startDate);
-        const pEnd = toPrevYearKey(pt.endDate);
-        if (!pStart || !pEnd) continue;
-        let total = 0;
-        let net = 0;
-        let qty = 0;
-        if (pStart === pEnd) {
-          const acc = dailyTotals.get(pStart);
-          if (acc) {
-            total = acc.total;
-            net = acc.net;
-            qty = acc.qty;
-          }
-        } else {
-          let cursor = pStart;
-          for (let guard = 0; guard < 40 && cursor <= pEnd; guard++) {
-            const acc = dailyTotals.get(cursor);
-            if (acc) {
-              total += acc.total;
-              net += acc.net;
-              qty += acc.qty;
-            }
-            cursor = shiftDateKey(cursor, 1);
-          }
-        }
-        pt.prevYearTotalOrders = total;
-        pt.prevYearNetOrders = net;
-        pt.prevYearNetQty = qty;
-        pt.prevYearLabel =
-          pStart === pEnd
-            ? `${formatShortDateId(pStart)} ${pStart.slice(0, 4)}`
-            : `${formatShortDateId(pStart)} – ${formatShortDateId(pEnd)} ${pEnd.slice(0, 4)}`;
-      }
-    }
-  }
+  attachPrevYearTrendComparison(trendSeries, scopedRecords, filter.granularity);
 
   // ── 3. Year-over-Year (YoY) Multi-Year Matrix ───────────────────────────────
   const yearSet = new Set<number>();
@@ -2573,6 +2610,58 @@ export function computeOrderAnalytics(
   };
 }
 
+/**
+ * Membentuk seri tren khusus untuk 1 platform (termasuk rata-rata bergerak 7 hari & YoY platform itu sendiri)
+ * dari `baseTrendSeries` yang sudah dihitung (0 byte egress tambahan).
+ */
+export function computeChannelTrendSeries(
+  allRecords: AnalyticsOrderRecord[],
+  baseTrendSeries: TrendBucketPoint[],
+  channel: AnalyticsChannel,
+  filter: Pick<OrderAnalyticsFilter, 'granularity' | 'serviceTiers' | 'includeCancelledInTrend'>
+): TrendBucketPoint[] {
+  if (baseTrendSeries.length === 0) return [];
+
+  const series: TrendBucketPoint[] = baseTrendSeries.map((pt) => {
+    const ch = pt.byChannel?.[channel];
+    return {
+      key: pt.key,
+      label: pt.label,
+      shortLabel: pt.shortLabel,
+      startDate: pt.startDate,
+      endDate: pt.endDate,
+      totalOrders: ch?.totalOrders || 0,
+      netOrders: ch?.netOrders || 0,
+      cancelledOrders: ch?.cancelledOrders || 0,
+      returnedOrders: ch?.returnedOrders || 0,
+      netQty: ch?.netQty || 0,
+      instantSamedayOrders: ch?.instantSamedayOrders || 0,
+      movingAvg7Orders: null,
+      isPartial: pt.isPartial,
+    };
+  });
+
+  if (filter.granularity === 'daily' && series.length >= 3) {
+    for (let i = 0; i < series.length; i++) {
+      const winStart = Math.max(0, i - 6);
+      let sum = 0;
+      const count = i - winStart + 1;
+      for (let j = winStart; j <= i; j++) {
+        sum += filter.includeCancelledInTrend ? series[j].totalOrders : series[j].netOrders;
+      }
+      series[i].movingAvg7Orders = sum / count;
+    }
+  }
+
+  const tierSet = new Set<ShippingServiceTierKey>(filter.serviceTiers);
+  const channelRecords = allRecords.filter(
+    (r) => r.channel === channel && (tierSet.size === 0 || tierSet.has(r.serviceTier))
+  );
+  attachPrevYearTrendComparison(series, channelRecords, filter.granularity);
+
+  return series;
+}
+
 // ── Multi-Sheet Excel Export (.xlsx via dynamic ExcelJS) ──────────────────────
 
 export async function exportOrderAnalyticsToExcel(
@@ -2632,7 +2721,7 @@ export async function exportOrderAnalyticsToExcel(
 
   // Sheet 2: Tren Periode
   const wsTrend = wb.addWorksheet('Tren Periode');
-  wsTrend.columns = [
+  const trendCols: any[] = [
     { header: 'Periode', key: 'label', width: 22 },
     { header: 'Total Pesanan', key: 'totalOrders', width: 15 },
     { header: 'Pesanan Bersih', key: 'netOrders', width: 15 },
@@ -2640,21 +2729,33 @@ export async function exportOrderAnalyticsToExcel(
     { header: 'Retur', key: 'returnedOrders', width: 12 },
     { header: 'Qty Bersih (pcs)', key: 'netQty', width: 16 },
     { header: 'Instan + Same Day', key: 'instantSamedayOrders', width: 18 },
+    ...analytics.channels.map((ch) => ({
+      header: ch.label,
+      key: `ch_${ch.channel}`,
+      width: 15,
+    })),
     { header: 'Status Periode', key: 'status', width: 16 },
   ];
+  wsTrend.columns = trendCols;
   wsTrend.addRows(
-    analytics.trendSeries.map((pt) => ({
-      label: pt.label,
-      totalOrders: pt.totalOrders,
-      netOrders: pt.netOrders,
-      cancelledOrders: pt.cancelledOrders,
-      returnedOrders: pt.returnedOrders,
-      netQty: pt.netQty,
-      instantSamedayOrders: pt.instantSamedayOrders,
-      status: pt.isPartial ? 'Berjalan (*)' : 'Penuh',
-    }))
+    analytics.trendSeries.map((pt) => {
+      const row: Record<string, any> = {
+        label: pt.label,
+        totalOrders: pt.totalOrders,
+        netOrders: pt.netOrders,
+        cancelledOrders: pt.cancelledOrders,
+        returnedOrders: pt.returnedOrders,
+        netQty: pt.netQty,
+        instantSamedayOrders: pt.instantSamedayOrders,
+        status: pt.isPartial ? 'Berjalan (*)' : 'Penuh',
+      };
+      for (const ch of analytics.channels) {
+        row[`ch_${ch.channel}`] = pt.byChannel?.[ch.channel]?.totalOrders || 0;
+      }
+      return row;
+    })
   );
-  styleHeaderRow(wsTrend, 8);
+  styleHeaderRow(wsTrend, trendCols.length);
 
   // Sheet 3: Perbandingan YoY
   const wsYoy = wb.addWorksheet('Perbandingan YoY');

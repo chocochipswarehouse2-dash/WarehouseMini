@@ -22,6 +22,7 @@ import {
   AnalyticsPresetRange,
   CancelResponsibility,
   categorizeCancelReason,
+  computeChannelTrendSeries,
   computeOrderAnalytics,
   doesFilterRequireFullHistory,
   exportOrderAnalyticsToExcel,
@@ -54,6 +55,28 @@ type AnalyticsSectionView =
   | 'channels_ops';
 
 type TrendMetricMode = 'orders' | 'qty';
+type TrendAllDisplayMode = 'combined' | 'split_lines';
+
+// Pure local literals (TDZ-safe across Vite manualChunks)
+const TREND_CHANNEL_SHORT_LABELS: Record<AnalyticsChannel, string> = {
+  shopee: 'Shopee',
+  tiktok: 'TikTok',
+  website: 'Website',
+  woocommerce: 'WooCommerce',
+  manual: 'Manual',
+  alter: 'Alter',
+  iglive: 'IG Live',
+};
+
+const TREND_CHANNEL_COLORS: Record<AnalyticsChannel, string> = {
+  shopee: '#ea580c',
+  tiktok: '#0ea5e9',
+  manual: '#4f46e5',
+  website: '#0d9488',
+  woocommerce: '#7c3aed',
+  alter: '#d97706',
+  iglive: '#db2777',
+};
 
 const PRESET_OPTIONS: Array<{ id: AnalyticsPresetRange; label: string }> = [
   { id: '7d', label: '7 Hari' },
@@ -362,6 +385,195 @@ const TrendChartSvg: React.FC<{
   );
 };
 
+// ── Interactive Multi-Platform SVG Line Chart (Perbandingan Pisah Platform) ──
+
+const MultiChannelTrendChartSvg: React.FC<{
+  series: TrendBucketPoint[];
+  channels: AnalyticsChannel[];
+  metric: TrendMetricMode;
+  includeCancelled: boolean;
+  selectedIdx: number | null;
+  onSelectIdx: (idx: number | null) => void;
+}> = ({ series, channels, metric, includeCancelled, selectedIdx, onSelectIdx }) => {
+  const width = 880;
+  const height = 248;
+  const padLeft = 56;
+  const padRight = 18;
+  const padTop = 18;
+  const padBottom = 34;
+  const innerW = width - padLeft - padRight;
+  const innerH = height - padTop - padBottom;
+
+  const getChannelValue = (pt: TrendBucketPoint, ch: AnalyticsChannel) => {
+    const m = pt.byChannel?.[ch];
+    if (!m) return 0;
+    if (metric === 'qty') return m.netQty;
+    return includeCancelled ? m.totalOrders : m.netOrders;
+  };
+
+  const maxVal = useMemo(() => {
+    let m = 0;
+    for (const pt of series) {
+      for (const ch of channels) {
+        const v = getChannelValue(pt, ch);
+        if (v > m) m = v;
+      }
+    }
+    return m > 0 ? m * 1.12 : 10;
+  }, [series, channels, metric, includeCancelled]);
+
+  if (series.length === 0 || channels.length === 0) {
+    return (
+      <div className="h-[220px] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+        Belum ada data pesanan pada rentang dan filter yang dipilih.
+      </div>
+    );
+  }
+
+  const slotW = innerW / Math.max(1, series.length);
+  const yOf = (val: number) => padTop + innerH - (Math.max(0, val) / maxVal) * innerH;
+  const gridTicks = [0, 0.25, 0.5, 0.75, 1];
+  const labelEvery = Math.max(1, Math.ceil(series.length / 10));
+  const showAllDots = series.length <= 16;
+
+  return (
+    <div className="w-full overflow-x-auto">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full min-w-[540px] h-[240px] select-none"
+        role="img"
+        aria-label="Grafik perbandingan tren pesanan per platform"
+      >
+        {gridTicks.map((t) => {
+          const y = padTop + innerH - t * innerH;
+          return (
+            <g key={t}>
+              <line
+                x1={padLeft}
+                x2={width - padRight}
+                y1={y}
+                y2={y}
+                className="stroke-slate-200 dark:stroke-slate-800"
+                strokeDasharray={t === 0 ? undefined : '3 3'}
+                strokeWidth="1"
+              />
+              <text
+                x={padLeft - 8}
+                y={y + 3.5}
+                textAnchor="end"
+                className="fill-slate-400 dark:fill-slate-500 text-[10px] font-mono"
+              >
+                {fmtInt(maxVal * t)}
+              </text>
+            </g>
+          );
+        })}
+
+        {series.map((pt, idx) => {
+          const xCenter = padLeft + idx * slotW + slotW / 2;
+          const isSelected = selectedIdx === idx;
+          return (
+            <g
+              key={pt.key}
+              className="cursor-pointer"
+              onMouseEnter={() => onSelectIdx(idx)}
+              onClick={() => onSelectIdx(isSelected ? null : idx)}
+            >
+              <rect
+                x={padLeft + idx * slotW}
+                y={padTop}
+                width={slotW}
+                height={innerH}
+                fill={isSelected ? 'rgba(99, 102, 241, 0.08)' : 'transparent'}
+              />
+              {isSelected && (
+                <line
+                  x1={xCenter}
+                  x2={xCenter}
+                  y1={padTop}
+                  y2={padTop + innerH}
+                  className="stroke-indigo-400/70 dark:stroke-indigo-500/70"
+                  strokeDasharray="3 3"
+                  strokeWidth="1"
+                />
+              )}
+              {(idx % labelEvery === 0 || idx === series.length - 1) && (
+                <text
+                  x={xCenter}
+                  y={height - 10}
+                  textAnchor="middle"
+                  className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
+                >
+                  {pt.shortLabel}
+                  {pt.isPartial ? '*' : ''}
+                </text>
+              )}
+            </g>
+          );
+        })}
+
+        {channels.map((ch) => {
+          const color = TREND_CHANNEL_COLORS[ch];
+          const pathD = series
+            .map((pt, idx) => {
+              const cx = padLeft + idx * slotW + slotW / 2;
+              const cy = yOf(getChannelValue(pt, ch));
+              return `${idx === 0 ? 'M' : 'L'} ${cx.toFixed(1)} ${cy.toFixed(1)}`;
+            })
+            .join(' ');
+          return (
+            <g key={ch} className="pointer-events-none">
+              <path
+                d={pathD}
+                fill="none"
+                stroke={color}
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {showAllDots &&
+                series.map((pt, idx) => {
+                  const cx = padLeft + idx * slotW + slotW / 2;
+                  const cy = yOf(getChannelValue(pt, ch));
+                  return (
+                    <circle
+                      key={`${ch}-${pt.key}`}
+                      cx={cx}
+                      cy={cy}
+                      r="2.5"
+                      fill={color}
+                      className="stroke-white dark:stroke-slate-900"
+                      strokeWidth="1"
+                    />
+                  );
+                })}
+            </g>
+          );
+        })}
+
+        {selectedIdx !== null &&
+          series[selectedIdx] &&
+          channels.map((ch) => {
+            const color = TREND_CHANNEL_COLORS[ch];
+            const cx = padLeft + selectedIdx * slotW + slotW / 2;
+            const cy = yOf(getChannelValue(series[selectedIdx], ch));
+            return (
+              <circle
+                key={`sel-${ch}`}
+                cx={cx}
+                cy={cy}
+                r="4"
+                fill={color}
+                className="stroke-white dark:stroke-slate-900 pointer-events-none"
+                strokeWidth="1.5"
+              />
+            );
+          })}
+      </svg>
+    </div>
+  );
+};
+
 // ── Multi-Year YoY Comparison SVG Chart (Jan–Des) ────────────────────────────
 
 const YoYLineChartSvg: React.FC<{
@@ -527,6 +739,8 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
       } catch {}
     };
     const [trendMetric, setTrendMetric] = useState<TrendMetricMode>('orders');
+    const [trendChannelScope, setTrendChannelScope] = useState<'all' | AnalyticsChannel>('all');
+    const [trendAllMode, setTrendAllMode] = useState<TrendAllDisplayMode>('combined');
     const [yoyMetric, setYoyMetric] = useState<'orders' | 'qty'>('orders');
     const [selectedTrendIdx, setSelectedTrendIdx] = useState<number | null>(null);
     const [showFilterBar, setShowFilterBar] = useState<boolean>(false);
@@ -759,13 +973,52 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
       });
     }, [analytics.topProducts, deferredProductSearch, abcFilter]);
 
-    const inspectedPoint = useMemo(() => {
-      if (analytics.trendSeries.length === 0) return null;
-      if (selectedTrendIdx !== null && analytics.trendSeries[selectedTrendIdx]) {
-        return analytics.trendSeries[selectedTrendIdx];
+    const effectiveTrendChannel: 'all' | AnalyticsChannel =
+      trendChannelScope !== 'all' && activeFilter.channels.includes(trendChannelScope)
+        ? trendChannelScope
+        : 'all';
+
+    const channelPeriodSummaryMap = useMemo(() => {
+      const map = new Map<AnalyticsChannel, { totalOrders: number; netOrders: number; netQty: number }>();
+      for (const ch of analytics.channels) {
+        map.set(ch.channel, {
+          totalOrders: ch.totalOrders,
+          netOrders: ch.netOrders,
+          netQty: ch.netQty,
+        });
       }
-      return analytics.trendSeries[analytics.trendSeries.length - 1];
-    }, [analytics.trendSeries, selectedTrendIdx]);
+      return map;
+    }, [analytics.channels]);
+
+    const splitPlotChannels = useMemo(
+      () => activeFilter.channels.filter((ch) => (channelPeriodSummaryMap.get(ch)?.totalOrders || 0) > 0),
+      [activeFilter.channels, channelPeriodSummaryMap]
+    );
+
+    const effectiveTrendAllMode: TrendAllDisplayMode =
+      effectiveTrendChannel === 'all' && splitPlotChannels.length >= 2 ? trendAllMode : 'combined';
+
+    const activeTrendSeries = useMemo(() => {
+      if (effectiveTrendChannel === 'all') return analytics.trendSeries;
+      return computeChannelTrendSeries(
+        dataset?.records || [],
+        analytics.trendSeries,
+        effectiveTrendChannel,
+        activeFilter
+      );
+    }, [effectiveTrendChannel, analytics.trendSeries, dataset?.records, activeFilter]);
+
+    const inspectedIdx = useMemo(() => {
+      if (activeTrendSeries.length === 0) return -1;
+      if (selectedTrendIdx !== null && activeTrendSeries[selectedTrendIdx]) {
+        return selectedTrendIdx;
+      }
+      return activeTrendSeries.length - 1;
+    }, [activeTrendSeries, selectedTrendIdx]);
+
+    const inspectedPoint = inspectedIdx >= 0 ? activeTrendSeries[inspectedIdx] : null;
+    const inspectedCombinedPoint =
+      inspectedIdx >= 0 ? analytics.trendSeries[inspectedIdx] || null : null;
 
     const handleRefresh = () => {
       invalidateOrderAnalyticsCache();
@@ -1196,11 +1449,25 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                         Pergerakan Tren Pesanan
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        {granularity === 'daily'
-                          ? 'Bar harian disertai garis rata-rata bergerak 7 hari · Tanda * menandakan hari berjalan'
-                          : granularity === 'weekly'
-                            ? 'Agregasi mingguan (mulai Senin) · Tanda * menandakan minggu berjalan'
-                            : 'Agregasi bulanan · Tanda * menandakan bulan berjalan'}
+                        {effectiveTrendChannel !== 'all'
+                          ? `${ANALYTICS_CHANNEL_LABELS[effectiveTrendChannel]} saja`
+                          : effectiveTrendAllMode === 'split_lines'
+                            ? 'Perbandingan garis per platform'
+                            : selectedChannels.length > 0
+                              ? 'Kanal terpilih (gabungan)'
+                              : 'Semua platform (gabungan)'}
+                        {' · '}
+                        {effectiveTrendAllMode === 'split_lines'
+                          ? granularity === 'daily'
+                            ? 'Tren harian · Tanda * menandakan hari berjalan'
+                            : granularity === 'weekly'
+                              ? 'Agregasi mingguan (mulai Senin) · Tanda * menandakan minggu berjalan'
+                              : 'Agregasi bulanan · Tanda * menandakan bulan berjalan'
+                          : granularity === 'daily'
+                            ? 'Bar harian disertai garis rata-rata bergerak 7 hari · Tanda * menandakan hari berjalan'
+                            : granularity === 'weekly'
+                              ? 'Agregasi mingguan (mulai Senin) · Tanda * menandakan minggu berjalan'
+                              : 'Agregasi bulanan · Tanda * menandakan bulan berjalan'}
                       </p>
                     </div>
 
@@ -1259,22 +1526,148 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                         </label>
                       )}
 
-                      {analytics.trendSeries.some((pt) => (pt.prevYearTotalOrders || 0) > 0) && (
-                        <label className="inline-flex items-center gap-1.5 text-xs text-sky-700 dark:text-sky-300 font-semibold cursor-pointer select-none pl-1">
-                          <input
-                            type="checkbox"
-                            checked={comparePrevYearTrend}
-                            onChange={(e) => setComparePrevYearTrend(e.target.checked)}
-                            className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
-                          />
-                          <span>Bandingkan Tahun Lalu (YoY)</span>
-                        </label>
-                      )}
+                      {effectiveTrendAllMode !== 'split_lines' &&
+                        activeTrendSeries.some((pt) => (pt.prevYearTotalOrders || 0) > 0) && (
+                          <label className="inline-flex items-center gap-1.5 text-xs text-sky-700 dark:text-sky-300 font-semibold cursor-pointer select-none pl-1">
+                            <input
+                              type="checkbox"
+                              checked={comparePrevYearTrend}
+                              onChange={(e) => setComparePrevYearTrend(e.target.checked)}
+                              className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                            />
+                            <span>Bandingkan Tahun Lalu (YoY)</span>
+                          </label>
+                        )}
                     </div>
                   </div>
 
+                  {/* Pemilih Platform: Semua Platform (Gabungan / Pisah Platform) atau 1 Platform */}
+                  {activeFilter.channels.length > 1 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                      <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg overflow-x-auto no-scrollbar max-w-full">
+                        <button
+                          type="button"
+                          onClick={() => setTrendChannelScope('all')}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                            effectiveTrendChannel === 'all'
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          {selectedChannels.length > 0 ? 'Semua Terpilih' : 'Semua Platform'}
+                        </button>
+                        {activeFilter.channels.map((ch) => {
+                          const isActive = effectiveTrendChannel === ch;
+                          const summary = channelPeriodSummaryMap.get(ch);
+                          const count =
+                            trendMetric === 'qty'
+                              ? summary?.netQty || 0
+                              : includeCancelledInTrend
+                                ? summary?.totalOrders || 0
+                                : summary?.netOrders || 0;
+                          const showDot = isActive || effectiveTrendAllMode === 'split_lines';
+                          return (
+                            <button
+                              key={ch}
+                              type="button"
+                              onClick={() => setTrendChannelScope(ch)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                                isActive
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              } ${count === 0 ? 'opacity-60' : ''}`}
+                            >
+                              {showDot && (
+                                <span
+                                  className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: TREND_CHANNEL_COLORS[ch] }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{TREND_CHANNEL_SHORT_LABELS[ch]}</span>
+                              {count > 0 && (
+                                <span className="text-[10.5px] font-normal text-slate-400 dark:text-slate-500 tabular-nums">
+                                  {fmtInt(count)}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {effectiveTrendChannel === 'all' && splitPlotChannels.length >= 2 && (
+                        <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                          {(
+                            [
+                              { id: 'combined', label: 'Gabungan' },
+                              { id: 'split_lines', label: 'Pisah Platform' },
+                            ] as Array<{ id: TrendAllDisplayMode; label: string }>
+                          ).map((mode) => (
+                            <button
+                              key={mode.id}
+                              type="button"
+                              onClick={() => setTrendAllMode(mode.id)}
+                              className={`px-2.5 py-1 text-xs font-semibold rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                                effectiveTrendAllMode === mode.id
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              {mode.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {(() => {
-                    const hasPrevData = analytics.trendSeries.some(
+                    if (effectiveTrendAllMode === 'split_lines') {
+                      return (
+                        <>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                            {splitPlotChannels.map((ch) => {
+                              const summary = channelPeriodSummaryMap.get(ch);
+                              const total =
+                                trendMetric === 'qty'
+                                  ? summary?.netQty || 0
+                                  : includeCancelledInTrend
+                                    ? summary?.totalOrders || 0
+                                    : summary?.netOrders || 0;
+                              return (
+                                <button
+                                  key={ch}
+                                  type="button"
+                                  onClick={() => setTrendChannelScope(ch)}
+                                  title={`Klik untuk fokus ke grafik ${ANALYTICS_CHANNEL_LABELS[ch]}`}
+                                  className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                                >
+                                  <span
+                                    className="inline-block w-3.5 h-0.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: TREND_CHANNEL_COLORS[ch] }}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="font-semibold">{TREND_CHANNEL_SHORT_LABELS[ch]}</span>
+                                  <span className="text-slate-400 dark:text-slate-500 tabular-nums">
+                                    {fmtInt(total)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <MultiChannelTrendChartSvg
+                            series={activeTrendSeries}
+                            channels={splitPlotChannels}
+                            metric={trendMetric}
+                            includeCancelled={includeCancelledInTrend}
+                            selectedIdx={selectedTrendIdx}
+                            onSelectIdx={setSelectedTrendIdx}
+                          />
+                        </>
+                      );
+                    }
+
+                    const hasPrevData = activeTrendSeries.some(
                       (pt) => (pt.prevYearTotalOrders || 0) > 0
                     );
                     const showOverlay = comparePrevYearTrend && hasPrevData;
@@ -1299,7 +1692,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           </div>
                         )}
                         <TrendChartSvg
-                          series={analytics.trendSeries}
+                          series={activeTrendSeries}
                           metric={trendMetric}
                           includeCancelled={includeCancelledInTrend}
                           granularity={granularity}
@@ -1326,44 +1719,110 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           ? inspectedPoint.prevYearTotalOrders || 0
                           : inspectedPoint.prevYearNetOrders || 0;
                     const showPrevDetail =
+                      effectiveTrendAllMode !== 'split_lines' &&
                       comparePrevYearTrend &&
-                      analytics.trendSeries.some((pt) => (pt.prevYearTotalOrders || 0) > 0);
+                      activeTrendSeries.some((pt) => (pt.prevYearTotalOrders || 0) > 0);
                     const deltaPct = prevVal > 0 ? ((currVal - prevVal) / prevVal) * 100 : null;
+                    const combinedValForShare = inspectedCombinedPoint
+                      ? trendMetric === 'qty'
+                        ? inspectedCombinedPoint.netQty
+                        : includeCancelledInTrend
+                          ? inspectedCombinedPoint.totalOrders
+                          : inspectedCombinedPoint.netOrders
+                      : 0;
+                    const shareOfCombinedPct =
+                      effectiveTrendChannel !== 'all' && combinedValForShare > 0
+                        ? (currVal / combinedValForShare) * 100
+                        : null;
+                    const channelBreakdown =
+                      effectiveTrendChannel === 'all' && inspectedPoint.byChannel
+                        ? activeFilter.channels
+                            .map((ch) => {
+                              const m = inspectedPoint.byChannel?.[ch];
+                              const val = !m
+                                ? 0
+                                : trendMetric === 'qty'
+                                  ? m.netQty
+                                  : includeCancelledInTrend
+                                    ? m.totalOrders
+                                    : m.netOrders;
+                              return { ch, val };
+                            })
+                            .filter((x) => x.val > 0)
+                            .sort((a, b) => b.val - a.val)
+                        : [];
+
                     return (
-                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          Detail Titik: {inspectedPoint.label}
-                          {inspectedPoint.isPartial ? ' (Periode berjalan *)' : ''}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
-                          <span>Total: <strong>{fmtInt(inspectedPoint.totalOrders)}</strong></span>
-                          <span>Bersih: <strong>{fmtInt(inspectedPoint.netOrders)}</strong></span>
-                          <span className="text-rose-700 dark:text-rose-400">
-                            Batal: <strong>{fmtInt(inspectedPoint.cancelledOrders)}</strong>
-                          </span>
-                          <span>Qty: <strong>{fmtInt(inspectedPoint.netQty)} pcs</strong></span>
-                          <span>Kilat: <strong>{fmtInt(inspectedPoint.instantSamedayOrders)}</strong></span>
-                          {showPrevDetail && (
-                            <span className="text-sky-700 dark:text-sky-300">
-                              {inspectedPoint.prevYearLabel || 'Tahun lalu'}:{' '}
-                              <strong>
-                                {fmtInt(prevVal)} {trendMetric === 'qty' ? 'pcs' : 'pesanan'}
-                              </strong>
-                              {deltaPct !== null && (
-                                <strong
-                                  className={
-                                    deltaPct >= 0
-                                      ? ' text-emerald-700 dark:text-emerald-400 ml-1'
-                                      : ' text-rose-700 dark:text-rose-400 ml-1'
-                                  }
-                                >
-                                  ({deltaPct >= 0 ? '+' : ''}
-                                  {fmtDec(deltaPct, 1)}%)
-                                </strong>
-                              )}
+                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-semibold text-slate-800 dark:text-slate-200">
+                            Detail Titik
+                            {effectiveTrendChannel !== 'all'
+                              ? ` · ${TREND_CHANNEL_SHORT_LABELS[effectiveTrendChannel]}`
+                              : ''}
+                            : {inspectedPoint.label}
+                            {inspectedPoint.isPartial ? ' (Periode berjalan *)' : ''}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
+                            <span>Total: <strong>{fmtInt(inspectedPoint.totalOrders)}</strong></span>
+                            <span>Bersih: <strong>{fmtInt(inspectedPoint.netOrders)}</strong></span>
+                            <span className="text-rose-700 dark:text-rose-400">
+                              Batal: <strong>{fmtInt(inspectedPoint.cancelledOrders)}</strong>
                             </span>
-                          )}
+                            <span>Qty: <strong>{fmtInt(inspectedPoint.netQty)} pcs</strong></span>
+                            <span>Kilat: <strong>{fmtInt(inspectedPoint.instantSamedayOrders)}</strong></span>
+                            {shareOfCombinedPct !== null && (
+                              <span>
+                                Porsi: <strong>{fmtDec(shareOfCombinedPct, 1)}%</strong>
+                              </span>
+                            )}
+                            {showPrevDetail && (
+                              <span className="text-sky-700 dark:text-sky-300">
+                                {inspectedPoint.prevYearLabel || 'Tahun lalu'}:{' '}
+                                <strong>
+                                  {fmtInt(prevVal)} {trendMetric === 'qty' ? 'pcs' : 'pesanan'}
+                                </strong>
+                                {deltaPct !== null && (
+                                  <strong
+                                    className={
+                                      deltaPct >= 0
+                                        ? ' text-emerald-700 dark:text-emerald-400 ml-1'
+                                        : ' text-rose-700 dark:text-rose-400 ml-1'
+                                    }
+                                  >
+                                    ({deltaPct >= 0 ? '+' : ''}
+                                    {fmtDec(deltaPct, 1)}%)
+                                  </strong>
+                                )}
+                              </span>
+                            )}
+                          </div>
                         </div>
+
+                        {channelBreakdown.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            {channelBreakdown.map(({ ch, val }) => (
+                              <button
+                                key={ch}
+                                type="button"
+                                onClick={() => setTrendChannelScope(ch)}
+                                title={`Klik untuk melihat tren ${ANALYTICS_CHANNEL_LABELS[ch]} saja`}
+                                className="inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                              >
+                                <span
+                                  className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: TREND_CHANNEL_COLORS[ch] }}
+                                  aria-hidden="true"
+                                />
+                                <span>{TREND_CHANNEL_SHORT_LABELS[ch]}</span>
+                                <strong className="text-slate-700 dark:text-slate-200">
+                                  {fmtInt(val)}
+                                  {trendMetric === 'qty' ? ' pcs' : ''}
+                                </strong>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}

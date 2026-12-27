@@ -1,11 +1,11 @@
 {
-  "version": "v4.14.1",
-  "versionCode": 41401,
+  "version": "v4.16.0",
+  "versionCode": 41600,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41401-1512",
-  "releaseTitle": "WMS v4.14.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41600-1531",
+  "releaseTitle": "WMS v4.16.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Dukungan Multi-Select PIC (Multiple Choice + PIC kustom) pada Urutan Panduan SOP dan PIC Utama Area, kompatibel Desktop & Mobile"
+    "Mode Layar Penuh SOP & Alur Kerja, SOP Step-by-Step QC Fashion Wanita (SOP-QC-01), Galeri Aset & Animasi Fashion/Kerusakan/Bahan, serta Antrean Pending Plan Role Akses Multi-Gedung & Peminjaman KPI HR"
   ],
   "minSupportedVersion": "v2.0.0"
 }

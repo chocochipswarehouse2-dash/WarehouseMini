@@ -15,18 +15,40 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.14.1",
-  "versionCode": 41401,
+  "version": "v4.16.0",
+  "versionCode": 41600,
   "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41401-1512",
-  "releaseTitle": "WMS v4.14.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261227-v41600-1531",
+  "releaseTitle": "WMS v4.16.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Dukungan Multi-Select PIC (Multiple Choice + PIC kustom) pada Urutan Panduan SOP dan PIC Utama Area, kompatibel Desktop & Mobile"
+    "Mode Layar Penuh SOP & Alur Kerja, SOP Step-by-Step QC Fashion Wanita (SOP-QC-01), Galeri Aset & Animasi Fashion/Kerusakan/Bahan, serta Antrean Pending Plan Role Akses Multi-Gedung & Peminjaman KPI HR"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.15.0",
+    "versionCode": 41500,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41500-1530",
+    "releaseTitle": "WMS v4.15.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Pergerakan Tren Pesanan kini mendukung tampilan Gabungan Semua Platform, Pisah Garis Per Platform, dan filter 1-klik per kanal (Shopee, TikTok, Manual, Website, dll.) lengkap dengan MA 7 hari & YoY tanpa tambahan egress."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v4.14.1",
+    "versionCode": 41401,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41401-1512",
+    "releaseTitle": "WMS v4.14.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Dukungan Multi-Select PIC (Multiple Choice + PIC kustom) pada Urutan Panduan SOP dan PIC Utama Area, kompatibel Desktop & Mobile"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.14.0",
     "versionCode": 41400,
@@ -90,28 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.10.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Pesanan Manual/Alter dianggap selesai bila salah satu bukti pengiriman (No. Resi atau Jadwal Kirim Store) sudah terisi, mendukung perubahan jasa kirim di tengah proses"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.10.0",
-    "versionCode": 41000,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v41000-2238",
-    "releaseTitle": "WMS v4.10.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Upgrade Internal Request: pencarian produk PhysicalScanInput, sistem Draft & terapkan produk massal, Excel penerima non-SKU + deteksi duplikat HP, jasa kirim manual, tab standar Dalam Pengiriman, dan alur 2-arah stok kosong"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.9.1",
-    "versionCode": 40901,
-    "buildDate": "26 Desember 2026",
-    "buildHash": "wms-261226-v40901-2205",
-    "releaseTitle": "WMS v4.9.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Hotfix crash blank screen (TDZ circular chunk wms-store-chat vs wms-services pada InternalRequestTab CATEGORY_MAP) dan pencatatan memori crash permanen"
     ],
     "minSupportedVersion": "v2.0.0"
   }
