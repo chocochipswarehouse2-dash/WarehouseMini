@@ -930,25 +930,19 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
                 {isWorkspaceFullscreen ? <Minimize className="w-4 h-4 text-slate-400" /> : <Maximize className="w-4 h-4 text-slate-400" />}
                 <span>{isWorkspaceFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMoreOpen(false);
-                  if (activeWorkflowId === 'wf-qc-fashion-wanita') {
+              {activeWorkflowId === 'wf-qc-fashion-wanita' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMoreOpen(false);
                     setIsQcGuideOpen(true);
-                  } else {
-                    handleSelectWorkflow('wf-qc-fashion-wanita');
-                  }
-                }}
-                className="w-full px-3 py-2.5 sm:py-2 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 font-semibold cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                <span>
-                  {activeWorkflowId === 'wf-qc-fashion-wanita'
-                    ? 'Lampiran Visual & AQL (SOP QC)'
-                    : 'SOP Quality Control (QC)'}
-                </span>
-              </button>
+                  }}
+                  className="w-full px-3 py-2.5 sm:py-2 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 font-semibold cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 text-amber-500" />
+                  <span>Lampiran Visual &amp; AQL (SOP QC)</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1099,24 +1093,16 @@ export const SopWorkflowView: React.FC<SopWorkflowViewProps> = ({ session, onSho
             <span>Peta Lapangan</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (activeWorkflowId === 'wf-qc-fashion-wanita') {
-                setIsQcGuideOpen(true);
-              } else {
-                handleSelectWorkflow('wf-qc-fashion-wanita');
-              }
-            }}
-            className="hidden sm:inline-flex h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold items-center gap-1.5 cursor-pointer whitespace-nowrap"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-pink-500" />
-            <span>
-              {activeWorkflowId === 'wf-qc-fashion-wanita'
-                ? 'Lampiran Visual & AQL'
-                : 'SOP Quality Control (QC)'}
-            </span>
-          </button>
+          {activeWorkflowId === 'wf-qc-fashion-wanita' && (
+            <button
+              type="button"
+              onClick={() => setIsQcGuideOpen(true)}
+              className="hidden sm:inline-flex h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-pink-500" />
+              <span>Lampiran Visual &amp; AQL</span>
+            </button>
+          )}
 
           <button
             type="button"

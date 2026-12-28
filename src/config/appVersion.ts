@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.19.0",
-  "versionCode": 41900,
-  "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41900-1601",
-  "releaseTitle": "WMS v4.19.0 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v4.19.1",
+  "versionCode": 41901,
+  "buildDate": "28 Desember 2026",
+  "buildHash": "wms-261228-v41901-0820",
+  "releaseTitle": "WMS v4.19.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Paperbag Dispatched OTW Efektif, Katalog OTW, & Tab Total Stok Global + Breakdown Pemetaan Stok"
+    "Hapus tombol dobel SOP Quality Control di toolbar & menu SOP (cukup lewat dropdown modul SOP)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.19.0",
+    "versionCode": 41900,
+    "buildDate": "27 Desember 2026",
+    "buildHash": "wms-261227-v41900-1601",
+    "releaseTitle": "WMS v4.19.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Paperbag Dispatched OTW Efektif, Katalog OTW, & Tab Total Stok Global + Breakdown Pemetaan Stok"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.18.0",
     "versionCode": 41800,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.13.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Perbesar tampilan awal Flowchart SOP (~85-100% terbaca jelas), tambah mode Layar Penuh, scroll mouse natural, floating controls, dan lengkung panah anti-tabrak kartu"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.13.0",
-    "versionCode": 41300,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41300-1459",
-    "releaseTitle": "WMS v4.13.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Integrasi Modul SOP & Alur Kerja Lapangan (Flowchart Interaktif, Daftar Langkah Mobile, Dokumen SOP Cetak PDF, Konfirmasi Baca Tim, Kontrol Akses Warehouse & Karyawan di Pengaturan, serta Penyimpanan Supabase B Hemat Egress + Foto Google Drive)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

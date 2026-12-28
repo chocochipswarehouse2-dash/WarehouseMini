@@ -4,6 +4,10 @@
 
 ---
 
+## v4.19.1 — 28 Desember 2026
+- **Hapus Tombol Dobel `SOP Quality Control (QC)` di Toolbar & Menu `···` SOP (`src/components/sop/SopWorkflowView.tsx`)**:
+  - Membatasi tombol **`Lampiran Visual & AQL`** (toolbar & menu `···`) agar **hanya muncul saat modul `SOP-QC-01` (`wf-qc-fashion-wanita`) sedang dibuka**. Saat membuka modul SOP lain, pintasan **`SOP Quality Control (QC)`** tidak lagi tampil ganda karena sudah tersedia di dropdown **`Pilih Modul SOP`**.
+
 ## v4.19.2 — 27 Desember 2026
 - **Update Pembulatan Lembur Payroll (`>= 30 mnt -> +1 jam`, `< 30 mnt -> 0 jam`) & Penyatuan `Panduan QC` Menjadi `SOP Quality Control (QC)` (`src/utils/hrValidationUtils.ts`, `src/utils/hrExportUtils.ts`, `src/utils/hrPayrollUtils.ts`, `src/components/hr/LemburCutiView.tsx`, `src/components/hr/HrApprovalView.tsx`, `src/components/hr/HrRekapView.tsx`, `src/data/defaultSopWorkflows.ts`, `src/services/sopWorkflowService.ts`, `src/components/sop/SopWorkflowView.tsx`, `src/components/sop/SopQcFashionGuideModal.tsx`, `src/components/sop/SopStepTimelineView.tsx`, `src/components/sop/SopDocumentView.tsx`, `.agents/skills/wms-hr-integrity-guardrails/SKILL.md`)**:
   - **Aturan Pembulatan Lembur Payroll**: Menambahkan `roundLemburMinutesToHours` & `roundLemburDurationHours` (`Math.floor((minutes + 30) / 60)`) sehingga sisa `>= 30 menit` dibulatkan menjadi `+1 jam` penuh (30–59 mnt → `1 jam`, 1j 30m → `2 jam`) dan `< 30 menit` dihitung `0 jam` (0–29 mnt → `0 jam`, 1j 29m → `1 jam`). `buildDetailedHrReport` (sumber `calculateMonthlyPayroll` & export Excel/CSV) menghitung ulang durasi bayar & nominal lembur termasuk data historis lama (`0,5 jam` → `1 jam`), serta seluruh form/modal edit HR (`LemburCutiView`, `HrApprovalView`, `HrRekapView`) menampilkan & menyimpan jam bulat otomatis.

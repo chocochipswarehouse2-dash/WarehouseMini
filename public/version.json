@@ -1,11 +1,11 @@
 {
-  "version": "v4.19.0",
-  "versionCode": 41900,
-  "buildDate": "27 Desember 2026",
-  "buildHash": "wms-261227-v41900-1601",
-  "releaseTitle": "WMS v4.19.0 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v4.19.1",
+  "versionCode": 41901,
+  "buildDate": "28 Desember 2026",
+  "buildHash": "wms-261228-v41901-0820",
+  "releaseTitle": "WMS v4.19.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Paperbag Dispatched OTW Efektif, Katalog OTW, & Tab Total Stok Global + Breakdown Pemetaan Stok"
+    "Hapus tombol dobel SOP Quality Control di toolbar & menu SOP (cukup lewat dropdown modul SOP)"
   ],
   "minSupportedVersion": "v2.0.0"
 }
