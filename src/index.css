@@ -771,6 +771,12 @@ html[data-reduced-motion="true"] *::after {
     height: auto !important;
   }
 
+  #root > div {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+
   main {
     padding: 0 !important;
     margin: 0 !important;
@@ -832,6 +838,38 @@ html[data-reduced-motion="true"] *::after {
     border: none !important;
     background: transparent !important;
     background-color: transparent !important;
+  }
+
+  /* Proteksi absolut Label Thermal A6 (100x150mm) dari reset modal/overflow di atas */
+  .wms-a6-label-sheet {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    height: 148mm !important;
+    max-height: 148mm !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .wms-a6-label-frame {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    height: 100% !important;
+    border: 2px solid #000000 !important;
+    background: #ffffff !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+  }
+
+  .wms-a6-clip {
+    overflow: hidden !important;
+    min-height: 0 !important;
   }
 
   /* Isolasi area cetak Surat Jalan Struk Kasir (58mm / 80mm) & Dokumen SOP */

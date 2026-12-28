@@ -7279,7 +7279,7 @@ _WMS Warehouse System_`;
                 height: auto !important;
                 overflow: visible !important;
               }
-              .fixed, [class*="fixed"], .overflow-y-auto, .overflow-hidden, [class*="overflow-"] {
+              .fixed, [class*="fixed"] {
                 position: static !important;
                 overflow: visible !important;
                 max-height: none !important;
@@ -7301,6 +7301,7 @@ _WMS Warehouse System_`;
                 left: 0 !important;
                 top: 0 !important;
                 width: 100% !important;
+                max-width: none !important;
                 margin: 0 !important;
                 padding: 0 !important;
                 background: #ffffff !important;
@@ -7338,10 +7339,13 @@ _WMS Warehouse System_`;
               const activeItems = (order.items || []).filter(it => it.item_status !== 'sold_out' && it.item_status !== 'cancelled');
               const totalQty = activeItems.reduce((acc, it) => acc + (Number(it.qty) || 0), 0) || 0;
 
+              const itemRows = order.items || [];
+              const compactLabelTable = itemRows.length > 4;
+
               return (
                 <div
                   key={order.no_pesanan || orderIdx}
-                  className="page-break w-full h-[148mm] max-h-[148mm] box-border bg-white relative flex flex-col justify-between overflow-hidden"
+                  className="wms-a6-label-sheet page-break w-full h-[148mm] max-h-[148mm] box-border bg-white relative flex flex-col justify-between overflow-hidden"
                   style={{
                     pageBreakAfter: orderIdx < printPayload.orders.length - 1 ? 'always' : 'auto',
                     breakAfter: orderIdx < printPayload.orders.length - 1 ? 'page' : 'auto',
@@ -7349,15 +7353,15 @@ _WMS Warehouse System_`;
                     breakInside: 'avoid',
                   }}
                 >
-                  <div className="w-full h-full border-[2px] border-black flex flex-col bg-white box-border text-black overflow-hidden">
+                  <div className="wms-a6-label-frame w-full h-full border-[2px] border-black flex flex-col bg-white box-border text-black overflow-hidden">
                     {/* TOP FIXED AREA */}
                     <div className="flex flex-col shrink-0">
                        {/* 1. Header Label */}
-                       <div className="border-b-[2px] border-black px-3 py-2 bg-gray-50 flex justify-between items-center break-inside-avoid">
-                         <div className="text-xl font-black tracking-widest uppercase leading-none text-black flex items-center">
-                           <img src="/logo.svg" alt="CHOCOCHIPS" referrerPolicy="no-referrer" className="h-7 object-contain block" onError={(e) => e.currentTarget.style.display = 'none'} />
+                       <div className="border-b-[2px] border-black px-2.5 py-1.5 bg-gray-50 flex justify-between items-center gap-2 break-inside-avoid">
+                         <div className="flex items-center shrink-0">
+                           <img src="/logo.svg" alt="CHOCOCHIPS" referrerPolicy="no-referrer" className="h-6 object-contain block" onError={(e) => e.currentTarget.style.display = 'none'} />
                          </div>
-                         <div className="text-lg font-black tracking-wider uppercase leading-none text-black">
+                         <div className="text-[14px] font-black tracking-wide uppercase leading-tight text-black text-right truncate max-w-[48%]">
                            {order.jasa_kirim || 'PENGIRIMAN PAKET'}
                          </div>
                        </div>
@@ -7368,108 +7372,126 @@ _WMS Warehouse System_`;
                           <div className="flex-1 flex flex-col border-r-[2px] border-black min-w-0">
                             
                             {/* PENERIMA (Top, Gets Maximum Space) */}
-                            <div className="p-3 border-b-[2px] border-black flex-1">
-                              <div className="text-[11px] font-black uppercase text-gray-600 mb-1">Kepada / Penerima:</div>
-                              <div className="text-[18px] font-black uppercase mb-1 leading-tight text-black">{order.nama_tujuan || '-'}</div>
+                            <div className="p-2 border-b-[2px] border-black flex-1 min-w-0">
+                              <div className="text-[9.5px] font-black uppercase text-gray-600 mb-0.5">Kepada / Penerima:</div>
+                              <div className="text-[15px] font-black uppercase mb-0.5 leading-tight text-black break-words">{order.nama_tujuan || '-'}</div>
                               {order.no_telp_tujuan && (
-                                <div className="text-[14px] font-black font-mono text-black mb-1.5 leading-none">{order.no_telp_tujuan}</div>
+                                <div className="text-[12.5px] font-black font-mono text-black mb-1 leading-none">{order.no_telp_tujuan}</div>
                               )}
-                              <div className="text-[13px] font-bold leading-snug whitespace-pre-wrap text-black">{order.alamat_tujuan || '-'}</div>
+                              <div className="text-[11.5px] font-bold leading-snug whitespace-pre-wrap text-black break-words">{order.alamat_tujuan || '-'}</div>
                               {order.notes_paket && (
-                                <div className="mt-2 pt-1.5 border-t border-dashed border-gray-300">
-                                  <span className="text-[10px] font-black uppercase text-gray-500 mr-1">NOTE:</span>
-                                  <span className="text-[12px] font-bold text-black whitespace-pre-wrap">{order.notes_paket}</span>
+                                <div className="mt-1.5 pt-1 border-t border-dashed border-gray-300">
+                                  <span className="text-[9px] font-black uppercase text-gray-500 mr-1">NOTE:</span>
+                                  <span className="text-[10.5px] font-bold text-black whitespace-pre-wrap break-words leading-snug">{order.notes_paket}</span>
                                 </div>
                               )}
                             </div>
 
-                            {/* PENGIRIM (Bottom) */}
-                            <div className="p-2.5 flex items-center justify-between gap-2 shrink-0 bg-white">
-                              <div className="flex-1">
-                                <div className="text-[9px] font-black uppercase text-gray-600 mb-0.5">Dari / Pengirim:</div>
-                                <div className="text-[12px] font-black uppercase text-black leading-tight">{order.nama_pengirim || 'CHOCOCHIPS'}</div>
+                            {/* PENGIRIM (Bottom - 2 baris ringkas agar tidak menabrak garis QR) */}
+                            <div className="px-2 py-1.5 shrink-0 bg-white min-w-0">
+                              <div className="min-w-0">
+                                <div className="text-[8.5px] font-black uppercase text-gray-600 leading-none mb-0.5">Dari / Pengirim:</div>
+                                <div className="text-[11px] font-black uppercase text-black leading-tight break-words">{order.nama_pengirim || 'CHOCOCHIPS'}</div>
                               </div>
                               {(() => {
                                 const p = order.pic_store || order.alteration_repair_data?.pic_pemohon || order.submitted_by;
-                                return p ? (
-                                  <div className="px-2 border-l border-gray-300">
-                                    <div className="text-[9px] font-black uppercase text-gray-600 mb-0.5">PIC:</div>
-                                    <div className="text-[11px] font-bold text-gray-800 leading-tight">{p}</div>
+                                const hasPhone = Boolean(order.no_telp_store);
+                                if (!p && !hasPhone) return null;
+                                return (
+                                  <div className="mt-1 pt-1 border-t border-gray-200 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[9.5px] leading-tight min-w-0">
+                                    {p && (
+                                      <span className="text-gray-800 break-words min-w-0">
+                                        <strong className="font-black text-gray-600 uppercase">PIC:</strong> {p}
+                                      </span>
+                                    )}
+                                    {hasPhone && (
+                                      <span className="font-mono font-bold text-gray-800 whitespace-nowrap">
+                                        <strong className="font-sans font-black text-gray-600 uppercase">Telp:</strong> {order.no_telp_store}
+                                      </span>
+                                    )}
                                   </div>
-                                ) : null;
+                                );
                               })()}
-                              {order.no_telp_store && (
-                                <div className="text-right pl-2 border-l border-gray-300">
-                                  <div className="text-[9px] font-black uppercase text-gray-600 mb-0.5">No. Telp:</div>
-                                  <div className="text-[11px] font-bold font-mono text-gray-800 leading-tight">{order.no_telp_store}</div>
-                                </div>
-                              )}
                             </div>
                           </div>
                   
                           {/* QR Code and ID + Penanda Batch */}
-                          <div className="w-[110px] p-2 flex flex-col items-center justify-center shrink-0">
+                          <div className="w-[104px] p-1.5 flex flex-col items-center justify-center shrink-0">
                             {qrDataUrl && (
                               <img
                                 src={qrDataUrl}
                                 alt="QR Code"
-                                className="w-[75px] h-[75px] block object-contain mb-1.5"
+                                className="w-[68px] h-[68px] block object-contain mb-1"
                               />
                             )}
-                            <div className="text-[10px] font-black text-center break-all mb-0.5 text-black leading-tight">
+                            <div className="text-[9px] font-mono font-black text-center break-all text-black leading-tight">
                               ID: {order.no_pesanan || order.no_transaksi_customer || ''}
                             </div>
                             {(order.daily_seq_no || order.batch_id) && (
-                              <div className="mt-0.5 px-1 py-0.5 border border-black text-[8px] font-mono font-black text-center leading-tight break-all bg-gray-100 w-full">
-                                {order.daily_seq_no ? `#${order.daily_seq_no}` : ''}
-                                {order.daily_seq_no && order.batch_id ? ' · ' : ''}
-                                {order.batch_id || ''}
+                              <div className="mt-1 px-1 py-0.5 border border-black bg-gray-100 w-full flex flex-col items-center gap-0.5 text-center">
+                                {order.daily_seq_no && (
+                                  <span className="text-[9px] font-mono font-black leading-none">
+                                    #{order.daily_seq_no}
+                                  </span>
+                                )}
+                                {order.batch_id && (
+                                  <span className="text-[7.5px] font-mono font-bold leading-tight whitespace-nowrap">
+                                    {order.batch_id}
+                                  </span>
+                                )}
                               </div>
                             )}
                           </div>
                        </div>
                   
                        {/* 3. Warning Box */}
-                       <div className="border-b-[2px] border-black py-1.5 px-2 bg-gray-100 flex items-center justify-center text-center break-inside-avoid">
-                         <div className="text-[8.5px] font-black text-black tracking-wide uppercase leading-tight">
+                       <div className="border-b-[2px] border-black py-1 px-2 bg-gray-100 flex items-center justify-center text-center break-inside-avoid">
+                         <div className="text-[7.5px] font-black text-black tracking-wide uppercase leading-tight">
                            ⚠️ PERHATIAN: JANGAN DITERIMA JIKA KONDISI PAKET RUSAK ATAU SEGEL TERBUKA &bull; MOHON DOKUMENTASIKAN PENERIMAAN DAN UNBOXING PAKET UNTUK KLAIM KOMPLAIN PAKET YANG DITERIMA
                          </div>
                        </div>
                     </div>
                   
                     {/* BOTTOM DYNAMIC AREA: Table for Manual Shipment */}
-                    <div className="p-3 bg-white flex-1 flex flex-col">
-                      <div className="text-[12px] font-black uppercase text-gray-600 border-b border-black pb-1 mb-1.5">ISI PRODUK PESANAN</div>
-                      <div className="flex-1">
-                        <table className="w-full border-collapse text-[12px]">
+                    <div className="p-2 bg-white flex-1 flex flex-col min-h-0 overflow-hidden wms-a6-clip">
+                      <div className="text-[10.5px] font-black uppercase text-gray-700 border-b border-black pb-0.5 mb-1 flex justify-between items-center shrink-0">
+                        <span>ISI PRODUK PESANAN</span>
+                        <span className="font-mono text-[9.5px]">{itemRows.length} baris</span>
+                      </div>
+                      <div className="flex-1 min-h-0 overflow-hidden wms-a6-clip">
+                        <table className={`w-full border-collapse table-fixed ${compactLabelTable ? 'text-[9.5px]' : 'text-[10.5px]'}`}>
                           <thead>
                             <tr className="border-b border-dashed border-black">
-                              <th className="text-left py-1 w-[5%] font-bold">No.</th>
-                              <th className="text-left py-1 w-[50%] font-bold">Nama Produk</th>
-                              <th className="text-left py-1 w-[15%] font-bold">Size</th>
-                              <th className="text-left py-1 w-[20%] font-bold">SKU</th>
-                              <th className="text-center py-1 w-[10%] font-bold">Qty</th>
+                              <th className="text-left py-0.5 pr-1 w-[7%] font-bold">No.</th>
+                              <th className="text-left py-0.5 pr-1.5 w-[43%] font-bold">Nama Produk</th>
+                              <th className="text-left py-0.5 pr-1.5 w-[12%] font-bold">Size</th>
+                              <th className="text-left py-0.5 pr-1 w-[28%] font-bold">SKU</th>
+                              <th className="text-center py-0.5 w-[10%] font-bold">Qty</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {order.items && order.items.length > 0 ? (
-                              order.items.map((it, idx) => {
+                            {itemRows.length > 0 ? (
+                              itemRows.map((it, idx) => {
                                 const lookup = lookupProductBySku(it.sku, productCatalog, it.nama_produk, it.size);
                                 const cleanName = (lookup && lookup.found) ? lookup.nama_produk : (it.nama_produk || it.sku);
-                                const size = (lookup && lookup.found)
-                                  ? (lookup.size ? lookup.size : '-')
-                                  : (!isCorruptedColorCodeSize(it.sku, it.size) && it.size && it.size !== '-' && it.size.toLowerCase() !== 'default' ? it.size : '-');
+                                const rawSize = lookup && lookup.found
+                                  ? lookup.size
+                                  : (!isCorruptedColorCodeSize(it.sku, it.size) ? it.size : '');
+                                const cleanSizeStr = String(rawSize || '').trim();
+                                const size = cleanSizeStr && cleanSizeStr !== '-' && cleanSizeStr.toLowerCase() !== 'default'
+                                  ? cleanSizeStr
+                                  : '-';
                                 const isSold = it.item_status === 'sold_out' || it.item_status === 'cancelled';
                                 return (
                                   <tr key={idx} className={`border-b border-dashed border-black ${isSold ? 'opacity-50 line-through' : ''}`}>
-                                    <td className="py-1 align-top">{idx + 1}.</td>
-                                    <td className="py-1 align-top leading-snug line-clamp-2 pr-1">
+                                    <td className="py-0.5 pr-1 align-top">{idx + 1}.</td>
+                                    <td className="py-0.5 pr-1.5 align-top leading-tight break-words">
                                       {cleanName}
                                       {isSold && <span className="no-underline font-black text-red-600 ml-1">[SOLD OUT - DIBATALKAN]</span>}
                                     </td>
-                                    <td className="py-1 align-top">{size}</td>
-                                    <td className="py-1 align-top">{it.sku || ''}</td>
-                                    <td className="py-1 align-top text-center font-bold">{isSold ? '0' : (it.qty || 1)}</td>
+                                    <td className="py-0.5 pr-1.5 align-top break-words">{size}</td>
+                                    <td className="py-0.5 pr-1 align-top font-mono text-[9.5px] break-all leading-tight">{it.sku || ''}</td>
+                                    <td className="py-0.5 align-top text-center font-bold">{isSold ? '0' : (it.qty || 1)}</td>
                                   </tr>
                                 );
                               })
@@ -7480,9 +7502,9 @@ _WMS Warehouse System_`;
                                 </td>
                               </tr>
                             )}
-                            <tr>
+                            <tr className="border-t border-black">
                               <td colSpan={4} className="text-right py-1 pr-2 font-bold uppercase">Total Item</td>
-                              <td className="text-center py-1 font-bold text-[14px]">{totalQty}</td>
+                              <td className="text-center py-1 font-black text-[12.5px]">{totalQty}</td>
                             </tr>
                           </tbody>
                         </table>
@@ -7514,7 +7536,7 @@ _WMS Warehouse System_`;
                 return (
                   <div
                     key={order.no_pesanan || oIdx}
-                    className="page-break w-[100mm] h-[148mm] max-h-[148mm] box-border bg-white text-black p-2.5 flex flex-col justify-between overflow-hidden relative border-[2px] border-black"
+                    className="wms-a6-label-sheet wms-a6-label-frame page-break w-[100mm] h-[148mm] max-h-[148mm] box-border bg-white text-black p-2.5 flex flex-col justify-between overflow-hidden relative border-[2px] border-black"
                     style={{
                       pageBreakAfter: oIdx < printPayload.orders.length - 1 ? 'always' : 'auto',
                       breakAfter: oIdx < printPayload.orders.length - 1 ? 'page' : 'auto',

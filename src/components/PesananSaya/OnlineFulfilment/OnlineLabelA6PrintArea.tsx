@@ -140,7 +140,7 @@ export const OnlineLabelA6PrintArea: React.FC<OnlineLabelA6PrintAreaProps> = ({
           return (
             <div
               key={order.id || oIdx}
-              className="page-break w-full h-[148mm] max-h-[148mm] box-border bg-white relative flex flex-col justify-between overflow-hidden"
+              className="wms-a6-label-sheet page-break w-full h-[148mm] max-h-[148mm] box-border bg-white relative flex flex-col justify-between overflow-hidden"
               style={{
                 pageBreakAfter: oIdx < orders.length - 1 ? 'always' : 'auto',
                 breakAfter: oIdx < orders.length - 1 ? 'page' : 'auto',
@@ -148,7 +148,7 @@ export const OnlineLabelA6PrintArea: React.FC<OnlineLabelA6PrintAreaProps> = ({
                 breakInside: 'avoid',
               }}
             >
-              <div className="w-full h-full border-[2px] border-black flex flex-col bg-white box-border text-black overflow-hidden">
+              <div className="wms-a6-label-frame w-full h-full border-[2px] border-black flex flex-col bg-white box-border text-black overflow-hidden">
                 {/* ZONE 1 & 2 & 3: TOP FIXED AREA */}
                 <div className="flex flex-col shrink-0">
                   {/* Zone 1: Top Brand, #Urut, Marketplace Badge & Courier */}

@@ -4,6 +4,12 @@
 
 ---
 
+## v4.19.7 — 28 Desember 2026
+- **Perbaikan Layout Cetak Label Thermal A6 (`100mm × 150mm`) (`src/index.css`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineLabelA6PrintArea.tsx`, `.agents/skills/wms-print-receipt-documents/SKILL.md`)**:
+  - **Kunci Bingkai & Tinggi 1 Halaman (`wms-a6-label-sheet`, `wms-a6-label-frame`, `wms-a6-clip`)**: Mengatasi bug label meluber jadi 2 halaman & bingkai luar hitam hilang akibat reset `.overflow-hidden, [class*="overflow-"]` di `@media print` (`src/index.css` & inline style `ManualShipmentTab`). Menambahkan `#root > div { display: block !important; width: 100% !important; }` untuk menghilangkan margin putih kosong di sisi kanan cetak.
+  - **Anti-Tabrakan Pengirim, Badge Batch & Tabel Produk (`ManualShipmentTab`)**: Mengubah blok `Dari / Pengirim` menjadi 2 baris ringkas (`PIC` & `Telp` di bawah nama pengirim) agar tidak menabrak garis vertikal QR; menumpuk `#daily_seq_no` dan `batch_id` 2 baris dengan `whitespace-nowrap` agar `MS-...-JNE` tidak terpotong `J / NE`; serta merapikan tabel produk dengan `table-fixed`, padding kolom eksplisit, font adaptif, `font-mono` SKU, dan normalisasi size `Default` → `-`.
+  - Memasang proteksi class `.wms-a6-label-sheet` & `.wms-a6-label-frame` yang sama pada `OnlineLabelA6PrintArea.tsx` dan mode SPK thermal `100x150`.
+
 ## v4.19.6 — 28 Desember 2026
 - **Manual Shipment: Sold Out Semua Tetap di `Sedang Diproses` (Batal Hanya via Konfirmasi Eksplisit) + Tombol `Pulihkan Pesanan Batal` Admin (`src/services/gasManualShipment.ts`, `src/services/orderChatNotificationService.ts`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/OrderActionSheet.tsx`, `src/data/initialStoreFaq.ts`, `docs/memory/WMS_FEATURE_REGISTRY.md`)**:
   - **Hapus Auto-Cancel Saat Semua Item Sold Out**: `markItemSoldAndProcess` kini tidak pernah otomatis mengubah status ke `batal` ketika `readyItems.length === 0` pada `partial_fulfill` maupun `mark_only`; status pesanan tetap di `diproses` (`Sedang Diproses`) menunggu konfirmasi Store (ganti produk, alih stok cabang, atau pengajuan batal), serta tetap menyinkronkan tugas `picking_list` yang masih `PENDING` (`isEdit: true`).

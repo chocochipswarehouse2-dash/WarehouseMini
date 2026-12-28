@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.19.6",
-  "versionCode": 41906,
+  "version": "v4.19.7",
+  "versionCode": 41907,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41906-1341",
-  "releaseTitle": "WMS v4.19.6 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v41907-1405",
+  "releaseTitle": "WMS v4.19.7 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Manual Shipment: pesanan Sold Out semua tetap di Sedang Diproses (batal hanya via konfirmasi eksplisit) + tombol Pulihkan Pesanan Batal untuk Admin"
+    "Perbaikan layout cetak Label Thermal A6 (100x150mm): kunci tinggi 1 halaman & bingkai luar, cegah tabrakan No. Telp Pengirim & kolom tabel produk, serta hilangkan margin kanan kosong"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.19.6",
+    "versionCode": 41906,
+    "buildDate": "28 Desember 2026",
+    "buildHash": "wms-261228-v41906-1341",
+    "releaseTitle": "WMS v4.19.6 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Manual Shipment: pesanan Sold Out semua tetap di Sedang Diproses (batal hanya via konfirmasi eksplisit) + tombol Pulihkan Pesanan Batal untuk Admin"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.19.5",
     "versionCode": 41905,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.18.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Minimalis bar atas (hapus 4/4 & ikon Panel Samping), tombol cepat Gelap/Terang, animasi seasonal otomatis/manual, drop-shadow halus & kalibrasi white balance Warm Neutral Paper mode terang"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.17.0",
-    "versionCode": 41700,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41700-1547",
-    "releaseTitle": "WMS v4.17.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Analisa & Balancing Dual-Warehouse (WH 1 Online + WH 2 Buffer), Prioritas Supply WH 2, Tarik Slow/Dead ke WH 2 & Integrasi Daftar Produk Dispatched (OTW)"
     ],
     "minSupportedVersion": "v2.0.0"
   }
