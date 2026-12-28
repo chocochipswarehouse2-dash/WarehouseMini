@@ -4,6 +4,11 @@
 
 ---
 
+## v4.19.5 — 28 Desember 2026
+- **Sinkronkan TTL Reservasi WA Picking (`24 Jam`) dengan Tabel Inventory (`src/services/pickingZoneAndAuditService.ts`, `.agents/skills/wms-picking-completion-sync-guardrails/SKILL.md`)**:
+  - Menyelaraskan jendela waktu `fetchActivePickingReservationsForSkus` dari hardcode **`14 hari`** menjadi **`rackConfig.reservationTtlHours`** (default **`24 jam`**, identik dengan `stockReservationService.ts`). Sebelumnya 3 batch `Refill Store` kadaluarsa (>46 jam lalu: `PICK-261226-MSC0`, `PICK-261226-E7IN`, `PICK-261226-644C`) masih ikut memotong stok bebas di WA Picking sehingga SKU yang masih tersedia (contoh: `DF26JBH04NVA` `G008 Fisik=14, Dipesan=2, Tersedia=12`) salah ditandai `⚠️ TIDAK ADA DI RAK — Terpakai batch lain`.
+  - Menambahkan filter status `SELESAI`/`KOSONG`/`BATAL`, normalisasi kode rak via `normalizeLokasi` (mengecualikan area `Staging`), kunci cache `ttl=${ttlHours}`, serta `invalidateActivePickingReservationsCache` yang otomatis dipicu oleh event `wms_picking_list_updated`.
+
 ## v4.19.4 — 28 Desember 2026
 - **Tampilkan Blok Komparasi DealPOS Minus di Tabel Inventory (`src/components/inventory/inventoryModel.ts`, `src/components/inventory/InventoryList.tsx`, `src/components/InventoryView.tsx`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`)**:
   - Memperbaiki `composeAreaRows` (bagian stok fisik & katalog 0 fisik) agar memancarkan baris blok komparasi untuk **semua nilai `groupDps[gi] !== 0`** (sebelumnya `> 0`, sehingga nilai minus seperti `BF26KTN47PID` `MAP = -2` hilang padahal `QC = 3` tampil) serta mengubah `fallback` legacy `(dpTotal || 0) !== 0`.

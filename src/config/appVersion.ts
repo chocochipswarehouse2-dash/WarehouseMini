@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.19.4",
-  "versionCode": 41904,
+  "version": "v4.19.5",
+  "versionCode": 41905,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41904-1248",
-  "releaseTitle": "WMS v4.19.4 — Tampilkan Blok DealPOS Minus di Tabel Inventory",
+  "buildHash": "wms-261228-v41905-1329",
+  "releaseTitle": "WMS v4.19.5 — Sinkronkan TTL Reservasi WA Picking (24 Jam) dengan Inventory",
   "releaseNotes": [
-    "Perbaikan composeAreaRows & filter DP_ONLY agar blok komparasi DealPOS bernilai minus (mis. MAP -2 / WH -1 / QC -1) tetap tampil di tabel Inventory dan tidak saling meniadakan saat penjumlahan nol",
-    "Penandaan visual angka DP minus di Desktop, Mobile Tabel, & Kartu Inventory"
+    "Menyelaraskan jendela reservasi fetchActivePickingReservationsForSkus dari hardcode 14 hari ke rackConfig.reservationTtlHours (default 24 jam) agar sinkron 100% dengan Dipesan/Tersedia Inventory dan mencegah batch lama (>24 jam) membuat WA Picking salah menandai TIDAK ADA DI RAK",
+    "Menambahkan normalisasi lokasi rak, filter status BATAL/SELESAI/KOSONG, serta auto-invalidate cache reservasi saat kunci dilepas"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.19.4",
+    "versionCode": 41904,
+    "buildDate": "28 Desember 2026",
+    "buildHash": "wms-261228-v41904-1248",
+    "releaseTitle": "WMS v4.19.4 — Tampilkan Blok DealPOS Minus di Tabel Inventory",
+    "releaseNotes": [
+      "Perbaikan composeAreaRows & filter DP_ONLY agar blok komparasi DealPOS bernilai minus (mis. MAP -2 / WH -1 / QC -1) tetap tampil di tabel Inventory dan tidak saling meniadakan saat penjumlahan nol",
+      "Penandaan visual angka DP minus di Desktop, Mobile Tabel, & Kartu Inventory"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.19.3",
     "versionCode": 41903,
@@ -102,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.16.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Mode Layar Penuh SOP & Alur Kerja, SOP Step-by-Step QC Fashion Wanita (SOP-QC-01), Galeri Aset & Animasi Fashion/Kerusakan/Bahan, serta Antrean Pending Plan Role Akses Multi-Gedung & Peminjaman KPI HR"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.15.0",
-    "versionCode": 41500,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41500-1530",
-    "releaseTitle": "WMS v4.15.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Pergerakan Tren Pesanan kini mendukung tampilan Gabungan Semua Platform, Pisah Garis Per Platform, dan filter 1-klik per kanal (Shopee, TikTok, Manual, Website, dll.) lengkap dengan MA 7 hari & YoY tanpa tambahan egress."
     ],
     "minSupportedVersion": "v2.0.0"
   }

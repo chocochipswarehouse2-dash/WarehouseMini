@@ -7,6 +7,7 @@ import {
   createPickingSuratJalanSupabase,
   reopenRemainingPickingSJSupabase,
   isNoRackLocationToken,
+  normalizeLokasi,
   getSystemDocs,
   saveSystemDoc,
 } from './supabase';
@@ -220,15 +221,26 @@ const activeReservationsCache = new Map<
 >();
 const inflightActiveReservationsMap = new Map<string, Promise<Map<string, ActiveSkuReservation>>>();
 
+export function invalidateActivePickingReservationsCache(): void {
+  activeReservationsCache.clear();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('wms_picking_list_updated', () => {
+    activeReservationsCache.clear();
+  });
+}
+
 /**
- * Menarik antrean picking_list aktif (non-SELESAI, jendela operasional 14 hari terakhir)
+ * Menarik antrean picking_list aktif (non-SELESAI) mengikuti `rackConfig.reservationTtlHours`
+ * (default 24 jam, sinkron 100% dengan Dipesan/Tersedia di Inventory & stockReservationService.ts)
  * lintas SEMUA channel (Shopee, TikTok, Website, WooCommerce, Manual Shipment, IG Live, Retur, Distribusi)
  * khusus untuk daftar SKU target (on-demand, hemat egress + in-flight dedup + 15s cache).
  */
 export async function fetchActivePickingReservationsForSkus(
   skus: string[],
   excludeNoSjs: string[] = [],
-  options?: { forceRefresh?: boolean }
+  options?: { forceRefresh?: boolean; ttlHoursOverride?: number }
 ): Promise<Map<string, ActiveSkuReservation>> {
   const cleanSkus = Array.from(
     new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))
@@ -238,7 +250,12 @@ export async function fetchActivePickingReservationsForSkus(
   const cleanExcludes = Array.from(
     new Set(excludeNoSjs.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))
   ).sort();
-  const cacheKey = `${cleanSkus.join(',')}||${cleanExcludes.join(',')}`;
+  const cfg = loadLocalRackCapacityConfig();
+  const ttlHours = Math.max(
+    1,
+    Math.min(168, Number(options?.ttlHoursOverride ?? cfg.reservationTtlHours) || 24)
+  );
+  const cacheKey = `${cleanSkus.join(',')}||${cleanExcludes.join(',')}||ttl=${ttlHours}`;
   const forceRefresh = Boolean(options?.forceRefresh);
   const now = Date.now();
 
@@ -256,7 +273,7 @@ export async function fetchActivePickingReservationsForSkus(
   const run = (async (): Promise<Map<string, ActiveSkuReservation>> => {
     const result = new Map<string, ActiveSkuReservation>();
     const excludeSet = new Set(cleanExcludes);
-    const cutoffMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const cutoffMs = Date.now() - ttlHours * 60 * 60 * 1000;
     const cutoffIso = new Date(cutoffMs).toISOString();
 
     const CHUNK_SIZE = 50;
@@ -299,7 +316,8 @@ export async function fetchActivePickingReservationsForSkus(
         const noSj = String(r.no_sj || '').trim().toUpperCase();
         if (!sku || !noSj) continue;
         if (excludeSet.has(noSj) || excludeSet.has(getParentBatchSjCode(noSj))) continue;
-        if (String(r.status || '').toUpperCase() === 'KOSONG') continue;
+        const st = String(r.status || 'PENDING').trim().toUpperCase();
+        if (st === 'SELESAI' || st === 'KOSONG' || st === 'BATAL') continue;
 
         if (r.created_at) {
           const ts = new Date(r.created_at).getTime();
@@ -323,9 +341,11 @@ export async function fetchActivePickingReservationsForSkus(
 
         entry.totalReserved += remaining;
         const rawLok = String(r.lokasi || '').trim().toUpperCase();
-        // Jika lokasi berupa 1 token rak valid (bukan koma/kosong), reservasi langsung ke rak itu
-        if (rawLok && !rawLok.includes(',') && !isKosongOrEmptyLocation(rawLok)) {
-          entry.reservedByLoc.set(rawLok, (entry.reservedByLoc.get(rawLok) || 0) + remaining);
+        const normLok = rawLok && !rawLok.includes(',') ? normalizeLokasi(rawLok) || rawLok : rawLok;
+        const lokArea = normLok ? getAreaFromLokasi(normLok) : 'Anomali';
+        // Jika lokasi berupa 1 token rak valid (bukan koma/kosong/staging), reservasi langsung ke rak itu
+        if (normLok && !normLok.includes(',') && !isKosongOrEmptyLocation(normLok) && lokArea !== 'Staging') {
+          entry.reservedByLoc.set(normLok, (entry.reservedByLoc.get(normLok) || 0) + remaining);
         } else {
           entry.unscopedReserved += remaining;
         }
@@ -337,8 +357,8 @@ export async function fetchActivePickingReservationsForSkus(
           entry.holdingBatches.push({
             no_sj: noSj,
             qty: remaining,
-            lokasi: rawLok || '-',
-            status: String(r.status || 'PENDING').toUpperCase(),
+            lokasi: normLok || rawLok || '-',
+            status: st,
             created_at: r.created_at,
           });
         }
