@@ -1,12 +1,11 @@
 {
-  "version": "v4.19.5",
-  "versionCode": 41905,
+  "version": "v4.19.6",
+  "versionCode": 41906,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41905-1329",
-  "releaseTitle": "WMS v4.19.5 — Sinkronkan TTL Reservasi WA Picking (24 Jam) dengan Inventory",
+  "buildHash": "wms-261228-v41906-1341",
+  "releaseTitle": "WMS v4.19.6 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Menyelaraskan jendela reservasi fetchActivePickingReservationsForSkus dari hardcode 14 hari ke rackConfig.reservationTtlHours (default 24 jam) agar sinkron 100% dengan Dipesan/Tersedia Inventory dan mencegah batch lama (>24 jam) membuat WA Picking salah menandai TIDAK ADA DI RAK",
-    "Menambahkan normalisasi lokasi rak, filter status BATAL/SELESAI/KOSONG, serta auto-invalidate cache reservasi saat kunci dilepas"
+    "Manual Shipment: pesanan Sold Out semua tetap di Sedang Diproses (batal hanya via konfirmasi eksplisit) + tombol Pulihkan Pesanan Batal untuk Admin"
   ],
   "minSupportedVersion": "v2.0.0"
 }

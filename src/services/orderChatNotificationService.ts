@@ -788,11 +788,14 @@ export async function notifyOrderSoldOutToChat(
     let resolutionText = '';
     if (resolution === 'cancel_order') {
       resolutionText = '*Tindakan Gudang:* Seluruh pesanan dibatalkan.';
-    } else if (resolution === 'partial_fulfill') {
+    } else if (resolution === 'partial_fulfill' && remainingReadyCount > 0) {
       resolutionText = `*Tindakan Gudang:* Lanjut kirim sebagian untuk ${remainingReadyCount} produk lainnya yang tersedia.`;
+    } else if (remainingReadyCount === 0) {
+      resolutionText =
+        '*Tindakan Gudang:* Seluruh item pada pesanan ini berstatus Sold Out. Pesanan tetap di *Sedang Diproses* menunggu konfirmasi Store (ganti produk, alih stok, atau pengajuan batal — silakan balas di chat ini).';
     } else {
       resolutionText =
-        '*Tindakan Gudang:* Menunggu konfirmasi Store (lanjut kirim sebagian atau ganti produk — silakan balas di chat ini).';
+        '*Tindakan Gudang:* Menunggu konfirmasi Store (lanjut kirim sebagian, ganti produk, atau pengajuan batal — silakan balas di chat ini).';
     }
 
     const sizeSuffix = formatCleanSizeSuffix(item.size);

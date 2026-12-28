@@ -54,16 +54,17 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
     answer_admin: 'Di tabel dan kartu Rekap Pesanan, aksi per-item disesuaikan otomatis berdasarkan sumber fulfillment: (1) Untuk item "Fulfillment Marketplace / Gudang", tersedia tombol merah "Tandai Sold" apabila stok fisik di gudang kosong/reject (dengan opsi Partial Fulfillment atau Batalkan Pesanan + notifikasi otomatis ke Grup Live Chat WMS Store). (2) Untuk item "Fulfillment dari Store" (misal Gading Serpong, Central Park, dll), tersedia tombol biru "Tandai Terima" untuk memverifikasi bahwa fisik barang dari toko cabang telah tiba di Gudang Pusat (sekaligus mengirim update otomatis ke Grup Live Chat Store terkait). Sekalipun Admin belum sempat mengklik "Tandai Terima", begitu pesanan diinput nomor resi / berstatus "Dikirim", sistem otomatis menandai item Store tersebut menjadi "Sudah Terima".',
     action_steps_admin: [
       { step: 1, title: 'Fulfill Marketplace: Klik [Tandai Sold] Jika Kosong', desc: 'Untuk produk yang diambil dari alokasi Marketplace/Gudang, klik tombol "Tandai Sold" jika stok fisik di rak gudang kosong.' },
-      { step: 2, title: 'Pilih Resolusi Partial / Batal', desc: 'Pilih "Kirim Sebagian (Partial Fulfillment)" atau "Batalkan Seluruh Pesanan", lalu centang kirim notifikasi ke Grup Live Chat WMS Store.' },
+      { step: 2, title: 'Pilih Tindakan Lanjutan (Default Aman: Tetap Diproses)', desc: 'Default selalu "Tandai Sold · Tetap di Sedang Diproses" agar meski semua item Sold Out, pesanan TIDAK otomatis batal (tetap menunggu konfirmasi ganti produk atau pengajuan batal dari Store). Pilih "Kirim Sebagian" bila masih ada item ready lainnya, atau "Batalkan Seluruh Pesanan" hanya setelah ada konfirmasi batal.' },
       { step: 3, title: 'Fulfill Store: Klik [Tandai Terima] Saat Barang Tiba', desc: 'Untuk produk yang dikirim dari Store cabang, klik tombol biru "Tandai Terima" saat barang tiba di gudang agar berubah menjadi badge hijau "Sudah Terima" dan ternotifikasi di Live Chat WMS.' },
       { step: 4, title: 'Otomatis "Sudah Terima" Saat Pesanan Terkirim', desc: 'Apabila Admin menginput No. Resi / menyelesaikan pengiriman sebelum sempat mengklik Tandai Terima, sistem otomatis mengubah status item Store menjadi "Sudah Terima".' }
     ],
     button_badges_admin: [
       { label: 'Tandai Sold (Marketplace)', color: 'rose', icon: 'AlertTriangle' },
+      { label: 'Pulihkan Pesanan Batal', color: 'indigo', icon: 'RotateCcw' },
       { label: 'Tandai Terima (Store)', color: 'blue', icon: 'CheckCircle2' },
       { label: 'Sudah Terima', color: 'emerald', icon: 'CheckCircle2' }
     ],
-    admin_notes: 'ℹ️ Jika item Marketplace yang ditandai Sold Out ditemukan kembali, Admin dapat mengklik "Pulihkan". Untuk item Store yang belum terkirim, klik badge "Sudah Terima" jika ingin membatalkan status terima.',
+    admin_notes: 'ℹ️ Menandai 1 atau semua item Sold Out tidak otomatis membatalkan pesanan — pesanan berlabel "Semua Sold" tetap di tab Sedang Diproses hingga ada konfirmasi ganti produk atau pembatalan eksplisit. Jika item ditemukan kembali, klik "Pulihkan" di sebelah label Sold Out. Jika pesanan terlanjur dibatalkan, Admin dapat mengembalikannya ke Sedang Diproses lewat tombol "Pulihkan Pesanan" di tab Batal.',
 
     // PERSPEKTIF TIM STORE / OUTLET
     answer_store: 'Staf Store tidak memiliki tombol eksekusi "Tandai Sold" maupun "Tandai Terima" (wewenang Admin Gudang), namun Store dapat memantau langsung badge status penerimaan barang toko di Gudang ("Belum Terima WH" ➔ "Sudah Terima"). Jika fisik pakaian di rak toko Anda ternyata kosong/cacat saat hendak dikirim ke gudang, segera laporkan ke Admin Gudang via Pusat Bantuan.',

@@ -15,19 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.19.5",
-  "versionCode": 41905,
+  "version": "v4.19.6",
+  "versionCode": 41906,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41905-1329",
-  "releaseTitle": "WMS v4.19.5 — Sinkronkan TTL Reservasi WA Picking (24 Jam) dengan Inventory",
+  "buildHash": "wms-261228-v41906-1341",
+  "releaseTitle": "WMS v4.19.6 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Menyelaraskan jendela reservasi fetchActivePickingReservationsForSkus dari hardcode 14 hari ke rackConfig.reservationTtlHours (default 24 jam) agar sinkron 100% dengan Dipesan/Tersedia Inventory dan mencegah batch lama (>24 jam) membuat WA Picking salah menandai TIDAK ADA DI RAK",
-    "Menambahkan normalisasi lokasi rak, filter status BATAL/SELESAI/KOSONG, serta auto-invalidate cache reservasi saat kunci dilepas"
+    "Manual Shipment: pesanan Sold Out semua tetap di Sedang Diproses (batal hanya via konfirmasi eksplisit) + tombol Pulihkan Pesanan Batal untuk Admin"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.19.5",
+    "versionCode": 41905,
+    "buildDate": "28 Desember 2026",
+    "buildHash": "wms-261228-v41905-1329",
+    "releaseTitle": "WMS v4.19.5 — Sinkronkan TTL Reservasi WA Picking (24 Jam) dengan Inventory",
+    "releaseNotes": [
+      "Menyelaraskan jendela reservasi fetchActivePickingReservationsForSkus dari hardcode 14 hari ke rackConfig.reservationTtlHours (default 24 jam) agar sinkron 100% dengan Dipesan/Tersedia Inventory dan mencegah batch lama (>24 jam) membuat WA Picking salah menandai TIDAK ADA DI RAK",
+      "Menambahkan normalisasi lokasi rak, filter status BATAL/SELESAI/KOSONG, serta auto-invalidate cache reservasi saat kunci dilepas"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.19.4",
     "versionCode": 41904,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.17.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Analisa & Balancing Dual-Warehouse (WH 1 Online + WH 2 Buffer), Prioritas Supply WH 2, Tarik Slow/Dead ke WH 2 & Integrasi Daftar Produk Dispatched (OTW)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.16.0",
-    "versionCode": 41600,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41600-1531",
-    "releaseTitle": "WMS v4.16.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Mode Layar Penuh SOP & Alur Kerja, SOP Step-by-Step QC Fashion Wanita (SOP-QC-01), Galeri Aset & Animasi Fashion/Kerusakan/Bahan, serta Antrean Pending Plan Role Akses Multi-Gedung & Peminjaman KPI HR"
     ],
     "minSupportedVersion": "v2.0.0"
   }

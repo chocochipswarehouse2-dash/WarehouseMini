@@ -2628,7 +2628,9 @@ export async function markItemSoldAndProcess(
         affected_item_name: targetItem.nama_produk
       });
     } else if (resolution === 'partial_fulfill') {
-      // Tandai item ini dibatalkan/sold_out dan lanjutkan pengiriman sisa item
+      // Tandai item ini sold_out dan lanjutkan pengiriman sisa item.
+      // INVARIANT: Pesanan TIDAK boleh otomatis diubah ke 'batal' meski seluruh item sold_out.
+      // Status tetap di 'diproses' menunggu konfirmasi Store (ganti produk / alih stok / pengajuan batal).
       newItems = newItems.map(it => {
         if (it.id === itemId) {
           return {
@@ -2642,10 +2644,9 @@ export async function markItemSoldAndProcess(
         return it;
       });
 
-      // Cek apakah masih ada item ready
       const readyItems = newItems.filter(it => it.item_status !== 'sold_out' && it.item_status !== 'cancelled');
-      if (readyItems.length === 0) {
-        updatedStatus = 'batal';
+      if (order.status !== 'dikirim' && order.status !== 'selesai' && order.status !== 'batal') {
+        updatedStatus = 'diproses';
       }
 
       logs.unshift({
@@ -2653,12 +2654,15 @@ export async function markItemSoldAndProcess(
         timestamp: now,
         actor,
         action: 'partial_fulfill',
-        note: `Item [${targetItem.sku}] ${targetItem.nama_produk} ditandai SOLD OUT & dikeluarkan dari paket. Alasan: ${note}. Melanjutkan sisa ${readyItems.length} produk ready.`,
+        note:
+          readyItems.length === 0
+            ? `Item [${targetItem.sku}] ${targetItem.nama_produk} ditandai SOLD OUT. Seluruh item kosong; pesanan tetap di Sedang Diproses menunggu konfirmasi Store. Alasan: ${note}`
+            : `Item [${targetItem.sku}] ${targetItem.nama_produk} ditandai SOLD OUT & dikeluarkan dari paket. Alasan: ${note}. Melanjutkan sisa ${readyItems.length} produk ready.`,
         affected_sku: targetItem.sku,
         affected_item_name: targetItem.nama_produk
       });
     } else {
-      // Hanya menandai item sold_out tanpa langsung mengubah status order (misal menunggu konfirmasi store)
+      // Hanya menandai item sold_out tanpa membatalkan pesanan (tetap di Sedang Diproses menunggu konfirmasi Store)
       newItems = newItems.map(it => {
         if (it.id === itemId) {
           return {
@@ -2672,12 +2676,20 @@ export async function markItemSoldAndProcess(
         return it;
       });
 
+      const readyItems = newItems.filter(it => it.item_status !== 'sold_out' && it.item_status !== 'cancelled');
+      if (order.status !== 'dikirim' && order.status !== 'selesai' && order.status !== 'batal') {
+        updatedStatus = 'diproses';
+      }
+
       logs.unshift({
         id: 'log-' + Date.now(),
         timestamp: now,
         actor,
         action: 'marked_sold',
-        note: `Item [${targetItem.sku}] ${targetItem.nama_produk} ditandai SOLD OUT di DealPOS Marketplace. Menunggu konfirmasi Store. Catatan: ${note}`,
+        note:
+          readyItems.length === 0
+            ? `Item [${targetItem.sku}] ${targetItem.nama_produk} ditandai SOLD OUT di DealPOS Marketplace. Seluruh item kosong; pesanan tetap di Sedang Diproses menunggu konfirmasi Store. Catatan: ${note}`
+            : `Item [${targetItem.sku}] ${targetItem.nama_produk} ditandai SOLD OUT di DealPOS Marketplace. Menunggu konfirmasi Store. Catatan: ${note}`,
         affected_sku: targetItem.sku,
         affected_item_name: targetItem.nama_produk
       });
@@ -2692,9 +2704,7 @@ export async function markItemSoldAndProcess(
 
     const res = await editManualShipment(updatedOrder);
     if (res.success) {
-      if (resolution === 'cancel_order' || resolution === 'partial_fulfill') {
-        void syncAutoPickingTaskForManualOrder(updatedOrder, { isEdit: true }).catch(() => {});
-      }
+      void syncAutoPickingTaskForManualOrder(updatedOrder, { isEdit: true }).catch(() => {});
       return { success: true, message: 'Status item dan histori berhasil diperbarui', updatedOrder };
     }
     return { success: false, message: res.message || 'Gagal menyimpan perubahan' };
@@ -2758,6 +2768,67 @@ export async function restoreSoldItem(
     return { success: res.success, message: res.message, updatedOrder };
   } catch (err: any) {
     return { success: false, message: err.message || 'Gagal memulihkan status item' };
+  }
+}
+
+/**
+ * Memulihkan pesanan Manual Shipment yang berstatus 'batal' kembali ke tab 'Sedang Diproses' ('diproses').
+ * - Item dengan status 'cancelled' dikembalikan ke 'ready'.
+ * - Item dengan status 'sold_out' tetap dipertahankan sebagai 'sold_out' agar catatan stok kosong tidak hilang
+ *   (Admin tetap dapat memulihkan per item bila stok sudah kembali tersedia).
+ */
+export async function restoreCancelledOrder(
+  orderId: string,
+  actor: string
+): Promise<{ success: boolean; message: string; updatedOrder?: ManualShipmentOrder }> {
+  try {
+    const order = await fetchManualShipmentByOrderId(orderId);
+    if (!order) return { success: false, message: 'Pesanan tidak ditemukan' };
+    if (order.status !== 'batal') {
+      return { success: false, message: 'Pesanan ini tidak berstatus Batal' };
+    }
+
+    const now = new Date().toISOString();
+    const existingLogs: ManualShipmentHistoryLog[] = Array.isArray(order.history_logs)
+      ? [...order.history_logs]
+      : [];
+
+    const newItems = (order.items || []).map((it) => {
+      if (it.item_status === 'cancelled') {
+        return {
+          ...it,
+          item_status: 'ready' as const,
+        };
+      }
+      return it;
+    });
+
+    const soldOutCount = newItems.filter((it) => it.item_status === 'sold_out').length;
+    existingLogs.unshift({
+      id: 'log-' + Date.now(),
+      timestamp: now,
+      actor,
+      action: 'edited',
+      note:
+        soldOutCount > 0
+          ? `Pesanan dipulihkan dari BATAL ke Sedang Diproses oleh ${actor}. ${soldOutCount} item masih berstatus Sold Out menunggu tindak lanjut.`
+          : `Pesanan dipulihkan dari BATAL ke Sedang Diproses oleh ${actor}.`,
+    });
+
+    const updatedOrder: ManualShipmentOrder = {
+      ...order,
+      items: newItems,
+      status: 'diproses',
+      history_logs: existingLogs,
+    };
+
+    const res = await editManualShipment(updatedOrder);
+    if (res.success) {
+      void syncAutoPickingTaskForManualOrder(updatedOrder, { isEdit: true }).catch(() => {});
+    }
+    return { success: res.success, message: res.message, updatedOrder };
+  } catch (err: any) {
+    return { success: false, message: err.message || 'Gagal memulihkan pesanan batal' };
   }
 }
 

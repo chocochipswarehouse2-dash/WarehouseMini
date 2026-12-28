@@ -15,6 +15,7 @@ import {
   Package,
   PackageCheck,
   Printer,
+  RotateCcw,
   Scissors,
   Store,
   Truck,
@@ -146,6 +147,7 @@ export interface RekapOrderViewsProps {
   onToggleStoreItemReceived: (o: ManualShipmentOrder, it: ManualShipmentItem, idx: number, received: boolean) => void;
   onMarkItemSold: (o: ManualShipmentOrder, it: ManualShipmentItem) => void;
   onRestoreSoldItem: (o: ManualShipmentOrder, it: ManualShipmentItem) => void;
+  onRestoreCancelledOrder?: (o: ManualShipmentOrder) => void;
   onPreviewPhoto?: (url: string, photos?: string[]) => void;
 }
 
@@ -218,6 +220,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   onToggleStoreItemReceived,
   onMarkItemSold,
   onRestoreSoldItem,
+  onRestoreCancelledOrder,
   onPreviewPhoto,
 }) => {
   const [expandedOrderKeys, setExpandedOrderKeys] = useState<Set<string>>(new Set());
@@ -339,14 +342,53 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
     return { mktItems, sjList, missingCount };
   };
 
+  const isOrderAllItemsSoldOut = (order: ManualShipmentOrder): boolean => {
+    const items = order.items || [];
+    return (
+      order.status !== 'batal' &&
+      !isOrderSelesai(order) &&
+      items.length > 0 &&
+      items.some((it) => it.item_status === 'sold_out') &&
+      items.every((it) => it.item_status === 'sold_out' || it.item_status === 'cancelled')
+    );
+  };
+
   // Single clear contextual primary CTA per order
   const getPrimaryAction = (order: ManualShipmentOrder): PrimaryActionMeta => {
     const orderKey = getOrderKey(order);
     const isSendingReminder = sendingReminderOrderKey === orderKey;
     const hasPendingStore = Boolean(hasPendingStoreFulfillment?.(order));
     const sentToWh = isOrderSentToWarehouse(order);
+    const allSoldOut = isOrderAllItemsSoldOut(order);
 
-    if (order.status !== 'batal') {
+    if (order.status === 'batal') {
+      if (!isStoreUser && userIsAdmin && onRestoreCancelledOrder) {
+        return {
+          label: 'Pulihkan Pesanan',
+          shortLabel: 'Pulihkan',
+          icon: <RotateCcw className="w-3.5 h-3.5 shrink-0" />,
+          variant: 'secondary',
+          onClick: () => onRestoreCancelledOrder(order),
+        };
+      }
+      return {
+        label: 'Lihat Detail',
+        shortLabel: 'Detail',
+        icon: <Eye className="w-3.5 h-3.5 shrink-0" />,
+        variant: 'secondary',
+        onClick: () => onOpenDetail(order),
+      };
+    }
+
+    if (!isStoreUser && allSoldOut) {
+      return {
+        label: 'Lihat Detail',
+        shortLabel: 'Detail',
+        icon: <Eye className="w-3.5 h-3.5 shrink-0" />,
+        variant: 'secondary',
+        onClick: () => onOpenDetail(order),
+      };
+    }
       // STRICT ROLE: "Kirim ke Gudang" HANYA untuk Store (bukan Admin)
       if (isStoreUser && isOrderEligibleKirimKeGudang(order) && !sentToWh) {
         return {
@@ -460,7 +502,6 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
           onClick: () => onPrintSjStruk(order),
         };
       }
-    }
     return {
       label: 'Lihat Detail',
       shortLabel: 'Detail',
@@ -682,11 +723,21 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                         {order.nama_tujuan || '-'}
                       </span>
                     </div>
-                    <span
-                      className={`px-1.5 py-0.5 text-[9.5px] font-bold rounded-md border shrink-0 ${badgeInfo.badgeClass}`}
-                    >
-                      {badgeInfo.label}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isOrderAllItemsSoldOut(order) && (
+                        <span
+                          title="Semua item Sold Out — menunggu konfirmasi ganti produk atau pengajuan batal"
+                          className="px-1.5 py-0.5 text-[9.5px] font-bold rounded-md border bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 shrink-0"
+                        >
+                          Semua Sold
+                        </span>
+                      )}
+                      <span
+                        className={`px-1.5 py-0.5 text-[9.5px] font-bold rounded-md border shrink-0 ${badgeInfo.badgeClass}`}
+                      >
+                        {badgeInfo.label}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Line 2: Order ID · Batch · Store · Pcs · Kurir */}
@@ -1232,6 +1283,14 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 >
                                   {badgeInfo.label}
                                 </span>
+                                {isOrderAllItemsSoldOut(order) && (
+                                  <span
+                                    title="Semua item Sold Out — menunggu konfirmasi ganti produk atau pengajuan batal"
+                                    className="px-1.5 py-0.5 rounded-md text-[10px] font-bold border bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                                  >
+                                    Semua Sold
+                                  </span>
+                                )}
                                 {renderOrderPickingBadge(order)}
                               </div>
 
@@ -2006,10 +2065,18 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 </div>
 
                 <div className="flex flex-col items-end gap-0.5 shrink-0">
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 flex-wrap justify-end">
                     {isOrderIncomingFulfillment(order) && (
                       <span className="px-1.5 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/60 border border-orange-200 dark:border-orange-800 text-orange-700 dark:text-orange-300 text-[9.5px] font-bold">
                         Ambil Toko
+                      </span>
+                    )}
+                    {isOrderAllItemsSoldOut(order) && (
+                      <span
+                        title="Semua item Sold Out — menunggu konfirmasi ganti produk atau pengajuan batal"
+                        className="px-1.5 py-0.5 text-[9.5px] font-bold rounded-md border bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                      >
+                        Semua Sold
                       </span>
                     )}
                     <span

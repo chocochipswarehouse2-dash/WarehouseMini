@@ -48,6 +48,7 @@ import {
   bulkUpdateOrderSjDealpos,
   markItemSoldAndProcess,
   restoreSoldItem,
+  restoreCancelledOrder,
   updateJadwalKirimStore,
   updateOrderPrintStatus,
   getFullStoreName,
@@ -3067,11 +3068,14 @@ _WMS Warehouse System_`;
       return;
     }
 
-    // Validasi pesanan aktif & memiliki rincian item sebelum diproses cetak
+    // Validasi pesanan aktif, memiliki rincian item & minimal 1 item ready sebelum diproses cetak
     const activeItemsToPrint = itemsToPrint.filter(o => o.status !== 'batal');
-    const validOrdersToPrint = activeItemsToPrint.filter(o => ensureOrderItems(o).length > 0);
+    const validOrdersToPrint = activeItemsToPrint.filter(o => {
+      const items = ensureOrderItems(o);
+      return items.length > 0 && items.some(it => it.item_status !== 'sold_out' && it.item_status !== 'cancelled');
+    });
     if (validOrdersToPrint.length === 0) {
-      onShowToast('Pesanan yang dipilih berstatus Batal atau tidak memiliki rincian item produk', 'warning');
+      onShowToast('Pesanan yang dipilih berstatus Batal, semua itemnya Sold Out, atau tidak memiliki rincian produk', 'warning');
       return;
     }
 
@@ -3655,13 +3659,57 @@ _WMS Warehouse System_`;
     }
   };
 
+  // Handler Pulihkan Pesanan Batal -> kembali ke tab Sedang Diproses
+  const handleRestoreCancelledOrder = async (order: ManualShipmentOrder) => {
+    if (!userIsAdmin) {
+      onShowToast('Akses ditolak: Hanya Admin Gudang / Superadmin yang berhak memulihkan pesanan batal.', 'error');
+      return;
+    }
+    const orderNo = order.no_pesanan || (order as any).id;
+    const soldOutCount = (order.items || []).filter((it) => it.item_status === 'sold_out').length;
+    const confirmMsg =
+      soldOutCount > 0
+        ? `Pulihkan pesanan #${orderNo} dari Batal ke Sedang Diproses?\n\n• Item yang berstatus Sold Out (${soldOutCount} item) tetap ditandai Sold Out agar bisa ditindaklanjuti.\n• Item yang berstatus Dibatalkan dikembalikan menjadi Ready.`
+        : `Pulihkan pesanan #${orderNo} dari Batal ke Sedang Diproses?\n\nSeluruh item yang dibatalkan akan dikembalikan menjadi Ready.`;
+    if (!window.confirm(confirmMsg)) return;
+
+    const operatorName = session?.name || getUserPersonName(session?.username) || session?.role || 'Admin Gudang';
+    setLoading(true);
+    try {
+      const res = await restoreCancelledOrder(orderNo, operatorName);
+      if (res.success && res.updatedOrder) {
+        const updated = res.updatedOrder;
+        setOrders((prev) => prev.map((o) => (o.no_pesanan === order.no_pesanan ? updated : o)));
+        if (selectedOrderDetails?.no_pesanan === order.no_pesanan) {
+          setSelectedOrderDetails(updated);
+        }
+        if (soldOutCount > 0) {
+          onShowToast(
+            `Pesanan #${orderNo} dipulihkan ke Sedang Diproses (${soldOutCount} item masih Sold Out menunggu tindak lanjut).`,
+            'info'
+          );
+        } else {
+          onShowToast(`Pesanan #${orderNo} berhasil dipulihkan ke Sedang Diproses.`, 'success');
+        }
+      } else {
+        onShowToast(res.message || 'Gagal memulihkan pesanan batal', 'error');
+      }
+    } catch (err: any) {
+      onShowToast(err.message || 'Terjadi kesalahan sistem', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   
   // Modal Penanganan Produk Sold Out
   const renderSoldOutModal = () => {
     if (!soldModalData) return null;
     const { order, item, resolution, note, sendWaToStore } = soldModalData;
-    const totalOrderItems = (order.items || []).length;
-    const isMultiItem = totalOrderItems > 1;
+    const otherReadyCount = (order.items || []).filter(
+      (it) => it.id !== item.id && it.item_status !== 'sold_out' && it.item_status !== 'cancelled'
+    ).length;
+    const hasOtherReadyItems = otherReadyCount > 0;
 
     return (
       <div className="fixed inset-0 z-50 bg-black/60 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
@@ -3716,11 +3764,42 @@ _WMS Warehouse System_`;
                 Pilih Tindakan Lanjutan:
               </label>
               <div className="space-y-2">
-                {/* Opsi 1: Kirim Sebagian (Jika order > 1 produk) */}
-                {isMultiItem && (
+                {/* Opsi 1 (Default Aman): Tandai Sold & Tetap di Sedang Diproses */}
+                <label className={`block p-3 rounded-xl border cursor-pointer transition-all ${
+                  resolution === 'mark_only'
+                    ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/40 ring-1 ring-indigo-500'
+                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                }`}>
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="radio"
+                      name="resolution"
+                      value="mark_only"
+                      checked={resolution === 'mark_only'}
+                      onChange={() => setSoldModalData(prev => prev ? { ...prev, resolution: 'mark_only' } : null)}
+                      className="mt-1 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <div>
+                      <div className="font-bold text-xs text-slate-800 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
+                        <span>Tandai Sold · Tetap di Sedang Diproses</span>
+                        <span className="text-[10px] bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300 px-1.5 py-0.5 rounded font-semibold">
+                          Disarankan
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {hasOtherReadyItems
+                          ? <>Beri label Sold Out pada item ini. Pesanan tetap berada di tab <b>Sedang Diproses</b> menunggu konfirmasi Store (ganti produk, alih stok, atau kirim sebagian).</>
+                          : <>Seluruh item pada pesanan ini akan berstatus Sold Out. Pesanan <b>tidak otomatis dibatalkan</b> dan tetap tampil di tab <b>Sedang Diproses</b> sampai ada konfirmasi ganti produk atau pengajuan batal.</>}
+                      </div>
+                    </div>
+                  </div>
+                </label>
+
+                {/* Opsi 2: Kirim Sebagian (Hanya jika masih ada >= 1 item ready lainnya) */}
+                {hasOtherReadyItems && (
                   <label className={`block p-3 rounded-xl border cursor-pointer transition-all ${
                     resolution === 'partial_fulfill'
-                      ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/40 ring-1 ring-indigo-500'
+                      ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/40 ring-1 ring-amber-500'
                       : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                   }`}>
                     <div className="flex items-start gap-2.5">
@@ -3730,24 +3809,21 @@ _WMS Warehouse System_`;
                         value="partial_fulfill"
                         checked={resolution === 'partial_fulfill'}
                         onChange={() => setSoldModalData(prev => prev ? { ...prev, resolution: 'partial_fulfill' } : null)}
-                        className="mt-1 text-indigo-600 focus:ring-indigo-500"
+                        className="mt-1 text-amber-600 focus:ring-amber-500"
                       />
                       <div>
-                        <div className="font-bold text-xs text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                          <span>📦 Kirim Sebagian (Partial Fulfillment)</span>
-                          <span className="text-[10px] bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300 px-1.5 py-0.2 rounded font-semibold">
-                            Disarankan
-                          </span>
+                        <div className="font-bold text-xs text-slate-800 dark:text-slate-100">
+                          Kirim Sebagian (Partial Fulfillment)
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                          Keluarkan item yang sold ini dari paket. Lanjutkan pengiriman untuk <b>{totalOrderItems - 1} item lainnya</b> yang ready ke customer.
+                          Keluarkan item yang sold ini dari paket dan lanjutkan pengiriman untuk <b>{otherReadyCount} item ready lainnya</b> ke customer.
                         </div>
                       </div>
                     </div>
                   </label>
                 )}
 
-                {/* Opsi 2: Batalkan Seluruh Pesanan */}
+                {/* Opsi 3: Batalkan Seluruh Pesanan (Eksplisit) */}
                 <label className={`block p-3 rounded-xl border cursor-pointer transition-all ${
                   resolution === 'cancel_order'
                     ? 'border-red-500 bg-red-50/50 dark:bg-red-950/40 ring-1 ring-red-500'
@@ -3764,36 +3840,10 @@ _WMS Warehouse System_`;
                     />
                     <div>
                       <div className="font-bold text-xs text-red-700 dark:text-red-400">
-                        ⛔ Batalkan Seluruh Pesanan (Cancel Order)
+                        Batalkan Seluruh Pesanan (Konfirmasi Batal)
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Ubah status pesanan #{order.no_pesanan} menjadi <b>BATAL</b>. Pesanan tidak akan diproses packing atau kirim.
-                      </div>
-                    </div>
-                  </div>
-                </label>
-
-                {/* Opsi 3: Hanya Beri Tanda Sold (Menunggu Konfirmasi Store) */}
-                <label className={`block p-3 rounded-xl border cursor-pointer transition-all ${
-                  resolution === 'mark_only'
-                    ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/40 ring-1 ring-amber-500'
-                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                }`}>
-                  <div className="flex items-start gap-2.5">
-                    <input
-                      type="radio"
-                      name="resolution"
-                      value="mark_only"
-                      checked={resolution === 'mark_only'}
-                      onChange={() => setSoldModalData(prev => prev ? { ...prev, resolution: 'mark_only' } : null)}
-                      className="mt-1 text-amber-600 focus:ring-amber-500"
-                    />
-                    <div>
-                      <div className="font-bold text-xs text-amber-800 dark:text-amber-300">
-                        ⏳ Hanya Tandai Sold (Tunggu Konfirmasi Store / Ganti Produk)
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Beri label peringatan merah pada item ini di aplikasi & kirim notifikasi agar tim Store mengonfirmasi penggantian barang atau pembatalan.
+                        Pilih hanya jika sudah ada pengajuan atau konfirmasi batal dari Store/Customer. Status pesanan #{order.no_pesanan} akan diubah menjadi <b>BATAL</b>.
                       </div>
                     </div>
                   </div>
@@ -3844,16 +3894,20 @@ _WMS Warehouse System_`;
               onClick={() => setSoldModalData(null)}
               className="px-3.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
             >
-              Batal
+              Tutup
             </button>
             <button
               type="button"
               disabled={loading}
               onClick={handleConfirmSoldProcess}
-              className="px-4 py-1.5 text-xs font-bold rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+              className={`px-4 py-1.5 text-xs font-bold rounded-xl text-white shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50 ${
+                resolution === 'cancel_order'
+                  ? 'bg-red-600 hover:bg-red-700'
+                  : 'bg-indigo-600 hover:bg-indigo-700'
+              }`}
             >
               <Check className="w-3.5 h-3.5" />
-              <span>Konfirmasi & Simpan</span>
+              <span>{resolution === 'cancel_order' ? 'Konfirmasi Batalkan Pesanan' : 'Konfirmasi & Simpan'}</span>
             </button>
           </div>
         </div>
@@ -4335,9 +4389,13 @@ _WMS Warehouse System_`;
       return;
     }
 
-    const activeItemsToPrint = itemsToPrint.filter(o => o.status !== 'batal');
+    const activeItemsToPrint = itemsToPrint.filter(o => {
+      if (o.status === 'batal') return false;
+      const items = ensureOrderItems(o);
+      return items.length > 0 && items.some(it => it.item_status !== 'sold_out' && it.item_status !== 'cancelled');
+    });
     if (activeItemsToPrint.length === 0) {
-      onShowToast('Pesanan yang dipilih berstatus Batal', 'warning');
+      onShowToast('Pesanan yang dipilih berstatus Batal atau semua itemnya Sold Out', 'warning');
       return;
     }
 
@@ -6668,16 +6726,16 @@ _WMS Warehouse System_`;
               handleMarkStoreItemReceived(o, it, idx, received)
             }
             onMarkItemSold={(o, it) => {
-              const isMulti = (o.items || []).length > 1;
               setSoldModalData({
                 order: o,
                 item: it,
-                resolution: isMulti ? "partial_fulfill" : "cancel_order",
+                resolution: "mark_only",
                 note: "Stok kosong di alokasi DealPOS Marketplace.",
                 sendWaToStore: true,
               });
             }}
             onRestoreSoldItem={(o, it) => handleRestoreSoldItem(o, it)}
+            onRestoreCancelledOrder={(o) => handleRestoreCancelledOrder(o)}
             onPreviewPhoto={handleOpenPhotoPreview}
           />
         </div>
@@ -8743,6 +8801,14 @@ _WMS Warehouse System_`;
               setSelectedOrderDetails(null);
               setCancelModalOrder(o);
             }}
+            onRestoreCancelledOrder={(o) => {
+              if (!userIsAdmin) {
+                onShowToast('Akses ditolak: Hanya Admin Gudang / Superadmin yang berhak memulihkan pesanan batal.', 'error');
+                return;
+              }
+              setSelectedOrderDetails(null);
+              void handleRestoreCancelledOrder(o);
+            }}
             onDeleteOrder={(o) => {
               if (!userIsAdmin) {
                 onShowToast('Akses ditolak: Hanya Admin yang dapat menghapus pesanan.', 'error');
@@ -8760,11 +8826,10 @@ _WMS Warehouse System_`;
               handleMarkStoreItemReceived(o, it, idx, received)
             }
             onMarkItemSold={(o, it) => {
-              const isMulti = (o.items || []).length > 1;
               setSoldModalData({
                 order: o,
                 item: it,
-                resolution: isMulti ? 'partial_fulfill' : 'cancel_order',
+                resolution: 'mark_only',
                 note: 'Stok kosong di alokasi DealPOS Marketplace.',
                 sendWaToStore: true,
               });

@@ -70,6 +70,7 @@ export interface OrderActionSheetProps {
   onCopyFullSummary?: (order: ManualShipmentOrder) => void;
   onEditOrder: (order: ManualShipmentOrder) => void;
   onCancelOrder: (order: ManualShipmentOrder) => void;
+  onRestoreCancelledOrder?: (order: ManualShipmentOrder) => void;
   onDeleteOrder: (order: ManualShipmentOrder) => void;
   onRequestCancelHelp: () => void;
   onCopyText: (text: string, label: string) => void;
@@ -136,6 +137,7 @@ export const OrderActionSheet: React.FC<OrderActionSheetProps> = ({
   onCopyFullSummary,
   onEditOrder,
   onCancelOrder,
+  onRestoreCancelledOrder,
   onDeleteOrder,
   onRequestCancelHelp,
   onCopyText,
@@ -387,6 +389,14 @@ export const OrderActionSheet: React.FC<OrderActionSheetProps> = ({
         tone: 'danger',
         onClick: () => runAndClose(() => onCancelOrder(order)),
       });
+    } else if (onRestoreCancelledOrder) {
+      manageItems.push({
+        id: 'restore_cancelled',
+        label: 'Pulihkan ke Sedang Diproses',
+        description: 'Kembalikan pesanan dari Batal ke tab Sedang Diproses (item Sold Out tetap tercatat)',
+        icon: <RotateCcw className="w-4 h-4" />,
+        onClick: () => runAndClose(() => onRestoreCancelledOrder(order)),
+      });
     }
     manageItems.push({
       id: 'delete',
@@ -415,9 +425,10 @@ export const OrderActionSheet: React.FC<OrderActionSheetProps> = ({
   ].filter((g) => g.items.length > 0);
 
   // Admin quick item-level actions (terima WH / sold out / pulihkan)
-  const actionableItems = userIsAdmin && order.status !== 'batal'
+  const actionableItems = userIsAdmin
     ? (order.items || []).map((it, idx) => ({ it, idx })).filter(({ it }) => {
         if (it.item_status === 'sold_out') return true;
+        if (order.status === 'batal') return false;
         if (isStoreFulfilledItem(order, it)) return !orderIsSelesai;
         return !orderIsSelesai;
       })
