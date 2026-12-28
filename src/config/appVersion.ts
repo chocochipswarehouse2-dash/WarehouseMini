@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.19.7",
-  "versionCode": 41907,
+  "version": "v4.20.0",
+  "versionCode": 42000,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41907-1405",
-  "releaseTitle": "WMS v4.19.7 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v42000-1935",
+  "releaseTitle": "WMS v4.20.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Perbaikan layout cetak Label Thermal A6 (100x150mm): kunci tinggi 1 halaman & bingkai luar, cegah tabrakan No. Telp Pengirim & kolom tabel produk, serta hilangkan margin kanan kosong"
+    "Tambah modul Label Paket di Layanan Store (ID Paket manual, pengirim otomatis sesuai Store login, Template/Import CSV & Auto-Fill)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.19.7",
+    "versionCode": 41907,
+    "buildDate": "28 Desember 2026",
+    "buildHash": "wms-261228-v41907-1405",
+    "releaseTitle": "WMS v4.19.7 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Perbaikan layout cetak Label Thermal A6 (100x150mm): kunci tinggi 1 halaman & bingkai luar, cegah tabrakan No. Telp Pengirim & kolom tabel produk, serta hilangkan margin kanan kosong"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.19.6",
     "versionCode": 41906,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.19.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Paperbag Dispatched OTW Efektif, Katalog OTW, & Tab Total Stok Global + Breakdown Pemetaan Stok"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.18.0",
-    "versionCode": 41800,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41800-1553",
-    "releaseTitle": "WMS v4.18.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Minimalis bar atas (hapus 4/4 & ikon Panel Samping), tombol cepat Gelap/Terang, animasi seasonal otomatis/manual, drop-shadow halus & kalibrasi white balance Warm Neutral Paper mode terang"
     ],
     "minSupportedVersion": "v2.0.0"
   }

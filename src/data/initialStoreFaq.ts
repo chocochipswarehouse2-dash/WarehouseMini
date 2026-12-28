@@ -590,6 +590,46 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
 
     keywords: ['auto picking', 'cetak picking a4', 'anti 2x', 'tugas picking', 'otomatis', 'marketplace', 'manual shipment', 'alter', 'submit pesanan', 'picking list', 'stok gudang'],
     view_count: 100
+  },
+
+  {
+    id: 'faq-store-label-paket',
+    category: 'manual_shipment',
+    is_pinned: false,
+    question: 'Bagaimana cara mencetak Label Paket A6 sendiri di halaman Store (Layanan Store)?',
+    answer: 'Buka menu Pesanan Saya ➔ Manual Shipment ➔ tab "Layanan Store" ➔ sub-tab "Label Paket". ID Paket wajib diisi manual (misalnya No. SJ / No. Nota / kode paket internal), sedangkan Nama Pengirim dan No. Telp Pengirim otomatis terisi sesuai akun Store yang sedang login. Fitur Template CSV, Import CSV, dan Auto-Fill tetap tersedia.',
+    target_audience: 'all',
+
+    answer_admin: 'Admin dan tim Warehouse dapat membuka sub-tab "Label Paket" di Layanan Store untuk pratinjau atau membantu cetak label milik cabang tertentu. Gunakan pemilih "Pilih Store Pengirim" untuk mengisi nama & nomor telepon cabang otomatis — keduanya tetap dapat diubah bebas oleh Admin. Berbeda dari menu Cetak Label Warehouse yang membuat ID otomatis (PKG-...), mode Store mewajibkan pengisian ID Paket manual sebelum masuk antrean atau dicetak.',
+    action_steps_admin: [
+      { step: 1, title: 'Buka Layanan Store ➔ Label Paket', desc: 'Masuk ke Pesanan Saya ➔ Manual Shipment ➔ tab "Layanan Store" ➔ pilih "Label Paket".' },
+      { step: 2, title: 'Pilih Store Pengirim (Opsional)', desc: 'Pilih cabang pada dropdown "Pilih Store Pengirim" agar nama & telepon cabang terisi otomatis, atau biarkan manual.' },
+      { step: 3, title: 'Isi ID Paket Manual atau Import CSV', desc: 'Ketik ID Paket secara manual atau gunakan "Template CSV" lalu "Import CSV" (kolom id_paket / no_sj / no_nota). Alamat berulang dapat dipilih dari "Auto-Fill".' },
+      { step: 4, title: 'Cetak Label A6', desc: 'Pastikan seluruh label di antrean sudah memiliki ID Paket, lalu klik "Cetak Label A6 (Print)".' }
+    ],
+    button_badges_admin: [
+      { label: 'Template CSV', color: 'emerald', icon: 'FileSpreadsheet' },
+      { label: 'Import CSV', color: 'indigo', icon: 'Upload' },
+      { label: 'Auto-Fill', color: 'amber', icon: 'Bookmark' }
+    ],
+    admin_notes: 'ℹ️ Sesi cetak Label Paket Store terisolasi (#print-area-paket-store) sehingga tidak berbenturan dengan tab Cetak Label Warehouse maupun dokumen A4 di Desktop Keep-Alive.',
+
+    answer_store: 'Tim Store dapat membuat dan mencetak label paket ukuran thermal A6 langsung dari Layanan Store. ID Paket wajib diisi manual sesuai nomor dokumen Anda (No. SJ, No. Nota, atau kode paket), sementara Nama Pengirim dan No. Telp Pengirim otomatis mengikuti akun Store yang login (terkunci bila nomor telepon Store sudah terdaftar).',
+    action_steps_store: [
+      { step: 1, title: 'Buka Layanan Store ➔ Label Paket', desc: 'Masuk ke Pesanan Saya ➔ Manual Shipment ➔ tab "Layanan Store" ➔ pilih "Label Paket".' },
+      { step: 2, title: 'Ketik ID Paket Manual', desc: 'Isi kolom "ID Paket" sesuai nomor dokumen Anda. Nama & No. Telp Pengirim sudah terisi otomatis sesuai login Store.' },
+      { step: 3, title: 'Gunakan Auto-Fill atau Import CSV (Opsional)', desc: 'Pilih alamat tersimpan dari tombol "Auto-Fill", atau unduh "Template CSV" untuk impor banyak label sekaligus lewat "Import CSV".' },
+      { step: 4, title: 'Tambah ke Antrean & Cetak A6', desc: 'Klik "Tambah ke Antrean Cetak", lengkapi ID jika ada label bertanda "ID kosong", lalu klik "Cetak Label A6 (Print)".' }
+    ],
+    button_badges_store: [
+      { label: 'Template CSV', color: 'emerald', icon: 'FileSpreadsheet' },
+      { label: 'Import CSV', color: 'indigo', icon: 'Upload' },
+      { label: 'Auto-Fill', color: 'amber', icon: 'Bookmark' }
+    ],
+    store_notes: '💡 Bila No. Telp Store Anda belum terisi otomatis, Anda bisa mengetikkannya langsung di form. Jika mengimpor CSV tanpa kolom ID Paket, klik tombol Edit pada kartu antrean untuk melengkapinya sebelum mencetak.',
+
+    keywords: ['label paket store', 'layanan store', 'id paket manual', 'cetak label a6', 'template csv', 'import csv', 'auto fill', 'nama pengirim store', 'no telp pengirim'],
+    view_count: 1
   }
 ];
 

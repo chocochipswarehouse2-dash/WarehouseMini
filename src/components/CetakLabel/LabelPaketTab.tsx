@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { ResponsiveSelect } from '../common/ResponsiveSelect';
 import { 
   Printer, 
   Plus, 
@@ -20,11 +21,11 @@ import {
   X, 
   QrCode, 
   RefreshCw, 
-  Database, 
   Truck, 
   FileSpreadsheet, 
   Search, 
-  Edit2 
+  Edit2,
+  Lock
 } from 'lucide-react';
 import Papa from 'papaparse';
 import QRCode from 'qrcode';
@@ -127,10 +128,50 @@ export const QrCodeImage: React.FC<{ text: string; size?: number; className?: st
   );
 };
 
-export const LabelPaketTab: React.FC = () => {
+export interface LabelPaketTabProps {
+  mode?: 'warehouse' | 'store';
+  defaultSenderName?: string;
+  defaultSenderPhone?: string;
+  lockSenderName?: boolean;
+  lockSenderPhone?: boolean;
+  senderHelperText?: string;
+  phoneHelperText?: string;
+  senderExtraSlot?: React.ReactNode;
+  printSessionKey?: string;
+  printAreaId?: string;
+  onShowToast?: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+}
+
+export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
+  mode = 'warehouse',
+  defaultSenderName,
+  defaultSenderPhone,
+  lockSenderName = false,
+  lockSenderPhone = false,
+  senderHelperText,
+  phoneHelperText,
+  senderExtraSlot,
+  printSessionKey,
+  printAreaId,
+  onShowToast,
+}) => {
+  const isStoreMode = mode === 'store';
+  const effectivePrintSessionKey = printSessionKey || 'cetak_label_paket';
+  const effectivePrintAreaId = printAreaId || 'print-area-paket';
+
+  const notifyUser = (message: string, type: 'success' | 'error' | 'info' | 'warning' = 'info') => {
+    if (onShowToast) {
+      onShowToast(message, type);
+    }
+    setImportNotice({ type: type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'success', message });
+    setTimeout(() => {
+      setImportNotice((prev) => (prev?.message === message ? null : prev));
+    }, 6000);
+  };
+
   const [labels, setLabels] = useState<LabelItem[]>([]);
   
-  // Data Alamat (Database & Local Cache)
+  // Data Alamat (Auto-Fill Supabase)
   const [addressBook, setAddressBook] = useState<AddressData[]>([]);
   const [isAddressDropdownOpen, setIsAddressDropdownOpen] = useState(false);
   const [searchAddress, setSearchAddress] = useState('');
@@ -138,8 +179,8 @@ export const LabelPaketTab: React.FC = () => {
   const [isSavingAddress, setIsSavingAddress] = useState(false);
   const [isSavingQueue, setIsSavingQueue] = useState(false);
 
-  // Jasa Kirim (Database Config)
-  const [jasaKirimList, setJasaKirimList] = useState<string[]>(DEFAULT_JASA_KIRIM);
+  // Jasa Kirim
+  const [jasaKirimList, setJasaKirimList] = useState<string[]>(() => [...DEFAULT_JASA_KIRIM]);
   const [selectedJasaKirim, setSelectedJasaKirim] = useState<string>('JNE Regular');
   const [isCustomJasaKirim, setIsCustomJasaKirim] = useState<boolean>(false);
   const [customJasaKirim, setCustomJasaKirim] = useState<string>('');
@@ -147,12 +188,14 @@ export const LabelPaketTab: React.FC = () => {
 
   // CSV Import State (Single Button)
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [importNotice, setImportNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [importNotice, setImportNotice] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
 
   // Form State
-  const [idPaket, setIdPaket] = useState<string>(() => generatePackageId());
-  const [pengirimNama, setPengirimNama] = useState('CHOCOCHIPS');
-  const [pengirimTelp, setPengirimTelp] = useState('');
+  const [idPaket, setIdPaket] = useState<string>(() => (isStoreMode ? '' : generatePackageId()));
+  const [pengirimNama, setPengirimNama] = useState<string>(
+    () => defaultSenderName || (isStoreMode ? '' : 'CHOCOCHIPS')
+  );
+  const [pengirimTelp, setPengirimTelp] = useState<string>(() => defaultSenderPhone || '');
   
   const [penerimaNama, setPenerimaNama] = useState('');
   const [penerimaTelp, setPenerimaTelp] = useState('');
@@ -161,9 +204,24 @@ export const LabelPaketTab: React.FC = () => {
   const [deskripsi, setDeskripsi] = useState('');
   const [qty, setQty] = useState<number | ''>(1);
 
+  // Sync default sender name & phone when provided by parent (e.g. Store login profile / Admin branch picker)
+  useEffect(() => {
+    if (defaultSenderName === undefined) return;
+    if (lockSenderName || isStoreMode) {
+      setPengirimNama(defaultSenderName);
+    }
+  }, [defaultSenderName, lockSenderName, isStoreMode]);
+
+  useEffect(() => {
+    if (defaultSenderPhone === undefined) return;
+    if (lockSenderPhone || (isStoreMode && defaultSenderPhone !== '')) {
+      setPengirimTelp(defaultSenderPhone);
+    }
+  }, [defaultSenderPhone, lockSenderPhone, isStoreMode]);
+
   // Fetch initial data
   useEffect(() => {
-    loadAddressBook();
+    loadAddressBook(false);
     loadJasaKirim();
   }, []);
 
@@ -178,25 +236,31 @@ export const LabelPaketTab: React.FC = () => {
         }
       }
     } catch (e) {
-      console.warn('Gagal memuat Jasa Kirim dari Database:', e);
+      console.warn('Gagal memuat Jasa Kirim:', e);
     } finally {
       setIsSyncingJasaKirim(false);
     }
   };
 
-  const loadAddressBook = async () => {
+  const loadAddressBook = async (forceRefresh = false) => {
     setIsLoadingAddresses(true);
     try {
-      const data = await fetchDataAlamatList();
+      const data = await fetchDataAlamatList(forceRefresh);
       if (data && Array.isArray(data)) {
         setAddressBook(data);
       }
     } catch (e) {
-      console.warn('Gagal memuat address book:', e);
+      console.warn('Gagal memuat daftar alamat:', e);
     } finally {
       setIsLoadingAddresses(false);
     }
   };
+
+  const jasaKirimOptions = useMemo(() => {
+    const opts = jasaKirimList.map((jk) => ({ value: jk, label: jk }));
+    opts.push({ value: '__CUSTOM__', label: '+ Ketik Jasa Kirim Lainnya (Manual)' });
+    return opts;
+  }, [jasaKirimList]);
 
   const getEffectiveJasaKirim = (): string => {
     if (isCustomJasaKirim) {
@@ -205,10 +269,10 @@ export const LabelPaketTab: React.FC = () => {
     return selectedJasaKirim || 'JNE Regular';
   };
 
-  // Simpan Alamat Form ke Database
+  // Simpan Alamat Form ke Auto-Fill
   const handleSaveToAddressBook = async () => {
     if (!penerimaNama.trim() || !penerimaAlamat.trim()) {
-      alert('Nama dan Alamat Penerima harus diisi untuk disimpan ke Data Alamat!');
+      notifyUser('Nama dan Alamat Penerima harus diisi untuk disimpan ke Auto-Fill.', 'warning');
       return;
     }
     setIsSavingAddress(true);
@@ -225,20 +289,19 @@ export const LabelPaketTab: React.FC = () => {
       const res = await saveDataAlamatList([newAddress]);
       if (!res.success) throw new Error(res.message);
       setAddressBook(prev => [newAddress, ...prev.filter(p => p.nama_penerima !== newAddress.nama_penerima || p.alamat !== newAddress.alamat)]);
-      setImportNotice({ type: 'success', message: 'Alamat berhasil disimpan ke Database "Data Alamat" dan Auto-Fill!' });
-      setTimeout(() => setImportNotice(null), 5000);
+      notifyUser('Alamat berhasil disimpan dan siap dipakai di Auto-Fill.', 'success');
     } catch (e: any) {
       console.error(e);
-      alert('Gagal menyimpan alamat ke database.');
+      notifyUser('Gagal menyimpan alamat ke daftar Auto-Fill.', 'error');
     } finally {
       setIsSavingAddress(false);
     }
   };
 
-  // Simpan Semua Antrean Cetak ke Database
+  // Simpan Semua Antrean Cetak ke Auto-Fill
   const handleSaveQueueToDatabase = async () => {
     if (labels.length === 0) {
-      alert('Antrean cetak masih kosong.');
+      notifyUser('Antrean cetak masih kosong.', 'warning');
       return;
     }
     setIsSavingQueue(true);
@@ -264,15 +327,11 @@ export const LabelPaketTab: React.FC = () => {
 
       const res = await saveDataAlamatList(uniqueItems);
       if (!res.success) throw new Error(res.message);
-      await loadAddressBook();
-      setImportNotice({
-        type: 'success',
-        message: `Berhasil menyimpan ${uniqueItems.length} alamat penerima dari antrean ke Database!`,
-      });
-      setTimeout(() => setImportNotice(null), 6000);
+      await loadAddressBook(true);
+      notifyUser(`Berhasil menyimpan ${uniqueItems.length} alamat penerima ke daftar Auto-Fill.`, 'success');
     } catch (err: any) {
       console.error(err);
-      alert('Gagal menyimpan antrean ke Database Data Alamat.');
+      notifyUser('Gagal menyimpan alamat antrean ke Auto-Fill.', 'error');
     } finally {
       setIsSavingQueue(false);
     }
@@ -280,13 +339,14 @@ export const LabelPaketTab: React.FC = () => {
 
   const handleDeleteAddress = async (e: React.MouseEvent, id: string, namaPenerima?: string) => {
     e.stopPropagation();
-    if (!confirm(`Hapus alamat ${namaPenerima ? `"${namaPenerima}"` : ''} dari Data Alamat?`)) return;
+    if (!confirm(`Hapus alamat ${namaPenerima ? `"${namaPenerima}"` : ''} dari daftar Auto-Fill?`)) return;
     try {
       await deleteDataAlamatItem(id);
       setAddressBook(prev => prev.filter(item => item.id !== id && (!namaPenerima || item.nama_penerima !== namaPenerima)));
+      if (onShowToast) onShowToast('Alamat dihapus dari daftar Auto-Fill.', 'info');
     } catch (e) {
       console.error(e);
-      alert('Gagal menghapus alamat');
+      notifyUser('Gagal menghapus alamat.', 'error');
     }
   };
 
@@ -324,15 +384,26 @@ export const LabelPaketTab: React.FC = () => {
   // Tambah Label ke Antrean
   const handleAddLabel = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedId = idPaket.trim();
+    if (isStoreMode && !trimmedId) {
+      notifyUser('ID Paket wajib diisi manual sebelum menambah ke antrean.', 'warning');
+      return;
+    }
     if (!penerimaNama.trim() || !penerimaAlamat.trim()) {
-      alert('Nama dan Alamat Penerima wajib diisi');
+      notifyUser('Nama dan Alamat Penerima wajib diisi.', 'warning');
       return;
     }
 
     const effectiveJasaKirim = getEffectiveJasaKirim();
     const newLabels: LabelItem[] = [];
-    const baseId = idPaket.trim() || generatePackageId();
+    const baseId = trimmedId || generatePackageId();
     const totalQty = Math.max(1, Number(qty) || 1);
+    const effectiveSenderName = lockSenderName
+      ? (defaultSenderName || pengirimNama || 'CHOCOCHIPS')
+      : (pengirimNama.trim() || defaultSenderName || 'CHOCOCHIPS');
+    const effectiveSenderPhone = lockSenderPhone
+      ? (defaultSenderPhone ?? pengirimTelp)
+      : pengirimTelp.trim();
 
     for (let i = 0; i < totalQty; i++) {
       const currentId = totalQty > 1 ? `${baseId}-${i + 1}` : baseId;
@@ -341,8 +412,8 @@ export const LabelPaketTab: React.FC = () => {
 
       newLabels.push({
         id: `lbl_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-        pengirim_nama: pengirimNama || 'CHOCOCHIPS',
-        pengirim_telp: pengirimTelp,
+        pengirim_nama: effectiveSenderName,
+        pengirim_telp: effectiveSenderPhone,
         penerima_nama: penerimaNama.trim(),
         penerima_telp: penerimaTelp.trim(),
         penerima_alamat: penerimaAlamat.trim(),
@@ -357,13 +428,13 @@ export const LabelPaketTab: React.FC = () => {
 
     setLabels(prev => [...prev, ...newLabels]);
 
-    // Reset input penerima & barang, buat ID Paket baru
+    // Reset input penerima & barang, siapkan ID Paket berikutnya
     setPenerimaNama('');
     setPenerimaTelp('');
     setPenerimaAlamat('');
     setDeskripsi('');
     setQty(1);
-    setIdPaket(generatePackageId());
+    setIdPaket(isStoreMode ? '' : generatePackageId());
   };
 
   const handleRemoveLabel = (id: string) => {
@@ -374,12 +445,17 @@ export const LabelPaketTab: React.FC = () => {
     const lbl = labels.find((l) => l.id === id);
     if (!lbl) return;
     
-    // Load back into state
+    // Load back into state (hormati pengirim yang terkunci sesuai login Store)
+    setIdPaket(lbl.invoice_no || (isStoreMode ? '' : generatePackageId()));
     setPenerimaNama(lbl.penerima_nama);
     setPenerimaTelp(lbl.penerima_telp || '');
     setPenerimaAlamat(lbl.penerima_alamat);
-    setPengirimNama(lbl.pengirim_nama || '');
-    setPengirimTelp(lbl.pengirim_telp || '');
+    if (!lockSenderName) {
+      setPengirimNama(lbl.pengirim_nama || '');
+    }
+    if (!lockSenderPhone) {
+      setPengirimTelp(lbl.pengirim_telp || '');
+    }
     setDeskripsi(lbl.deskripsi || '');
     
     if (lbl.ekspedisi) {
@@ -400,7 +476,7 @@ export const LabelPaketTab: React.FC = () => {
   const [isPrintingActive, setIsPrintingActive] = useState(false);
 
   useEffect(() => {
-    const unsub = subscribePrintSessionClaim('cetak_label_paket', () => {
+    const unsub = subscribePrintSessionClaim(effectivePrintSessionKey, () => {
       setIsPrintingActive(false);
     });
     const onAfterPrint = () => setIsPrintingActive(false);
@@ -409,15 +485,25 @@ export const LabelPaketTab: React.FC = () => {
       unsub();
       window.removeEventListener('afterprint', onAfterPrint);
     };
-  }, []);
+  }, [effectivePrintSessionKey]);
 
   const handlePrint = () => {
     if (labels.length === 0) {
-      alert('Antrean label kosong!');
+      notifyUser('Antrean label kosong.', 'warning');
       return;
     }
+    if (isStoreMode) {
+      const missingCount = labels.filter((l) => !String(l.invoice_no || '').trim()).length;
+      if (missingCount > 0) {
+        notifyUser(
+          `Masih ada ${missingCount} label tanpa ID Paket. Klik Edit pada antrean untuk melengkapi ID Paket sebelum cetak.`,
+          'warning'
+        );
+        return;
+      }
+    }
 
-    claimPrintSession('cetak_label_paket');
+    claimPrintSession(effectivePrintSessionKey);
     setIsPrintingActive(true);
     setTimeout(() => {
       try {
@@ -425,7 +511,10 @@ export const LabelPaketTab: React.FC = () => {
       } catch (err) {
         setIsPrintingActive(false);
         console.error('Print error:', err);
-        alert('Gagal memunculkan dialog cetak. Jika Anda membukanya di dalam iframe/preview, silakan buka aplikasi di Tab Baru (Open in New Tab) untuk mencetak.');
+        notifyUser(
+          'Gagal membuka dialog cetak. Jika dibuka di dalam frame pratinjau, silakan buka aplikasi di tab baru untuk mencetak.',
+          'error'
+        );
       }
     }, 300);
   };
@@ -444,30 +533,57 @@ export const LabelPaketTab: React.FC = () => {
       'jumlah_copy',
     ];
 
-    const sampleRows = [
-      [
-        'PKG-20260910-1001',
-        'JNE Regular',
-        'Siti Rahma',
-        '081234567890',
-        'Jl. Merdeka No. 45 RT 02/05 Gambir Jakarta Pusat',
-        pengirimNama || 'CHOCOCHIPS',
-        pengirimTelp || '',
-        '2x Dress Floral M, 1x Scarf',
-        '1',
-      ],
-      [
-        'PKG-20260910-1002',
-        'SiCepat REG',
-        'Budi Santoso',
-        '087811223344',
-        'Komplek Permai Blok B2 No. 10 Sukajadi Bandung',
-        pengirimNama || 'CHOCOCHIPS',
-        pengirimTelp || '',
-        '1x Kemeja Rayon L',
-        '1',
-      ],
-    ];
+    const sampleSenderName = pengirimNama || defaultSenderName || (isStoreMode ? '' : 'CHOCOCHIPS');
+    const sampleSenderPhone = pengirimTelp || defaultSenderPhone || '';
+    const sampleRows = isStoreMode
+      ? [
+          [
+            'SJ-STORE-001',
+            'JNE Regular',
+            'Siti Rahma',
+            '081234567890',
+            'Jl. Merdeka No. 45 RT 02/05 Gambir Jakarta Pusat',
+            sampleSenderName,
+            sampleSenderPhone,
+            '2x Dress Floral M, 1x Scarf',
+            '1',
+          ],
+          [
+            'SJ-STORE-002',
+            'SiCepat REG',
+            'Budi Santoso',
+            '087811223344',
+            'Komplek Permai Blok B2 No. 10 Sukajadi Bandung',
+            sampleSenderName,
+            sampleSenderPhone,
+            '1x Kemeja Rayon L',
+            '1',
+          ],
+        ]
+      : [
+          [
+            'PKG-20260910-1001',
+            'JNE Regular',
+            'Siti Rahma',
+            '081234567890',
+            'Jl. Merdeka No. 45 RT 02/05 Gambir Jakarta Pusat',
+            sampleSenderName,
+            sampleSenderPhone,
+            '2x Dress Floral M, 1x Scarf',
+            '1',
+          ],
+          [
+            'PKG-20260910-1002',
+            'SiCepat REG',
+            'Budi Santoso',
+            '087811223344',
+            'Komplek Permai Blok B2 No. 10 Sukajadi Bandung',
+            sampleSenderName,
+            sampleSenderPhone,
+            '1x Kemeja Rayon L',
+            '1',
+          ],
+        ];
 
     const csvContent = '\uFEFF' + [
       headers.join(','),
@@ -478,7 +594,10 @@ export const LabelPaketTab: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'template_input_paket_a6.csv');
+    link.setAttribute(
+      'download',
+      isStoreMode ? 'template_label_paket_store_a6.csv' : 'template_input_paket_a6.csv'
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -488,7 +607,7 @@ export const LabelPaketTab: React.FC = () => {
   // Export seluruh data hasil input di antrean cetak ke file CSV
   const handleExportQueue = () => {
     if (labels.length === 0) {
-      alert('Antrean cetak masih kosong. Silakan input manual paket atau tambahkan data terlebih dahulu untuk diekspor.');
+      notifyUser('Antrean cetak masih kosong. Tambahkan data terlebih dahulu untuk diekspor.', 'warning');
       return;
     }
 
@@ -526,17 +645,19 @@ export const LabelPaketTab: React.FC = () => {
     const link = document.createElement('a');
     link.href = url;
     const dateStr = new Date().toISOString().slice(0, 10);
-    link.setAttribute('download', `antrean_label_a6_${dateStr}.csv`);
+    link.setAttribute(
+      'download',
+      isStoreMode ? `antrean_label_store_a6_${dateStr}.csv` : `antrean_label_a6_${dateStr}.csv`
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
-    setImportNotice({
-      type: 'success',
-      message: `Berhasil mengekspor ${labels.length} paket ke file CSV. Anda dapat mengimpor file ini kembali sewaktu-waktu!`,
-    });
-    setTimeout(() => setImportNotice(null), 6000);
+    notifyUser(
+      `Berhasil mengekspor ${labels.length} label ke file CSV. File ini dapat diimpor kembali kapan saja.`,
+      'success'
+    );
   };
 
   // Import CSV Massal (Satu tombol saja)
@@ -557,6 +678,7 @@ export const LabelPaketTab: React.FC = () => {
 
           const newImportedLabels: LabelItem[] = [];
           let skippedCount = 0;
+          let missingIdCount = 0;
 
           const getField = (row: Record<string, any>, candidates: string[]) => {
             const keys = Object.keys(row);
@@ -576,11 +698,17 @@ export const LabelPaketTab: React.FC = () => {
             const rNama = getField(row, ['nama_penerima', 'penerima_nama', 'penerima', 'nama', 'recipient', 'receiver', 'customer']);
             const rAlamat = getField(row, ['alamat_penerima', 'penerima_alamat', 'alamat', 'address', 'lokasi', 'alamat_lengkap']);
             const rTelp = getField(row, ['no_telp_penerima', 'telp_penerima', 'penerima_telp', 'telepon', 'no_telp', 'telp', 'no_hp', 'phone', 'hp']);
-            const sNama = getField(row, ['nama_pengirim', 'pengirim_nama', 'pengirim', 'sender']) || pengirimNama || 'CHOCOCHIPS';
-            const sTelp = getField(row, ['no_telp_pengirim', 'telp_pengirim', 'pengirim_telp', 'sender_phone']) || pengirimTelp || '';
+            const csvSenderName = getField(row, ['nama_pengirim', 'pengirim_nama', 'pengirim', 'sender']);
+            const csvSenderPhone = getField(row, ['no_telp_pengirim', 'telp_pengirim', 'pengirim_telp', 'sender_phone']);
+            const sNama = lockSenderName
+              ? (pengirimNama || defaultSenderName || 'CHOCOCHIPS')
+              : (csvSenderName || pengirimNama || defaultSenderName || 'CHOCOCHIPS');
+            const sTelp = lockSenderPhone
+              ? (pengirimTelp ?? defaultSenderPhone ?? '')
+              : (csvSenderPhone || pengirimTelp || defaultSenderPhone || '');
             const rDeskripsi = getField(row, ['isi_paket', 'deskripsi', 'barang', 'keterangan', 'items', 'paket']);
             const rJasaKirim = getField(row, ['pilihan_jasa_kirim', 'jasa_kirim', 'ekspedisi', 'kurir', 'courier', 'logistic']) || getEffectiveJasaKirim();
-            const customId = getField(row, ['id_paket', 'no_invoice', 'invoice_no', 'invoice', 'nomor_invoice', 'inv']);
+            const customId = getField(row, ['id_paket', 'no_sj', 'no_nota', 'kode_paket', 'no_invoice', 'invoice_no', 'invoice', 'nomor_invoice', 'inv']);
 
             const rawQty = getField(row, ['jumlah_copy', 'qty', 'copy', 'jumlah', 'copies']);
             const itemQty = Math.max(1, parseInt(rawQty, 10) || 1);
@@ -590,12 +718,15 @@ export const LabelPaketTab: React.FC = () => {
               continue;
             }
 
-            const baseId = customId || generatePackageId();
+            const baseId = isStoreMode ? customId : (customId || generatePackageId());
+            if (isStoreMode && !baseId) {
+              missingIdCount += itemQty;
+            }
 
             for (let c = 0; c < itemQty; c++) {
-              const currentId = itemQty > 1 ? `${baseId}-${c + 1}` : baseId;
-              const qrText = `Manual paket + ID: ${currentId}`;
-              const qrDataUrl = await createQrDataUrl(qrText);
+              const currentId = !baseId ? '' : (itemQty > 1 ? `${baseId}-${c + 1}` : baseId);
+              const qrText = currentId ? `Manual paket + ID: ${currentId}` : '';
+              const qrDataUrl = qrText ? await createQrDataUrl(qrText) : '';
 
               newImportedLabels.push({
                 id: `lbl_import_${Date.now()}_${index}_${c}_${Math.random().toString(36).substring(2, 7)}`,
@@ -617,18 +748,28 @@ export const LabelPaketTab: React.FC = () => {
           if (newImportedLabels.length === 0) {
             setImportNotice({ 
               type: 'error', 
-              message: 'Tidak ada data valid yang dapat diimpor. Pastikan header CSV memiliki kolom nama_penerima dan alamat_penerima.' 
+              message: 'Tidak ada data valid yang dapat diimpor. Pastikan file CSV berisi kolom nama_penerima dan alamat_penerima.' 
             });
             return;
           }
 
           setLabels(prev => [...prev, ...newImportedLabels]);
-          const successMsg = `Berhasil mengimpor ${newImportedLabels.length} label dari CSV!${skippedCount > 0 ? ` (${skippedCount} baris kosong dilewati)` : ''}`;
-          setImportNotice({ type: 'success', message: successMsg });
-          setTimeout(() => setImportNotice(null), 7000);
+          const parts = [`Berhasil mengimpor ${newImportedLabels.length} label dari CSV.`];
+          if (skippedCount > 0) parts.push(`${skippedCount} baris kosong dilewati.`);
+          if (missingIdCount > 0) {
+            parts.push(`${missingIdCount} label belum memiliki ID Paket — klik Edit pada antrean untuk mengisinya sebelum cetak.`);
+          }
+          setImportNotice({
+            type: missingIdCount > 0 ? 'warning' : 'success',
+            message: parts.join(' '),
+          });
+          if (onShowToast) {
+            onShowToast(parts.join(' '), missingIdCount > 0 ? 'warning' : 'success');
+          }
+          setTimeout(() => setImportNotice(null), 8000);
         } catch (err: any) {
           console.error(err);
-          setImportNotice({ type: 'error', message: `Gagal memproses file CSV: ${err?.message || 'Format tidak valid'}` });
+          setImportNotice({ type: 'error', message: `Gagal membaca isi file CSV: ${err?.message || 'Format tidak valid'}` });
         } finally {
           if (fileInputRef.current) fileInputRef.current.value = '';
         }
@@ -666,10 +807,10 @@ export const LabelPaketTab: React.FC = () => {
           body * {
             visibility: hidden !important;
           }
-          #print-area-paket, #print-area-paket * {
+          #${effectivePrintAreaId}, #${effectivePrintAreaId} * {
             visibility: visible !important;
           }
-          #print-area-paket {
+          #${effectivePrintAreaId} {
             position: absolute !important;
             left: 0 !important;
             top: 0 !important;
@@ -715,13 +856,15 @@ export const LabelPaketTab: React.FC = () => {
           <div className={`p-3.5 rounded-xl flex items-center justify-between gap-3 text-xs font-bold border transition-all ${
             importNotice.type === 'success' 
               ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
+              : importNotice.type === 'warning'
+              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800'
               : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800'
           }`}>
             <div className="flex items-center gap-2.5">
               {importNotice.type === 'success' ? (
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
               ) : (
-                <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 flex-shrink-0" />
+                <AlertCircle className={`w-5 h-5 flex-shrink-0 ${importNotice.type === 'warning' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}`} />
               )}
               <span>{importNotice.message}</span>
             </div>
@@ -757,7 +900,7 @@ export const LabelPaketTab: React.FC = () => {
               <div className="flex items-center gap-2">
                 <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                 <h2 className="text-sm font-black text-slate-800 dark:text-white uppercase tracking-wider">
-                  Form Input Label Paket
+                  {isStoreMode ? 'Form Label Paket Store' : 'Form Input Label Paket'}
                 </h2>
               </div>
 
@@ -784,7 +927,7 @@ export const LabelPaketTab: React.FC = () => {
                   Import CSV
                 </button>
 
-                {/* Dropdown Auto-Fill dari Supabase Database */}
+                {/* Dropdown Auto-Fill dari Alamat Tersimpan */}
                 <div className="relative">
                   <button
                     type="button"
@@ -792,7 +935,7 @@ export const LabelPaketTab: React.FC = () => {
                       const next = !isAddressDropdownOpen;
                       setIsAddressDropdownOpen(next);
                       if (next && addressBook.length === 0) {
-                        loadAddressBook();
+                        loadAddressBook(false);
                       }
                     }}
                     className="px-2.5 py-1.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
@@ -810,28 +953,29 @@ export const LabelPaketTab: React.FC = () => {
                   {isAddressDropdownOpen && (
                     <>
                       <div
-                        className="fixed inset-0 z-40 bg-black/10 sm:bg-transparent"
+                        className="fixed inset-0 z-40 bg-black/25 sm:bg-transparent"
                         onClick={() => setIsAddressDropdownOpen(false)}
                       />
 
-                      <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[calc(100vw-2.5rem)] max-w-[340px] sm:max-w-md sm:w-96 bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 z-50 overflow-hidden animate-in fade-in-50 duration-150">
+                      <div className="fixed inset-x-0 bottom-0 z-50 p-3 pb-[calc(16px+env(safe-area-inset-bottom))] flex justify-center pointer-events-none sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:p-0 sm:block sm:w-96 sm:pointer-events-auto">
+                        <div className="pointer-events-auto w-full max-w-md sm:max-w-none bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden animate-in fade-in-50 duration-150">
                         <div className="p-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-between">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <Database className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                            <Bookmark className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                             <h3 className="text-xs font-black text-slate-800 dark:text-slate-200 truncate">
-                              Database Alamat ({addressBook.length})
+                              Daftar Alamat Tersimpan ({addressBook.length})
                             </h3>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <button
                               type="button"
-                              onClick={loadAddressBook}
+                              onClick={() => loadAddressBook(true)}
                               disabled={isLoadingAddresses}
                               className="text-[10px] text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 font-bold cursor-pointer"
-                              title="Sinkronisasi dari Supabase Database"
+                              title="Muat ulang daftar alamat tersimpan"
                             >
                               <RefreshCw className={`w-2.5 h-2.5 ${isLoadingAddresses ? 'animate-spin' : ''}`} />
-                              Sinkron
+                              Muat Ulang
                             </button>
                             <button
                               type="button"
@@ -872,7 +1016,7 @@ export const LabelPaketTab: React.FC = () => {
                           {isLoadingAddresses ? (
                             <div className="p-6 flex flex-col items-center justify-center gap-2 text-slate-400">
                               <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
-                              <span className="text-xs font-semibold">Memuat database alamat...</span>
+                              <span className="text-xs font-semibold">Memuat daftar alamat...</span>
                             </div>
                           ) : filteredAddressBook.length === 0 ? (
                             <div className="p-4 text-center text-xs text-slate-500 space-y-1.5">
@@ -882,7 +1026,7 @@ export const LabelPaketTab: React.FC = () => {
                                 <>
                                   <p className="font-bold text-slate-700 dark:text-slate-300">Belum ada data alamat tersimpan.</p>
                                   <p className="text-[11px] text-slate-400 leading-snug">
-                                    Simpan alamat di bawah atau dari antrean cetak agar tersimpan di Supabase & bisa auto-fill kapan saja.
+                                    Simpan alamat dari form atau antrean cetak agar bisa dipakai lewat Auto-Fill kapan saja.
                                   </p>
                                 </>
                               )}
@@ -933,6 +1077,7 @@ export const LabelPaketTab: React.FC = () => {
                             ))
                           )}
                         </div>
+                        </div>
                       </div>
                     </>
                   )}
@@ -947,60 +1092,71 @@ export const LabelPaketTab: React.FC = () => {
                 
                 {/* 1. ID Paket */}
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center justify-between mb-1.5 gap-2">
                     <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase flex items-center gap-1.5">
                       <QrCode className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      ID Paket (Auto-Generated)
+                      {isStoreMode ? (
+                        <span>ID Paket <span className="text-rose-500">*</span></span>
+                      ) : (
+                        <span>ID Paket (Auto-Generated)</span>
+                      )}
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => setIdPaket(generatePackageId())}
-                      className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 flex items-center gap-1 cursor-pointer transition-colors"
-                      title="Acak / Generate ID Baru"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      Acak Ulang
-                    </button>
+                    {!isStoreMode && (
+                      <button
+                        type="button"
+                        onClick={() => setIdPaket(generatePackageId())}
+                        className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 flex items-center gap-1 cursor-pointer transition-colors"
+                        title="Acak / Generate ID Baru"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        Acak Ulang
+                      </button>
+                    )}
                   </div>
                   <input
                     type="text"
                     value={idPaket}
                     onChange={e => setIdPaket(e.target.value)}
-                    placeholder="Contoh: PKG-20260910-1234"
+                    required={isStoreMode}
+                    placeholder={
+                      isStoreMode
+                        ? 'Ketik ID Paket manual (mis. No. SJ / No. Nota / Kode Paket)'
+                        : 'Contoh: PKG-20260910-1234'
+                    }
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
                   />
                   <div className="flex items-center gap-1.5 mt-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                    <span className="font-semibold text-slate-600 dark:text-slate-300">Isi QR Code:</span>
+                    <span className="font-semibold text-slate-600 dark:text-slate-300 shrink-0">Isi QR Code:</span>
                     <code className="px-1.5 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded text-[9.5px] font-mono text-indigo-600 dark:text-indigo-400 truncate">
-                      Manual paket + ID: {idPaket || 'PKG-...'}
+                      Manual paket + ID: {idPaket.trim() || (isStoreMode ? '(isi ID Paket)' : 'PKG-...')}
                     </code>
                   </div>
                 </div>
 
                 {/* 2. Pilihan Jasa Kirim */}
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center justify-between mb-1.5 gap-2">
                     <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase flex items-center gap-1.5">
                       <Truck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      Pilihan Jasa Kirim (Database Config)
+                      Pilihan Jasa Kirim
                     </label>
                     <button
                       type="button"
                       onClick={loadJasaKirim}
                       disabled={isSyncingJasaKirim}
                       className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      title="Sinkron dari Database Outlet Config"
+                      title="Muat ulang daftar jasa kirim"
                     >
                       <RefreshCw className={`w-2.5 h-2.5 ${isSyncingJasaKirim ? 'animate-spin' : ''}`} />
-                      {isSyncingJasaKirim ? 'Sinkron...' : 'Sinkron Database'}
+                      {isSyncingJasaKirim ? 'Memuat...' : 'Muat Ulang'}
                     </button>
                   </div>
 
                   <div className="space-y-2">
-                    <select
+                    <ResponsiveSelect
+                      options={jasaKirimOptions}
                       value={isCustomJasaKirim ? '__CUSTOM__' : selectedJasaKirim}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      onChange={(val) => {
                         if (val === '__CUSTOM__') {
                           setIsCustomJasaKirim(true);
                         } else {
@@ -1008,15 +1164,12 @@ export const LabelPaketTab: React.FC = () => {
                           setSelectedJasaKirim(val);
                         }
                       }}
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500"
-                    >
-                      {jasaKirimList.map((jk) => (
-                        <option key={jk} value={jk}>
-                          {jk}
-                        </option>
-                      ))}
-                      <option value="__CUSTOM__">+ Ketik Jasa Kirim Lainnya (Manual)</option>
-                    </select>
+                      ariaLabel="Pilih Jasa Kirim"
+                      title="Pilih Jasa Kirim"
+                      placeholder="Pilih jasa kirim..."
+                      size="sm"
+                      className="w-full"
+                    />
 
                     {isCustomJasaKirim && (
                       <input
@@ -1033,26 +1186,65 @@ export const LabelPaketTab: React.FC = () => {
               </div>
 
               {/* Pengirim */}
-              <div className="bg-slate-50 dark:bg-slate-800/30 p-3 rounded-xl border border-slate-100 dark:border-slate-800">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-2 uppercase">Pengirim</label>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
+              <div className="bg-slate-50 dark:bg-slate-800/30 p-3 rounded-xl border border-slate-100 dark:border-slate-800 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase">Pengirim</label>
+                  {(lockSenderName || lockSenderPhone) && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300">
+                      <Lock className="w-2.5 h-2.5 shrink-0" />
+                      Sesuai Login Store
+                    </span>
+                  )}
+                </div>
+                {senderExtraSlot}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+                  <div className="flex flex-col">
+                    <label className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1 leading-4">
+                      Nama Pengirim
+                    </label>
                     <input
                       type="text"
                       value={pengirimNama}
-                      onChange={e => setPengirimNama(e.target.value)}
+                      readOnly={lockSenderName}
+                      onChange={e => {
+                        if (!lockSenderName) setPengirimNama(e.target.value);
+                      }}
                       placeholder="Nama Pengirim"
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                      className={`w-full px-3 py-2 border rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500 ${
+                        lockSenderName
+                          ? 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-not-allowed'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white'
+                      }`}
                     />
+                    {senderHelperText && (
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+                        {senderHelperText}
+                      </p>
+                    )}
                   </div>
-                  <div>
+                  <div className="flex flex-col">
+                    <label className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1 leading-4">
+                      No. Telp Pengirim
+                    </label>
                     <input
                       type="text"
                       value={pengirimTelp}
-                      onChange={e => setPengirimTelp(e.target.value)}
-                      placeholder="Telp Pengirim (Opsional)"
-                      className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                      readOnly={lockSenderPhone}
+                      onChange={e => {
+                        if (!lockSenderPhone) setPengirimTelp(e.target.value);
+                      }}
+                      placeholder={lockSenderPhone ? '-' : 'Telp Pengirim (Opsional)'}
+                      className={`w-full px-3 py-2 border rounded-lg text-xs font-medium font-mono focus:ring-2 focus:ring-indigo-500 ${
+                        lockSenderPhone
+                          ? 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-not-allowed'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white'
+                      }`}
                     />
+                    {phoneHelperText && (
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+                        {phoneHelperText}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1103,7 +1295,7 @@ export const LabelPaketTab: React.FC = () => {
                       className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {isSavingAddress ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                      Simpan ke Database (Auto-Fill)
+                      Simpan ke Auto-Fill
                     </button>
                   </div>
                 </div>
@@ -1195,10 +1387,10 @@ export const LabelPaketTab: React.FC = () => {
                     onClick={handleSaveQueueToDatabase}
                     disabled={isSavingQueue}
                     className="flex-1 px-3 py-2 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
-                    title="Simpan semua alamat penerima yang ada di antrean ke Database Supabase"
+                    title="Simpan semua alamat penerima dari antrean ke daftar Auto-Fill"
                   >
                     {isSavingQueue ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />}
-                    Simpan ke DB
+                    Simpan ke Auto-Fill
                   </button>
                 </div>
               )}
@@ -1244,9 +1436,15 @@ export const LabelPaketTab: React.FC = () => {
                             {lbl.ekspedisi}
                           </span>
                         )}
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {lbl.invoice_no}
-                        </span>
+                        {lbl.invoice_no ? (
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {lbl.invoice_no}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[9.5px] font-bold">
+                            ID kosong
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-1">
                         {lbl.penerima_alamat}
@@ -1292,92 +1490,92 @@ export const LabelPaketTab: React.FC = () => {
         ELEMEN CETAK A6 (Hanya terlihat saat window.print() aktif)
         ========================================================
       */}
-      <div id="print-area-paket" className="hidden print:block text-black bg-white">
+      <div id={effectivePrintAreaId} className="hidden print:block text-black bg-white">
         {labels.map((lbl, idx) => (
           <div
             key={lbl.id || idx}
-            className="page-break-paket w-[105mm] h-[148mm] box-border p-[4mm] bg-white flex flex-col justify-between relative overflow-hidden"
+            className="page-break-paket wms-a6-label-sheet w-[105mm] h-[148mm] box-border bg-white"
           >
-            <div className="w-full h-full border-[2.5px] border-black flex flex-col justify-between box-border">
-              
-              {/* TOP SECTION: Header & Courier Info */}
-              <div>
-                 {/* 1. Header Bar: EKSPEDISI & NO RESI / INVOICE */}
-                 <div className="border-b-[2.5px] border-black p-3 bg-white flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                       <span className="text-[18px] font-black tracking-wider uppercase">{lbl.ekspedisi || 'REGULAR'}</span>
-                    </div>
-                    <div className="text-right">
-                       <div className="text-[10px] font-bold text-gray-500 uppercase">ID PAKET</div>
-                       <div className="text-[13px] font-black font-mono tracking-tight">{lbl.invoice_no || '-'}</div>
-                    </div>
-                 </div>
-
-                 {/* 2. Addresses Area: Penerima & Pengirim + QR */}
-                 <div className="border-b-[2.5px] border-black flex">
-                    {/* Penerima & Pengirim (Left Box) */}
-                    <div className="flex-1 p-3 border-r-[2.5px] border-black flex flex-col justify-between">
-                      {/* Penerima */}
-                      <div className="mb-3">
-                        <div className="text-[9px] font-black uppercase text-gray-600 mb-0.5 tracking-wider">PENERIMA:</div>
-                        <div className="text-[14px] font-black leading-tight text-black mb-1">{lbl.penerima_nama || '-'}</div>
-                        <div className="text-[11px] font-bold text-gray-800 leading-snug whitespace-pre-wrap">{lbl.penerima_alamat || '-'}</div>
-                        {lbl.penerima_telp && (
-                          <div className="text-[11px] font-black font-mono text-black mt-1">Telp: {lbl.penerima_telp}</div>
-                        )}
+            <div className="w-full h-full p-[3.5mm] box-border flex flex-col">
+              <div className="wms-a6-label-frame w-full h-full border-[2px] border-black flex flex-col justify-between box-border">
+                
+                {/* TOP SECTION: Header & Courier Info */}
+                <div>
+                   {/* 1. Header Bar: EKSPEDISI & NO RESI / INVOICE */}
+                   <div className="border-b-[2px] border-black p-3 bg-white flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                         <span className="text-[16px] font-black tracking-wider uppercase leading-tight break-words">{lbl.ekspedisi || 'REGULAR'}</span>
                       </div>
-
-                      {/* Pengirim */}
-                      <div className="pt-2 border-t border-dashed border-gray-400 flex items-start justify-between">
-                        <div>
-                          <div className="text-[8.5px] font-black uppercase text-gray-600 mb-0.5">PENGIRIM:</div>
-                          <div className="text-[11px] font-black text-black leading-tight">{lbl.pengirim_nama || 'CHOCOCHIPS'}</div>
-                        </div>
-                        {lbl.pengirim_telp && (
-                          <div className="text-right pl-2 border-l border-gray-300">
-                            <div className="text-[9px] font-black uppercase text-gray-600 mb-0.5">No. Telp:</div>
-                            <div className="text-[11px] font-bold font-mono text-gray-800 leading-tight">{lbl.pengirim_telp}</div>
-                          </div>
-                        )}
+                      <div className="text-right shrink-0">
+                         <div className="text-[9.5px] font-bold text-gray-500 uppercase">ID PAKET</div>
+                         <div className="text-[12.5px] font-black font-mono tracking-tight whitespace-nowrap">{lbl.invoice_no || '-'}</div>
                       </div>
-                    </div>
-            
-                    {/* QR Code and ID */}
-                    <div className="w-[110px] p-2 flex flex-col items-center justify-center shrink-0">
-                      {lbl.qr_data_url ? (
-                        <img
-                          src={lbl.qr_data_url}
-                          alt="QR Code"
-                          className="w-[75px] h-[75px] block object-contain mb-1.5"
-                        />
-                      ) : (
-                        <QrCodeImage
-                          text={lbl.qr_content || `Manual paket + ID: ${lbl.invoice_no}`}
-                          size={75}
-                        />
-                      )}
-                      <div className="text-[10px] font-black text-center break-all mb-0.5 text-black leading-tight">
-                        ID: {lbl.invoice_no || ''}
-                      </div>
-                    </div>
-                 </div>
-            
-                 {/* 3. Warning Box: PERHATIAN JANGAN DITERIMA JIKA RUSAK */}
-                 <div className="border-b-[2px] border-black py-1.5 px-2 bg-gray-100 flex items-center justify-center text-center break-inside-avoid">
-                   <div className="text-[8.5px] font-black text-black tracking-wide uppercase leading-tight">
-                     ⚠️ PERHATIAN: JANGAN DITERIMA JIKA KONDISI PAKET RUSAK ATAU SEGEL TERBUKA &bull; MOHON DOKUMENTASIKAN PENERIMAAN DAN UNBOXING PAKET UNTUK KLAIM KOMPLAIN PAKET YANG DITERIMA
                    </div>
-                 </div>
-              </div>
-            
-              {/* BOTTOM DYNAMIC AREA: Catatan/Deskripsi for Cetak Label */}
-              <div className="p-3 bg-white flex-1 flex flex-col">
-                 <div className="text-[12px] font-black uppercase text-gray-600 border-b border-black pb-1 mb-2">CATATAN / DESKRIPSI PAKET</div>
-                 <div className="text-[14px] font-bold text-black whitespace-pre-wrap flex-1">
-                    {lbl.deskripsi || '-'}
-                 </div>
-              </div>
 
+                   {/* 2. Addresses Area: Penerima & Pengirim + QR */}
+                   <div className="border-b-[2px] border-black flex">
+                      {/* Penerima & Pengirim (Left Box) */}
+                      <div className="flex-1 min-w-0 p-2.5 border-r-[2px] border-black flex flex-col justify-between">
+                        {/* Penerima */}
+                        <div className="mb-2.5 min-w-0">
+                          <div className="text-[8.5px] font-black uppercase text-gray-600 mb-0.5 tracking-wider">PENERIMA:</div>
+                          <div className="text-[13.5px] font-black leading-tight text-black mb-1 break-words">{lbl.penerima_nama || '-'}</div>
+                          <div className="text-[10.5px] font-bold text-gray-800 leading-snug whitespace-pre-wrap break-words">{lbl.penerima_alamat || '-'}</div>
+                          {lbl.penerima_telp && (
+                            <div className="text-[10.5px] font-black font-mono text-black mt-1">Telp: {lbl.penerima_telp}</div>
+                          )}
+                        </div>
+
+                        {/* Pengirim (2 baris ringkas anti-tabrakan garis QR) */}
+                        <div className="pt-2 border-t border-dashed border-gray-400 min-w-0">
+                          <div className="text-[8.5px] font-black uppercase text-gray-600 mb-0.5">PENGIRIM:</div>
+                          <div className="text-[10.5px] font-black text-black leading-tight break-words">{lbl.pengirim_nama || 'CHOCOCHIPS'}</div>
+                          {lbl.pengirim_telp && (
+                            <div className="text-[10px] font-bold font-mono text-gray-800 leading-tight mt-0.5 whitespace-nowrap">
+                              <span className="font-sans font-black uppercase text-gray-600 text-[8.5px] mr-1">No. Telp:</span>
+                              {lbl.pengirim_telp}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+              
+                      {/* QR Code and ID */}
+                      <div className="w-[104px] p-2 flex flex-col items-center justify-center shrink-0">
+                        {lbl.qr_data_url ? (
+                          <img
+                            src={lbl.qr_data_url}
+                            alt="QR Code"
+                            className="w-[72px] h-[72px] block object-contain mb-1.5"
+                          />
+                        ) : (
+                          <QrCodeImage
+                            text={lbl.qr_content || `Manual paket + ID: ${lbl.invoice_no}`}
+                            size={72}
+                          />
+                        )}
+                        <div className="text-[9.5px] font-black text-center break-all mb-0.5 text-black leading-tight">
+                          ID: {lbl.invoice_no || '-'}
+                        </div>
+                      </div>
+                   </div>
+              
+                   {/* 3. Warning Box: PERHATIAN JANGAN DITERIMA JIKA RUSAK */}
+                   <div className="border-b-[2px] border-black py-1.5 px-2 bg-gray-100 flex items-center justify-center text-center break-inside-avoid">
+                     <div className="text-[8px] font-black text-black tracking-wide uppercase leading-tight">
+                       ⚠️ PERHATIAN: JANGAN DITERIMA JIKA KONDISI PAKET RUSAK ATAU SEGEL TERBUKA &bull; MOHON DOKUMENTASIKAN PENERIMAAN DAN UNBOXING PAKET UNTUK KLAIM KOMPLAIN PAKET YANG DITERIMA
+                     </div>
+                   </div>
+                </div>
+              
+                {/* BOTTOM DYNAMIC AREA: Catatan/Deskripsi for Cetak Label */}
+                <div className="wms-a6-clip p-3 bg-white flex-1 flex flex-col min-h-0">
+                   <div className="text-[11px] font-black uppercase text-gray-600 border-b border-black pb-1 mb-2 shrink-0">CATATAN / DESKRIPSI PAKET</div>
+                   <div className="text-[13px] font-bold text-black whitespace-pre-wrap break-words flex-1">
+                      {lbl.deskripsi || '-'}
+                   </div>
+                </div>
+
+              </div>
             </div>
           </div>
         ))}

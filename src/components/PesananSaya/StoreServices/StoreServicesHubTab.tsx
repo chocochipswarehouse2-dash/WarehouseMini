@@ -4,18 +4,21 @@ import {
   ClipboardCheck,
   FlaskConical,
   PackagePlus,
+  Printer,
   ShoppingBag,
   Store,
 } from 'lucide-react';
 import { ProductItem, UserSession } from '../../../types';
+import type { StoreServiceSubTab } from '../../../services/storeServicesHubService';
 import { ExpandingTabItem, MobileExpandingTabs } from '../../common/MobileExpandingTabs';
 import { PageInfoButton } from '../../common/PageInfoButton';
 import { StoreBarcodeRequestSection } from './StoreBarcodeRequestSection';
 import { StoreSjCheckSection } from './StoreSjCheckSection';
 import { StoreBuyingStaffSection } from './StoreBuyingStaffSection';
 import { StoreProductRequestSection } from './StoreProductRequestSection';
+import { StoreLabelPaketSection } from './StoreLabelPaketSection';
 
-export type StoreServiceSubTab = 'barcode' | 'cek_sj' | 'buying_staff' | 'request_produk';
+export type { StoreServiceSubTab };
 
 interface StoreServicesHubTabProps {
   session: UserSession | null;
@@ -43,7 +46,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
         pending?.subTab === 'barcode' ||
         pending?.subTab === 'cek_sj' ||
         pending?.subTab === 'buying_staff' ||
-        pending?.subTab === 'request_produk'
+        pending?.subTab === 'request_produk' ||
+        pending?.subTab === 'label_paket'
       ) {
         return pending.subTab;
       }
@@ -87,7 +91,13 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
     const applyTarget = (raw: any) => {
       if (!raw || typeof raw !== 'object') return;
       const st = raw.subTab as StoreServiceSubTab | undefined;
-      if (st === 'barcode' || st === 'cek_sj' || st === 'buying_staff' || st === 'request_produk') {
+      if (
+        st === 'barcode' ||
+        st === 'cek_sj' ||
+        st === 'buying_staff' ||
+        st === 'request_produk' ||
+        st === 'label_paket'
+      ) {
         setActiveSubTab(st);
         setVisitedSubTabs((prev) => {
           if (prev.has(st)) return prev;
@@ -163,12 +173,20 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
         icon: PackagePlus,
         buttonId: 'tab-store-service-request-produk',
       },
+      {
+        id: 'label_paket',
+        label: 'Label Paket',
+        shortLabel: 'Label',
+        desktopLabel: 'Label Paket',
+        icon: Printer,
+        buttonId: 'tab-store-service-label-paket',
+      },
     ],
     []
   );
 
   return (
-    <div className="w-full max-w-full space-y-3">
+    <div className="w-full max-w-full space-y-3 pb-[calc(110px+env(safe-area-inset-bottom))] lg:pb-4">
       {/* Header & Development Trial Status Strip */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-2.5">
@@ -183,7 +201,7 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
               </span>
               <PageInfoButton title="Panduan Layanan Store (Tahap Uji Coba)">
                 <p>
-                  Modul ini menghimpun 4 layanan operasional antara Store dan Warehouse yang sedang dalam tahap pengembangan uji coba:
+                  Modul ini menghimpun 5 layanan operasional antara Store dan Warehouse yang sedang dalam tahap pengembangan uji coba:
                 </p>
                 <ul className="list-disc pl-4 space-y-1">
                   <li>
@@ -197,6 +215,9 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
                   </li>
                   <li>
                     <strong>Request Produk ke Store:</strong> Hanya melayani Kurir Internal (jadwal kirim) atau Instan / Same Day dengan koordinasi stok terlebih dahulu lewat chat langsung ke Warehouse.
+                  </li>
+                  <li>
+                    <strong>Label Paket:</strong> Cetak label pengiriman A6 untuk paket Store dengan <strong>ID Paket diisi manual</strong>, sedangkan Nama &amp; No. Telp Pengirim otomatis sesuai akun Store yang login. Dilengkapi <strong>Template CSV</strong>, <strong>Import CSV</strong>, dan <strong>Auto-Fill</strong>.
                   </li>
                 </ul>
               </PageInfoButton>
@@ -290,6 +311,18 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
               userIsAdmin={userIsAdmin}
               focusedQuery={focusedTarget?.subTab === 'request_produk' ? focusedTarget.query : undefined}
               focusToken={focusedTarget?.subTab === 'request_produk' ? focusedTarget.token : undefined}
+              onShowToast={onShowToast}
+            />
+          </div>
+        )}
+
+        {visitedSubTabs.has('label_paket') && (
+          <div className={activeSubTab === 'label_paket' ? 'block' : 'hidden'}>
+            <StoreLabelPaketSection
+              session={session}
+              isStoreUser={isStoreUser}
+              userAssignedStore={userAssignedStore}
+              userIsAdmin={userIsAdmin}
               onShowToast={onShowToast}
             />
           </div>

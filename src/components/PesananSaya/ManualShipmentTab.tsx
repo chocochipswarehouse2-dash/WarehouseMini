@@ -1292,7 +1292,8 @@ _WMS Warehouse System_`;
             target.storeServiceSubTab === 'barcode' ||
             target.storeServiceSubTab === 'cek_sj' ||
             target.storeServiceSubTab === 'buying_staff' ||
-            target.storeServiceSubTab === 'request_produk'
+            target.storeServiceSubTab === 'request_produk' ||
+            target.storeServiceSubTab === 'label_paket'
           ) {
             setStoreServicesInitialSubTab(target.storeServiceSubTab);
           }

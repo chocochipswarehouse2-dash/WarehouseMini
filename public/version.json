@@ -1,11 +1,11 @@
 {
-  "version": "v4.19.7",
-  "versionCode": 41907,
+  "version": "v4.20.0",
+  "versionCode": 42000,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41907-1405",
-  "releaseTitle": "WMS v4.19.7 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v42000-1935",
+  "releaseTitle": "WMS v4.20.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Perbaikan layout cetak Label Thermal A6 (100x150mm): kunci tinggi 1 halaman & bingkai luar, cegah tabrakan No. Telp Pengirim & kolom tabel produk, serta hilangkan margin kanan kosong"
+    "Tambah modul Label Paket di Layanan Store (ID Paket manual, pengirim otomatis sesuai Store login, Template/Import CSV & Auto-Fill)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

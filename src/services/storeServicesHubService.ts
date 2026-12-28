@@ -51,11 +51,13 @@ import { addNotificationToHub } from './notificationHubService';
 // TYPES & INTERFACES
 // =============================================================================
 
-export type StoreServiceSubTab =
+export type StoreServiceCollectionKey =
   | 'barcode'
   | 'cek_sj'
   | 'buying_staff'
   | 'request_produk';
+
+export type StoreServiceSubTab = StoreServiceCollectionKey | 'label_paket';
 
 export type BarcodeRequestStatus =
   | 'pending'
@@ -262,7 +264,7 @@ interface CollectionSpec {
   idbKey: string;
 }
 
-const COLLECTIONS: Record<StoreServiceSubTab, CollectionSpec> = {
+const COLLECTIONS: Record<StoreServiceCollectionKey, CollectionSpec> = {
   barcode: {
     table: 'store_barcode_requests',
     docKey: 'wms_store_barcode_requests_v1',
@@ -356,7 +358,7 @@ function parseJsonArray<T>(raw: unknown): T[] {
 }
 
 async function fetchCollectionRecords<T extends { id: string; created_at?: string; updated_at?: string }>(
-  key: StoreServiceSubTab,
+  key: StoreServiceCollectionKey,
   forceRefresh = false
 ): Promise<{ items: T[]; storageMode: 'supabase_b' | 'system_docs' }> {
   const spec = COLLECTIONS[key];
@@ -527,7 +529,7 @@ async function fetchCollectionRecords<T extends { id: string; created_at?: strin
 }
 
 async function upsertCollectionRecord<T extends { id: string; created_at?: string; updated_at?: string }>(
-  key: StoreServiceSubTab,
+  key: StoreServiceCollectionKey,
   record: T
 ): Promise<T> {
   const spec = COLLECTIONS[key];
@@ -637,7 +639,7 @@ async function upsertCollectionRecord<T extends { id: string; created_at?: strin
 }
 
 async function deleteCollectionRecord<T extends { id: string }>(
-  key: StoreServiceSubTab,
+  key: StoreServiceCollectionKey,
   id: string
 ): Promise<void> {
   const spec = COLLECTIONS[key];
@@ -727,7 +729,7 @@ async function deleteCollectionRecord<T extends { id: string }>(
   }).catch(() => {});
 }
 
-export function invalidateStoreServicesCache(key?: StoreServiceSubTab): void {
+export function invalidateStoreServicesCache(key?: StoreServiceCollectionKey): void {
   if (key) {
     listCacheMap.delete(key);
   } else {
