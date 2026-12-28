@@ -917,6 +917,10 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                             >
                               {isFisikOnlyBlock ? (
                                 <span className="text-xs font-semibold opacity-50">—</span>
+                              ) : block.dp < 0 ? (
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-rose-100/90 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300/80 dark:border-rose-800">
+                                  {block.dp.toLocaleString('id-ID')}
+                                </span>
                               ) : (
                                 block.dp.toLocaleString('id-ID')
                               )}
@@ -1214,7 +1218,15 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                             <div className="flex items-center gap-2.5 font-mono tabular-nums shrink-0">
                               <span className="text-slate-400">
                                 DP{' '}
-                                <strong className={isFisikOnlyBlock ? 'text-slate-400 font-semibold' : 'text-blue-600 dark:text-blue-400 font-bold'}>
+                                <strong
+                                  className={
+                                    isFisikOnlyBlock
+                                      ? 'text-slate-400 font-semibold'
+                                      : block.dp < 0
+                                      ? 'text-rose-600 dark:text-rose-400 font-bold'
+                                      : 'text-blue-600 dark:text-blue-400 font-bold'
+                                  }
+                                >
                                   {isFisikOnlyBlock ? '—' : block.dp.toLocaleString('id-ID')}
                                 </strong>
                               </span>
@@ -1402,7 +1414,11 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                         <span className="uppercase truncate">{block.label}</span>
                       </div>
                       <div
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-black font-mono shrink-0 ${style.cardDpBadge}`}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-black font-mono shrink-0 ${
+                          !isFisikOnlyBlock && block.dp < 0
+                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300/80 dark:border-rose-800'
+                            : style.cardDpBadge
+                        }`}
                         title={block.channelsText}
                       >
                         {isFisikOnlyBlock ? (

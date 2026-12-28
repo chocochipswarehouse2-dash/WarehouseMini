@@ -15,18 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.19.3",
-  "versionCode": 41903,
+  "version": "v4.19.4",
+  "versionCode": 41904,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41903-1126",
-  "releaseTitle": "WMS v4.19.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v41904-1248",
+  "releaseTitle": "WMS v4.19.4 — Tampilkan Blok DealPOS Minus di Tabel Inventory",
   "releaseNotes": [
-    "Perbaikan tampilan header tabel (sticky/freeze) pada modul Internal Request agar tidak bergeser menutupi baris pertama saat dibuka maupun di-scroll."
+    "Perbaikan composeAreaRows & filter DP_ONLY agar blok komparasi DealPOS bernilai minus (mis. MAP -2 / WH -1 / QC -1) tetap tampil di tabel Inventory dan tidak saling meniadakan saat penjumlahan nol",
+    "Penandaan visual angka DP minus di Desktop, Mobile Tabel, & Kartu Inventory"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.19.3",
+    "versionCode": 41903,
+    "buildDate": "28 Desember 2026",
+    "buildHash": "wms-261228-v41903-1126",
+    "releaseTitle": "WMS v4.19.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Perbaikan tampilan header tabel (sticky/freeze) pada modul Internal Request agar tidak bergeser menutupi baris pertama saat dibuka maupun di-scroll."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.19.2",
     "versionCode": 41902,
@@ -101,17 +113,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.15.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Pergerakan Tren Pesanan kini mendukung tampilan Gabungan Semua Platform, Pisah Garis Per Platform, dan filter 1-klik per kanal (Shopee, TikTok, Manual, Website, dll.) lengkap dengan MA 7 hari & YoY tanpa tambahan egress."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.14.1",
-    "versionCode": 41401,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41401-1512",
-    "releaseTitle": "WMS v4.14.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Dukungan Multi-Select PIC (Multiple Choice + PIC kustom) pada Urutan Panduan SOP dan PIC Utama Area, kompatibel Desktop & Mobile"
     ],
     "minSupportedVersion": "v2.0.0"
   }

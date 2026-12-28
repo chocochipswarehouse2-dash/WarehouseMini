@@ -131,7 +131,7 @@ const SORT_OPTIONS: Array<{ value: InventorySortOption; label: string; shortLabe
 const STOCK_STATUS_OPTIONS: Array<{ value: InventoryStockStatusFilter; label: string; shortLabel: string }> = [
   { value: 'ADA_STOK', label: 'Ada Stok (Aktif)', shortLabel: 'Ada Stok' },
   { value: 'FISIK_ONLY', label: 'Fisik di Rak > 0', shortLabel: 'Fisik > 0' },
-  { value: 'DP_ONLY', label: 'Ada di DP, Fisik 0', shortLabel: 'DP > 0, Fisik 0' },
+  { value: 'DP_ONLY', label: 'Ada di DP, Fisik 0', shortLabel: 'DP ≠ 0, Fisik 0' },
   { value: 'STOK_MINUS', label: 'Stok Minus / Anomali', shortLabel: 'Stok Minus' },
   { value: 'TANPA_MASTER', label: 'Anomali Master (Tanpa Master)', shortLabel: 'Tanpa Master' },
   { value: 'ALL', label: 'Semua Master Produk', shortLabel: 'Semua Master' },

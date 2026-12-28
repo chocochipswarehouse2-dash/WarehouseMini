@@ -4,6 +4,13 @@
 
 ---
 
+## v4.19.4 — 28 Desember 2026
+- **Tampilkan Blok Komparasi DealPOS Minus di Tabel Inventory (`src/components/inventory/inventoryModel.ts`, `src/components/inventory/InventoryList.tsx`, `src/components/InventoryView.tsx`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`)**:
+  - Memperbaiki `composeAreaRows` (bagian stok fisik & katalog 0 fisik) agar memancarkan baris blok komparasi untuk **semua nilai `groupDps[gi] !== 0`** (sebelumnya `> 0`, sehingga nilai minus seperti `BF26KTN47PID` `MAP = -2` hilang padahal `QC = 3` tampil) serta mengubah `fallback` legacy `(dpTotal || 0) !== 0`.
+  - Memperbaiki perhitungan `isSkuActive` agar mengecek nilai non-nol per blok (`hasAnyNonZeroBlock` / `activeIndices.some(...)`), sehingga blok berlawanan tanda (mis. `ZF26LTN17MRD` `MAP = -1` + `WH = +1`) tidak saling meniadakan menjadi `active = false`.
+  - Memperbarui filter `DP_ONLY` menjadi `r.dp !== 0 && r.qty <= 0` (`shortLabel: 'DP ≠ 0, Fisik 0'`). `STOK_MINUS` tetap khusus anomali rak fisik minus (DP minus difilter lewat filter kolom `DP < 0`).
+  - Menambahkan penandaan visual rose pill/teks untuk angka `DP < 0` di Tabel Desktop, Daftar Mobile Compact, dan Kartu Mobile.
+
 ## v4.19.3 — 28 Desember 2026
 - **Perbaikan Sticky Table Header ("Table Freeze") pada Modul Internal Request (`src/components/PesananSaya/InternalRequestOrderViews.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)**:
   - Mengubah wrapper kartu tabel di `InternalRequestOrderViews.tsx` (baris 411) dari `overflow-hidden` menjadi `overflow-x-clip` agar tidak membentuk scroll container baru yang membuat header `<th>` sticky (`top: var(--wms-sticky-top, 45px)`) bergeser ~45px ke bawah dan menutupi baris pertama (menyisakan strip abu-abu kosong di atas tabel).

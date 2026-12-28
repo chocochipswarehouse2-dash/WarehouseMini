@@ -1360,7 +1360,7 @@ export function composeAreaRows(
     if (
       !hasPerChannelMap &&
       sumGroupDps === 0 &&
-      (base?.dpTotal || 0) > 0 &&
+      (base?.dpTotal || 0) !== 0 &&
       activeGroups.length > 0 &&
       activeGroups[0].id === 'comp_commercial'
     ) {
@@ -1417,9 +1417,9 @@ export function composeAreaRows(
       }
     }
 
-    // Jika sebuah kelompok komparasi punya DP > 0 namun belum ada fisik di rak, tambahkan 1 baris placeholder
+    // Jika sebuah kelompok komparasi punya DP !== 0 namun belum ada fisik di rak, tambahkan 1 baris placeholder
     for (let gi = 0; gi < activeGroups.length; gi++) {
-      if (entriesByGroup[gi].length === 0 && groupDps[gi] > 0) {
+      if (entriesByGroup[gi].length === 0 && groupDps[gi] !== 0) {
         const fbArea = displayAreaName(
           activeGroups[gi].fallbackAreaOnDpOnly || activeGroups[gi].wmsAreas[0] || 'Warehouse'
         );
@@ -1495,7 +1495,13 @@ export function composeAreaRows(
 
     const skuTotalFisik = commercialFisikTotal + perbaikanFisikTotal;
     const skuTotalDp = commercialDp + perbaikanDp;
-    const isSkuActive = skuTotalFisik !== 0 || skuTotalDp !== 0;
+    const hasAnyNonZeroBlock = builtBlocks.some(
+      (blk) =>
+        blk.dp !== 0 ||
+        blk.fisikTotal !== 0 ||
+        blk.entries.some((e) => e.totalQty !== 0 || e.locs.some((l) => l.qty !== 0))
+    );
+    const isSkuActive = skuTotalFisik !== 0 || skuTotalDp !== 0 || hasAnyNonZeroBlock;
 
     let emittedInSku = 0;
     for (let b = 0; b < builtBlocks.length; b++) {
@@ -1563,7 +1569,7 @@ export function composeAreaRows(
     if (
       !hasPerChannelMap &&
       sumGroupDps === 0 &&
-      (base.dpTotal || 0) > 0 &&
+      (base.dpTotal || 0) !== 0 &&
       activeGroups.length > 0 &&
       activeGroups[0].id === 'comp_commercial'
     ) {
@@ -1572,7 +1578,7 @@ export function composeAreaRows(
 
     const activeIndices: number[] = [];
     for (let gi = 0; gi < activeGroups.length; gi++) {
-      if (groupDps[gi] > 0) activeIndices.push(gi);
+      if (groupDps[gi] !== 0) activeIndices.push(gi);
     }
     if (activeIndices.length === 0 && activeGroups.length > 0) {
       activeIndices.push(0);
@@ -1587,7 +1593,7 @@ export function composeAreaRows(
     }
 
     const skuTotalDp = commercialDp + perbaikanDp;
-    const isSkuActive = skuTotalDp !== 0;
+    const isSkuActive = activeIndices.some((gi) => groupDps[gi] !== 0);
     const totalSkuRows = activeIndices.length;
 
     for (let k = 0; k < activeIndices.length; k++) {
@@ -2016,7 +2022,7 @@ export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter)
     } else if (stockStatus === 'FISIK_ONLY') {
       if (r.qty <= 0) continue;
     } else if (stockStatus === 'DP_ONLY') {
-      if (!(r.dp > 0 && r.qty <= 0)) continue;
+      if (!(r.dp !== 0 && r.qty <= 0)) continue;
     } else if (stockStatus === 'STOK_MINUS') {
       const hasNegLoc = r.locations.some((l) => l.qty < 0);
       if (!(r.qty < 0 || r.isNeg || hasNegLoc)) continue;

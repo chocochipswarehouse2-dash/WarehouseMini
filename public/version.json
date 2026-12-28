@@ -1,11 +1,12 @@
 {
-  "version": "v4.19.3",
-  "versionCode": 41903,
+  "version": "v4.19.4",
+  "versionCode": 41904,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41903-1126",
-  "releaseTitle": "WMS v4.19.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v41904-1248",
+  "releaseTitle": "WMS v4.19.4 — Tampilkan Blok DealPOS Minus di Tabel Inventory",
   "releaseNotes": [
-    "Perbaikan tampilan header tabel (sticky/freeze) pada modul Internal Request agar tidak bergeser menutupi baris pertama saat dibuka maupun di-scroll."
+    "Perbaikan composeAreaRows & filter DP_ONLY agar blok komparasi DealPOS bernilai minus (mis. MAP -2 / WH -1 / QC -1) tetap tampil di tabel Inventory dan tidak saling meniadakan saat penjumlahan nol",
+    "Penandaan visual angka DP minus di Desktop, Mobile Tabel, & Kartu Inventory"
   ],
   "minSupportedVersion": "v2.0.0"
 }
