@@ -1643,7 +1643,7 @@ export const DEFAULT_SOP_WORKFLOWS: SopWorkflowModule[] = [
     docCode: 'SOP-QC-01',
     version: 'Rev 1.0',
     phase: 'Improvement Design',
-    title: '6. SOP Quality Control (QC) Fashion Wanita — Step-by-Step, Sortir & Penanganan Bahan',
+    title: 'SOP Quality Control (QC)',
     owner: 'QC Lead / Kepala Gudang',
     effectiveDate: '27 Desember 2026',
     scope: 'Panduan langkah demi langkah pemeriksaan kualitas (QC) khusus busana wanita (Dress, Innerwear, Top, Cardigan, Knit, Pants, Skirt, Skort, Set, Jumpsuit), penanganan bahan khusus (Jeans, Knit, Imlek/Organik, Mudah Luntur, Mudah Kusut), penempelan stiker QC PASS, dan pemilahan 4 keranjang sortir.',

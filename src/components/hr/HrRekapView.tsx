@@ -124,6 +124,10 @@ import {
   PayrollAbsenceDetailItem,
   PayrollAuditWarning,
 } from '../../utils/hrPayrollUtils';
+import {
+  calculateLemburDurationHours,
+  roundLemburDurationHours,
+} from '../../utils/hrValidationUtils';
 
 interface HrRekapViewProps {
   session: UserSession | null;
@@ -388,19 +392,27 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
     if (!editingLembur) return;
     setActionLoadingId(editingLembur.id);
     try {
+      const rate = Number(editingLembur.rate_lembur) || 10000;
+      const roundedDur = roundLemburDurationHours(Number(editingLembur.durasi_jam) || 0);
+      const syncedTotal = Math.round(roundedDur * rate);
       await updateLemburRecord(editingLembur.id, {
         tanggal: editingLembur.tanggal,
         jam_mulai: editingLembur.jam_mulai,
         jam_selesai: editingLembur.jam_selesai,
-        durasi_jam: editingLembur.durasi_jam,
+        durasi_jam: roundedDur,
+        rate_lembur: rate,
         deskripsi: editingLembur.deskripsi,
-        total_lembur: editingLembur.total_lembur,
+        total_lembur: syncedTotal,
       });
       setLemburList((prev) =>
-        prev.map((l) => (l.id === editingLembur.id ? { ...editingLembur } : l))
+        prev.map((l) =>
+          l.id === editingLembur.id
+            ? { ...editingLembur, durasi_jam: roundedDur, rate_lembur: rate, total_lembur: syncedTotal }
+            : l
+        )
       );
       playSuccessBeep();
-      onShowToast('Data lembur berhasil diperbarui!', 'success');
+      onShowToast(`Data lembur diperbarui (${roundedDur} jam • Rp ${syncedTotal.toLocaleString('id-ID')})!`, 'success');
       setEditingLembur(null);
     } catch (err: any) {
       playErrorBeep();
@@ -3378,7 +3390,19 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                   <input
                     type="time"
                     value={editingLembur.jam_mulai}
-                    onChange={(e) => setEditingLembur({ ...editingLembur, jam_mulai: e.target.value })}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      const nextDur = roundLemburDurationHours(
+                        calculateLemburDurationHours(nextStart, editingLembur.jam_selesai)
+                      );
+                      const rate = Number(editingLembur.rate_lembur) || 10000;
+                      setEditingLembur({
+                        ...editingLembur,
+                        jam_mulai: nextStart,
+                        durasi_jam: nextDur,
+                        total_lembur: Math.round(nextDur * rate),
+                      });
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                   />
                 </div>
@@ -3387,7 +3411,19 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                   <input
                     type="time"
                     value={editingLembur.jam_selesai}
-                    onChange={(e) => setEditingLembur({ ...editingLembur, jam_selesai: e.target.value })}
+                    onChange={(e) => {
+                      const nextEnd = e.target.value;
+                      const nextDur = roundLemburDurationHours(
+                        calculateLemburDurationHours(editingLembur.jam_mulai, nextEnd)
+                      );
+                      const rate = Number(editingLembur.rate_lembur) || 10000;
+                      setEditingLembur({
+                        ...editingLembur,
+                        jam_selesai: nextEnd,
+                        durasi_jam: nextDur,
+                        total_lembur: Math.round(nextDur * rate),
+                      });
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                   />
                 </div>
@@ -3395,14 +3431,22 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-500 font-bold mb-1">Durasi (Jam)</label>
+                  <label className="block text-slate-500 font-bold mb-1">Durasi (Jam Bulat)</label>
                   <NumberInput
                     min={0}
-                    step={0.5}
+                    step={1}
                     allowDecimal
                     value={editingLembur.durasi_jam}
                     selectOnFocus
-                    onValueChange={(val) => setEditingLembur({ ...editingLembur, durasi_jam: val })}
+                    onValueChange={(val) => {
+                      const rate = Number(editingLembur.rate_lembur) || 10000;
+                      const rounded = roundLemburDurationHours(val);
+                      setEditingLembur({
+                        ...editingLembur,
+                        durasi_jam: val,
+                        total_lembur: Math.round(rounded * rate),
+                      });
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono"
                   />
                 </div>
@@ -3417,6 +3461,9 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                   />
                 </div>
               </div>
+              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                Aturan pembulatan gaji: ≥ 30 menit dibulatkan menjadi +1 jam penuh, di bawah 30 menit dihitung 0.
+              </p>
 
               <div>
                 <label className="block text-slate-500 font-bold mb-1">Keterangan / Alasan Pekerjaan</label>

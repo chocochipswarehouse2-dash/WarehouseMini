@@ -7,7 +7,7 @@ import {
 } from '../types';
 
 export const MAX_LEMBUR_DURATION_HOURS = 12;
-export const MIN_LEMBUR_UNCOUNTED_MINUTES = 20;
+export const MIN_LEMBUR_UNCOUNTED_MINUTES = 30;
 export const MIN_LEMBUR_DURATION_MINUTES = 30;
 export const MAX_BREAK_OVERTIME_MINUTES = 60;
 export const BACKDATE_WARNING_DAYS = 3;
@@ -162,7 +162,7 @@ function getDaysBeforeToday(isoDate: string, todayIso?: string): number {
 }
 
 /**
- * Hitung durasi jam lembur dengan pembulatan 2 desimal (misal 1.5 jam, 2 jam).
+ * Hitung durasi jam lembur aktual dengan pembulatan 2 desimal (misal 0.5 jam, 1.5 jam, 2 jam).
  * Mengembalikan 0 jika jam mulai === jam selesai atau format tidak valid.
  */
 export function calculateLemburDurationHours(jamMulai?: string | null, jamSelesai?: string | null): number {
@@ -172,6 +172,24 @@ export function calculateLemburDurationHours(jamMulai?: string | null, jamSelesa
   let diff = e - s;
   if (diff < 0) diff += 1440;
   return Math.round((diff / 60) * 100) / 100;
+}
+
+/**
+ * Aturan pembulatan durasi lembur untuk kalkulasi gaji:
+ * - Sisa menit >= 30 dibulatkan ke atas menjadi +1 jam (mis. 30–59 mnt -> 1 jam, 1j 30m -> 2 jam).
+ * - Sisa menit < 30 dihitung 0 (mis. 0–29 mnt -> 0 jam, 1j 29m -> 1 jam).
+ */
+export function roundLemburMinutesToHours(minutes: number): number {
+  if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+  return Math.floor((Math.round(minutes) + 30) / 60);
+}
+
+/**
+ * Pembulatan durasi jam lembur (desimal) menjadi jam bulat sesuai aturan payroll.
+ */
+export function roundLemburDurationHours(rawHours: number): number {
+  if (!Number.isFinite(rawHours) || rawHours <= 0) return 0;
+  return roundLemburMinutesToHours(Math.round(rawHours * 60));
 }
 
 /**
@@ -369,9 +387,11 @@ export function validateLemburSubmission(params: {
   const cleanDate = (tanggal || '').trim();
   const startNorm = normalizeTimeToHHMM(jamMulai);
   const endNorm = normalizeTimeToHHMM(jamSelesai);
-  const durationHours = calculateLemburDurationHours(startNorm, endNorm);
+  const rawDurationHours = calculateLemburDurationHours(startNorm, endNorm);
   const newInterval = toNormalizedTimeInterval(startNorm, endNorm);
   const shiftResolved = resolveWorkShiftWindow({ roster, presensi, masterShifts });
+  const durationMinutes = newInterval ? newInterval[1] - newInterval[0] : Math.round(rawDurationHours * 60);
+  const durationHours = roundLemburMinutesToHours(durationMinutes);
 
   let canUseBreakOvertimeMode = false;
   let isApprovedBreakOvertimeEligible = false;
@@ -394,30 +414,22 @@ export function validateLemburSubmission(params: {
     };
   }
 
-  const durationMinutes = Math.round(durationHours * 60);
-  if (durationHours <= 0 || durationHours > MAX_LEMBUR_DURATION_HOURS) {
+  if (rawDurationHours <= 0 || rawDurationHours > MAX_LEMBUR_DURATION_HOURS) {
     errors.push({
       code: 'INVALID_LEMBUR_DURATION',
       severity: 'error',
       title: 'Durasi Lembur Tidak Wajar',
       message:
-        durationHours > MAX_LEMBUR_DURATION_HOURS
-          ? `Durasi lembur ${durationHours} jam melebihi batas maksimal ${MAX_LEMBUR_DURATION_HOURS} jam per pengajuan. Pastikan Jam Mulai dan Jam Selesai tidak terbalik.`
+        rawDurationHours > MAX_LEMBUR_DURATION_HOURS
+          ? `Durasi lembur ${rawDurationHours} jam melebihi batas maksimal ${MAX_LEMBUR_DURATION_HOURS} jam per pengajuan. Pastikan Jam Mulai dan Jam Selesai tidak terbalik.`
           : 'Durasi lembur harus lebih dari 0 jam.',
-    });
-  } else if (durationMinutes < MIN_LEMBUR_UNCOUNTED_MINUTES) {
-    errors.push({
-      code: 'INVALID_LEMBUR_DURATION',
-      severity: 'error',
-      title: 'Durasi Lembur Di Bawah 20 Menit',
-      message: `Durasi lembur ${durationMinutes} menit tidak dihitung sebagai lembur (di bawah ${MIN_LEMBUR_UNCOUNTED_MINUTES} menit). Minimal lembur adalah ${MIN_LEMBUR_DURATION_MINUTES} menit (0,5 jam).`,
     });
   } else if (durationMinutes < MIN_LEMBUR_DURATION_MINUTES) {
     errors.push({
       code: 'INVALID_LEMBUR_DURATION',
       severity: 'error',
-      title: `Minimal Lembur ${MIN_LEMBUR_DURATION_MINUTES} Menit`,
-      message: `Durasi lembur ${durationMinutes} menit belum memenuhi syarat minimal lembur ${MIN_LEMBUR_DURATION_MINUTES} menit (0,5 jam).`,
+      title: `Lembur Di Bawah ${MIN_LEMBUR_DURATION_MINUTES} Menit (Dihitung 0 Jam)`,
+      message: `Durasi lembur ${durationMinutes} menit dihitung 0 jam (di bawah ${MIN_LEMBUR_DURATION_MINUTES} menit). Lembur 30 menit ke atas dibulatkan menjadi 1 jam penuh.`,
     });
   }
 
@@ -527,7 +539,7 @@ export function validateLemburSubmission(params: {
             code: 'BREAK_OVERTIME_APPROVAL_INFO',
             severity: 'info',
             title: 'Lembur Jam Istirahat (Khusus Persetujuan Atasan)',
-            message: `Durasi ${durationHours} jam (${startNorm}–${endNorm}) berada di jam kerja ${shiftResolved.shiftName} dan ditandai sebagai Lembur Jam Istirahat untuk ditinjau Atasan.`,
+            message: `Durasi aktual ${durationMinutes} menit (${startNorm}–${endNorm}, dihitung ${durationHours} jam) berada di jam kerja ${shiftResolved.shiftName} dan ditandai sebagai Lembur Jam Istirahat untuk ditinjau Atasan.`,
           });
         } else {
           const durationMin = newInterval[1] - newInterval[0];
@@ -537,7 +549,7 @@ export function validateLemburSubmission(params: {
             title: 'Tidak Memenuhi Syarat Lembur Jam Istirahat',
             message:
               durationMin > MAX_BREAK_OVERTIME_MINUTES
-                ? `Mode Lembur Jam Istirahat maksimal 1 jam (60 menit). Input ${startNorm}–${endNorm} berdurasi ${durationHours} jam sehingga tetap ditolak.`
+                ? `Mode Lembur Jam Istirahat maksimal 1 jam (60 menit). Input ${startNorm}–${endNorm} berdurasi ${rawDurationHours} jam sehingga tetap ditolak.`
                 : `Lembur Jam Istirahat (${startNorm}–${endNorm}) harus berada penuh di dalam rentang jam kerja ${shiftResolved.shiftName} (${workStartStr}–${workEndStr}) dan maksimal 1 jam.`,
             suggestion: `Gunakan maksimal 1 jam di dalam shift (mis. 12:00–13:00), atau matikan mode istirahat dan ajukan sebelum ${workStartStr} / sesudah ${workEndStr}.`,
           });

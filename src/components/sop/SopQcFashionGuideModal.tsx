@@ -60,10 +60,13 @@ export const SopQcFashionGuideModal: React.FC<SopQcFashionGuideModalProps> = ({
           <div className="min-w-[220px] flex-1">
             <h2 className="font-extrabold text-sm sm:text-base flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Panduan Visual QC Fashion Wanita</span>
+              <span>SOP Quality Control (QC)</span>
+              <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/10 text-amber-200">
+                SOP-QC-01
+              </span>
             </h2>
             <p className="text-[11px] text-slate-300 mt-0.5">
-              Referensi 10 kategori busana, perawatan bahan khusus, contoh cacat AQL, stiker QC PASS &amp; alur 4 keranjang sortir.
+              Standar 10 kategori busana, perawatan bahan khusus, klasifikasi cacat AQL, stiker QC PASS &amp; alur 4 keranjang sortir.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -76,14 +79,14 @@ export const SopQcFashionGuideModal: React.FC<SopQcFashionGuideModalProps> = ({
                 }}
                 className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
               >
-                <span>Buka SOP-QC-01</span>
+                <span>Buka Alur SOP-QC-01</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              aria-label="Tutup Panduan QC"
+              aria-label="Tutup SOP Quality Control (QC)"
               className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
@@ -97,7 +100,7 @@ export const SopQcFashionGuideModal: React.FC<SopQcFashionGuideModalProps> = ({
             items={tabs}
             activeId={activeTab}
             onChange={(id) => setActiveTab(id as GuideTab)}
-            ariaLabel="Tab Panduan Visual QC Fashion Wanita"
+            ariaLabel="Tab SOP Quality Control (QC)"
             expandOnMobile={false}
           />
           <span className="hidden md:inline text-[11px] text-slate-500 dark:text-slate-400 shrink-0">

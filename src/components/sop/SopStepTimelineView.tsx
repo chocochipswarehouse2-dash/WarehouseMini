@@ -8,6 +8,7 @@ import {
   Edit3,
   MapPin,
   RotateCcw,
+  Sparkles,
   User,
   Wrench,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ export interface SopStepTimelineViewProps {
   onToggleCheck: (stepKey: string) => void;
   onResetChecks: () => void;
   onSelectNode: (nodeId: string, openInspector?: boolean) => void;
+  onOpenQcGuide?: () => void;
 }
 
 export const SopStepTimelineView: React.FC<SopStepTimelineViewProps> = ({
@@ -43,6 +45,7 @@ export const SopStepTimelineView: React.FC<SopStepTimelineViewProps> = ({
   onToggleCheck,
   onResetChecks,
   onSelectNode,
+  onOpenQcGuide,
 }) => {
   const orderedNodes = useMemo(() => {
     const order = computeSopSimOrder(workflow);
@@ -115,6 +118,27 @@ export const SopStepTimelineView: React.FC<SopStepTimelineViewProps> = ({
           </button>
         )}
       </div>
+
+      {onOpenQcGuide && (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2.5 sm:px-4 sm:py-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-[200px] flex-1">
+            <div className="text-xs font-extrabold text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>Lampiran SOP Quality Control (QC)</span>
+            </div>
+            <p className="text-[11px] text-amber-900/80 dark:text-amber-200/80 mt-0.5">
+              Poster 10 kategori busana, perawatan bahan khusus, matriks cacat AQL, &amp; aturan 4 keranjang sortir.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenQcGuide}
+            className="h-9 px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-900 dark:text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <span>Buka Lampiran Visual</span>
+          </button>
+        </div>
+      )}
 
       {/* Daftar Langkah Vertikal Ramah HP */}
       <div className="space-y-3">

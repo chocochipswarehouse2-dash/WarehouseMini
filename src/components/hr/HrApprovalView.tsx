@@ -64,6 +64,7 @@ import {
   findLockedPublishedPeriod,
   formatBreakOvertimeDescription,
   isBreakOvertimeDescription,
+  roundLemburDurationHours,
   validateLemburSubmission,
   validateCutiSubmission,
 } from '../../utils/hrValidationUtils';
@@ -494,9 +495,11 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
         const existingLembur = lemburList.find((l) => l.id === editingItem.id);
         const rate = Number(editingItem.rate_lembur ?? existingLembur?.rate_lembur ?? 10000) || 10000;
         const computedDur =
-          editingItem.durasi_jam !== undefined && editingItem.durasi_jam > 0
-            ? Number(editingItem.durasi_jam)
-            : calculateLemburDurationHours(editingItem.jam_mulai, editingItem.jam_selesai);
+          editingItem.durasi_jam !== undefined && editingItem.durasi_jam >= 0
+            ? roundLemburDurationHours(Number(editingItem.durasi_jam))
+            : roundLemburDurationHours(
+                calculateLemburDurationHours(editingItem.jam_mulai, editingItem.jam_selesai)
+              );
         const syncedTotal = Math.round(computedDur * rate);
 
         await updateLemburRecord(editingItem.id, {
@@ -1776,11 +1779,13 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                         value={(editingItem.jam_mulai || '').slice(0, 5)}
                         onChange={(e) => {
                           const nextStart = e.target.value;
-                          const nextDur = calculateLemburDurationHours(nextStart, editingItem.jam_selesai);
+                          const nextDur = roundLemburDurationHours(
+                            calculateLemburDurationHours(nextStart, editingItem.jam_selesai)
+                          );
                           setEditingItem({
                             ...editingItem,
                             jam_mulai: nextStart,
-                            durasi_jam: nextDur > 0 ? nextDur : editingItem.durasi_jam,
+                            durasi_jam: nextDur,
                           });
                         }}
                         className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono"
@@ -1793,11 +1798,13 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                         value={(editingItem.jam_selesai || '').slice(0, 5)}
                         onChange={(e) => {
                           const nextEnd = e.target.value;
-                          const nextDur = calculateLemburDurationHours(editingItem.jam_mulai, nextEnd);
+                          const nextDur = roundLemburDurationHours(
+                            calculateLemburDurationHours(editingItem.jam_mulai, nextEnd)
+                          );
                           setEditingItem({
                             ...editingItem,
                             jam_selesai: nextEnd,
-                            durasi_jam: nextDur > 0 ? nextDur : editingItem.durasi_jam,
+                            durasi_jam: nextDur,
                           });
                         }}
                         className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono"
@@ -1806,10 +1813,10 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Durasi (Jam)</label>
+                      <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Durasi (Jam Bulat)</label>
                       <NumberInput
                         min={0}
-                        step={0.5}
+                        step={1}
                         allowDecimal
                         value={editingItem.durasi_jam ?? 0}
                         selectOnFocus
@@ -1820,7 +1827,7 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                     <div>
                       <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Total Lembur (Otomatis)</label>
                       <div className="w-full p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
-                        Rp {Math.round((Number(editingItem.durasi_jam) || 0) * (Number(editingItem.rate_lembur) || 10000)).toLocaleString('id-ID')}
+                        Rp {Math.round(roundLemburDurationHours(Number(editingItem.durasi_jam) || 0) * (Number(editingItem.rate_lembur) || 10000)).toLocaleString('id-ID')}
                       </div>
                     </div>
                   </div>

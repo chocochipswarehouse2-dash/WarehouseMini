@@ -63,6 +63,7 @@ import {
   findLockedPublishedPeriod,
   formatBreakOvertimeDescription,
   isBreakOvertimeDescription,
+  roundLemburDurationHours,
   validateLemburSubmission,
   validateCutiSubmission,
 } from '../../utils/hrValidationUtils';
@@ -977,12 +978,24 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
                 </div>
               </div>
 
-              <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl flex items-center justify-between font-bold">
-                <span className="text-slate-500">Estimasi Durasi:</span>
-                <span className="text-primary-500 font-black text-sm">
-                  {calculateDuration(lemburStart, lemburEnd)} Jam
-                </span>
-              </div>
+              {(() => {
+                const rawDur = calculateDuration(lemburStart, lemburEnd);
+                const rawMinutes = Math.round(rawDur * 60);
+                const roundedDur = roundLemburDurationHours(rawDur);
+                return (
+                  <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl space-y-1">
+                    <div className="flex items-center justify-between font-bold">
+                      <span className="text-slate-500">Estimasi Hitung Gaji:</span>
+                      <span className="text-primary-500 font-black text-sm">
+                        {roundedDur} Jam
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      Aktual {rawMinutes} menit · Aturan: ≥ 30 menit dibulatkan menjadi +1 jam, di bawah 30 menit dihitung 0.
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* OPSI KHUSUS: LEMBUR JAM ISTIRAHAT (MAKS 1 JAM -> MASUK APPROVAL ATASAN) */}
               <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors">

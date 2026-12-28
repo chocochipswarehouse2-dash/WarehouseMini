@@ -253,15 +253,23 @@ function mergeMissingBuiltInDefaults(
 ): SopWorkflowModule[] {
   const existingIds = new Set(activeList.map((w) => w.id));
   const defaults = cloneDefaultSopWorkflows();
-  let added = false;
-  const merged = [...activeList];
+  let changed = false;
+  const legacyQcTitle =
+    '6. SOP Quality Control (QC) Fashion Wanita — Step-by-Step, Sortir & Penanganan Bahan';
+  const merged = activeList.map((w) => {
+    if (w.id === 'wf-qc-fashion-wanita' && w.title === legacyQcTitle) {
+      changed = true;
+      return { ...w, title: 'SOP Quality Control (QC)' };
+    }
+    return w;
+  });
   for (const def of defaults) {
     if (!existingIds.has(def.id) && !knownOrArchivedIds.has(def.id)) {
       merged.push(def);
-      added = true;
+      changed = true;
     }
   }
-  return added ? sortModules(merged) : activeList;
+  return changed ? sortModules(merged) : activeList;
 }
 
 // =========================================================================

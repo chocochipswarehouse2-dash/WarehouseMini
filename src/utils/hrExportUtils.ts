@@ -6,6 +6,7 @@ import {
   LemburRecord,
   PerijinanCutiRecord,
 } from '../types';
+import { calculateLemburDurationHours, roundLemburDurationHours } from './hrValidationUtils';
 
 export interface DetailTidakMasukItem {
   no: number;
@@ -484,12 +485,24 @@ export function buildDetailedHrReport({
     let totalUangLembur = 0;
 
     myLembur.forEach((l) => {
-      const durasi = Number(l.durasi_jam) || 0;
-      const durasiMenit = Math.round(durasi * 60);
-      const uang = Number(l.total_lembur) || 0;
-      // Aturan lembur: di bawah 20 menit tidak dihitung sebagai lembur
-      if (l.status === 'Disetujui' && durasiMenit >= 20) {
-        totalJamLembur += durasi;
+      const rawDurasi = Number(l.durasi_jam) || 0;
+      const effectiveRawDurasi =
+        rawDurasi > 0 ? rawDurasi : calculateLemburDurationHours(l.jam_mulai, l.jam_selesai);
+      // Aturan lembur payroll: sisa >= 30 menit dibulatkan menjadi 1 jam, di bawah 30 menit dihitung 0 jam
+      const durasiBayar = roundLemburDurationHours(effectiveRawDurasi);
+      const rate = Number(l.rate_lembur) || 0;
+      const rawTotal = Number(l.total_lembur) || 0;
+      const uang =
+        durasiBayar <= 0
+          ? 0
+          : rate > 0
+          ? Math.round(durasiBayar * rate)
+          : rawDurasi > 0 && rawTotal > 0
+          ? Math.round((rawTotal / rawDurasi) * durasiBayar)
+          : Math.round(rawTotal);
+
+      if (l.status === 'Disetujui' && durasiBayar > 0) {
+        totalJamLembur += durasiBayar;
         totalUangLembur += uang;
       }
 
@@ -501,7 +514,7 @@ export function buildDetailedHrReport({
         divisi: kDivisi,
         jamMulai: (l.jam_mulai || '').slice(0, 5),
         jamSelesai: (l.jam_selesai || '').slice(0, 5),
-        durasiJam: durasi,
+        durasiJam: durasiBayar,
         deskripsi: l.deskripsi || '-',
         status: l.status,
         approvedBy: l.approved_by || '-',

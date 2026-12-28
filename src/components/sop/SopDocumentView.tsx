@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Loader2, ShieldCheck, Sparkles } from 'lucide-react';
 import {
   SopReadAckRecord,
   SopWorkflowModule,
@@ -15,6 +15,7 @@ export interface SopDocumentViewProps {
   myAckForCurrentVersion?: SopReadAckRecord | null;
   confirmingAck?: boolean;
   onConfirmRead?: () => void;
+  onOpenQcGuide?: () => void;
   /** True when rendering inside hidden print-only area */
   printOnly?: boolean;
 }
@@ -24,6 +25,7 @@ export const SopDocumentView: React.FC<SopDocumentViewProps> = ({
   myAckForCurrentVersion = null,
   confirmingAck = false,
   onConfirmRead,
+  onOpenQcGuide,
   printOnly = false,
 }) => {
   const nodes = workflow.nodes || [];
@@ -70,6 +72,27 @@ export const SopDocumentView: React.FC<SopDocumentViewProps> = ({
           </div>
         </div>
       </div>
+
+      {!printOnly && onOpenQcGuide && (
+        <div className="print:hidden rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-[200px] flex-1">
+            <div className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>Lampiran Visual &amp; Matriks AQL — SOP Quality Control (QC)</span>
+            </div>
+            <p className="text-[11px] text-amber-900/80 mt-0.5">
+              10 kategori busana, penanganan bahan khusus, contoh kerusakan AQL, stiker QC PASS &amp; 4 keranjang sortir.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenQcGuide}
+            className="h-9 px-3.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <span>Buka Lampiran Visual</span>
+          </button>
+        </div>
+      )}
 
       {/* Isi Langkah SOP */}
       <div className="space-y-4">

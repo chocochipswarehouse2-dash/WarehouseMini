@@ -517,6 +517,7 @@ function classifyLeaveSubtype(rawText: string): 'CUTI' | 'SAKIT' | 'IZIN' | null
  * 2) Tidak ada absen (kecuali Libur/Off) -> potong gaji prorate 26 hari (N/26 × Gaji Pokok) + rincian tanggal.
  * 3) Cuti / Izin / Sakit -> tidak dibayar gaji (prorate 26 hari: N/26 × Gaji Pokok) + rincian tanggal.
  * 4) Terlambat -> toleransi akumulasi 30 menit/periode; keterlambatan setelah >30 menit kena Rp 5.000/hari.
+ * 5) Lembur -> sisa >= 30 menit dibulatkan menjadi +1 jam, di bawah 30 menit dihitung 0 jam.
  */
 export function calculateMonthlyPayroll({
   monthKey,
@@ -1315,7 +1316,7 @@ export function exportMonthlyPayrollToXlsx(result: MonthlyPayrollResult): void {
       `Sumber Jadwal Shift (Kalender 1–Akhir Bulan): ${shiftCalendarMonths.previousMonth.label} (${shiftCalendarMonths.previousMonth.startDate}..${shiftCalendarMonths.previousMonth.endDate}) & ${shiftCalendarMonths.currentMonth.label} (${shiftCalendarMonths.currentMonth.startDate}..${shiftCalendarMonths.currentMonth.endDate})`,
     ],
     [
-      `Aturan Potongan: Datang Tak Pulang = Rp ${config.potonganTidakAbsenPulangNominal.toLocaleString('id-ID')}/kejadian (gaji dibayar) | Tidak Hadir = ${bolosModeLabel} | Cuti/Izin/Sakit = ${config.potongGajiCutiIzinSakit ? `Unpaid (Prorate ${config.defaultWorkingDaysDivisor} Hari)` : 'Dibayar'} | Telat = Toleransi ${config.toleransiTerlambatMenit} mnt/bln lalu Rp ${config.potonganTerlambatPerKejadian.toLocaleString('id-ID')}/hari`,
+      `Aturan Potongan & Lembur: Datang Tak Pulang = Rp ${config.potonganTidakAbsenPulangNominal.toLocaleString('id-ID')}/kejadian (gaji dibayar) | Tidak Hadir = ${bolosModeLabel} | Cuti/Izin/Sakit = ${config.potongGajiCutiIzinSakit ? `Unpaid (Prorate ${config.defaultWorkingDaysDivisor} Hari)` : 'Dibayar'} | Telat = Toleransi ${config.toleransiTerlambatMenit} mnt/bln lalu Rp ${config.potonganTerlambatPerKejadian.toLocaleString('id-ID')}/hari | Lembur = >=30 mnt dibulatkan 1 jam, <30 mnt dihitung 0`,
     ],
     [`Dicetak pada: ${new Date().toLocaleString('id-ID')}`],
     [],
