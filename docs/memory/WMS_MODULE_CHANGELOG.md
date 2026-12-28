@@ -4,6 +4,11 @@
 
 ---
 
+## v4.19.3 — 28 Desember 2026
+- **Perbaikan Sticky Table Header ("Table Freeze") pada Modul Internal Request (`src/components/PesananSaya/InternalRequestOrderViews.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)**:
+  - Mengubah wrapper kartu tabel di `InternalRequestOrderViews.tsx` (baris 411) dari `overflow-hidden` menjadi `overflow-x-clip` agar tidak membentuk scroll container baru yang membuat header `<th>` sticky (`top: var(--wms-sticky-top, 45px)`) bergeser ~45px ke bawah dan menutupi baris pertama (menyisakan strip abu-abu kosong di atas tabel).
+  - Menegaskan larangan membungkus `<StickyTableScrollContainer>` dengan `overflow-hidden` di `.agents/skills/wms-table-card-split-views/SKILL.md`.
+
 ## v4.19.2 — 28 Desember 2026
 - **Tombol Edit/Hapus di Tab Lembur & Cuti Rekap HR + Nama Hari pada Kolom Tanggal (`src/components/hr/HrRekapView.tsx`)**:
   - Melengkapi sel kolom **`Aksi`** (`Edit` & `Hapus` khusus `isAdmin`) pada Desktop Table maupun Mobile List di tab **Lembur** dan tab **Cuti** (menghubungkan ke handler `setEditingLembur`/`handleDeleteLembur` & `setEditingCuti`/`handleDeleteCuti` yang sudah tersedia sehingga duplikat lembur bisa langsung dihapus dari halaman Rekap & Gaji).

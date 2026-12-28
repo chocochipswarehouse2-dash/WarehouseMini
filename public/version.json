@@ -1,11 +1,11 @@
 {
-  "version": "v4.19.2",
-  "versionCode": 41902,
+  "version": "v4.19.3",
+  "versionCode": 41903,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41902-0834",
-  "releaseTitle": "WMS v4.19.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v41903-1126",
+  "releaseTitle": "WMS v4.19.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah tombol Edit/Hapus di tab Lembur & Cuti Rekap HR serta tampilkan nama hari pada kolom tanggal"
+    "Perbaikan tampilan header tabel (sticky/freeze) pada modul Internal Request agar tidak bergeser menutupi baris pertama saat dibuka maupun di-scroll."
   ],
   "minSupportedVersion": "v2.0.0"
 }

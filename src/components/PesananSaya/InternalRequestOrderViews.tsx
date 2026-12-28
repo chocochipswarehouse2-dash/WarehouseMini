@@ -408,7 +408,7 @@ export const InternalRequestOrderViews: React.FC<InternalRequestOrderViewsProps>
   return (
     <>
       {viewMode === 'table' ? (
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-clip">
           {/* MOBILE COMPACT LIST (< 768px) — ZERO HORIZONTAL SCROLL */}
           <div className="md:hidden divide-y divide-slate-200/80 dark:divide-slate-800">
             {showCheckboxes && (

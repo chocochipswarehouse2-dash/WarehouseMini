@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.19.2",
-  "versionCode": 41902,
+  "version": "v4.19.3",
+  "versionCode": 41903,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41902-0834",
-  "releaseTitle": "WMS v4.19.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v41903-1126",
+  "releaseTitle": "WMS v4.19.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah tombol Edit/Hapus di tab Lembur & Cuti Rekap HR serta tampilkan nama hari pada kolom tanggal"
+    "Perbaikan tampilan header tabel (sticky/freeze) pada modul Internal Request agar tidak bergeser menutupi baris pertama saat dibuka maupun di-scroll."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.19.2",
+    "versionCode": 41902,
+    "buildDate": "28 Desember 2026",
+    "buildHash": "wms-261228-v41902-0834",
+    "releaseTitle": "WMS v4.19.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tambah tombol Edit/Hapus di tab Lembur & Cuti Rekap HR serta tampilkan nama hari pada kolom tanggal"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.19.1",
     "versionCode": 41901,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.14.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Dukungan Multi-Select PIC (Multiple Choice + PIC kustom) pada Urutan Panduan SOP dan PIC Utama Area, kompatibel Desktop & Mobile"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.14.0",
-    "versionCode": 41400,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41400-1511",
-    "releaseTitle": "WMS v4.14.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Upgrade Internal Request: Adopsi Tampilan Tabel 11 Kolom & Mesin Batch Picking, Label A6, Hambatan Picking, Tarik Store, Packing/Handover Universal & Semua Pesanan (Fase 2)"
     ],
     "minSupportedVersion": "v2.0.0"
   }
