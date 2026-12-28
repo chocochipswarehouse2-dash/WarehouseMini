@@ -129,6 +129,17 @@ import {
   roundLemburDurationHours,
 } from '../../utils/hrValidationUtils';
 
+const ID_DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+function getDayNameId(isoDate?: string): string {
+  if (!isoDate) return '';
+  const m = String(isoDate).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (isNaN(d.getTime())) return '';
+  return ID_DAY_NAMES[d.getUTCDay()] || '';
+}
+
 interface HrRekapViewProps {
   session: UserSession | null;
   onShowToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
@@ -2795,6 +2806,11 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                     <div className="min-w-0">
                       <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{l.nama}</div>
                       <div className="text-[11px] text-slate-500 font-mono">
+                        {getDayNameId(l.tanggal) && (
+                          <span className={`font-sans font-semibold mr-1 ${getDayNameId(l.tanggal) === 'Minggu' ? 'text-rose-500' : 'text-slate-600 dark:text-slate-300'}`}>
+                            {getDayNameId(l.tanggal)},
+                          </span>
+                        )}
                         {l.tanggal} · {l.jam_mulai}–{l.jam_selesai} ({l.durasi_jam} Jam)
                       </div>
                     </div>
@@ -2817,9 +2833,32 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                     <span className="text-slate-400 truncate">
                       {l.approved_by ? `ACC: ${l.approved_by}` : `NIK: ${l.nik}`}
                     </span>
-                    <span className="font-mono font-extrabold text-slate-900 dark:text-white shrink-0">
-                      Rp {(l.total_lembur || 0).toLocaleString('id-ID')}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono font-extrabold text-slate-900 dark:text-white">
+                        Rp {(l.total_lembur || 0).toLocaleString('id-ID')}
+                      </span>
+                      {isAdmin && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingLembur(l)}
+                            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-blue-600 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                            title="Edit Lembur"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteLembur(l)}
+                            disabled={actionLoadingId === l.id}
+                            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-rose-600 border border-slate-200 dark:border-slate-700 cursor-pointer disabled:opacity-50"
+                            title="Hapus Lembur"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))
@@ -2855,8 +2894,13 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                       key={l.id}
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors"
                     >
-                      <td className="py-3 px-2 font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                        {l.tanggal}
+                      <td className="py-3 px-2 whitespace-nowrap">
+                        <div className="font-bold font-mono text-slate-900 dark:text-white">{l.tanggal}</div>
+                        {getDayNameId(l.tanggal) && (
+                          <div className={`text-[10px] font-semibold ${getDayNameId(l.tanggal) === 'Minggu' ? 'text-rose-500' : 'text-slate-400'}`}>
+                            {getDayNameId(l.tanggal)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-3">
                         <div className="font-extrabold text-slate-900 dark:text-white">{l.nama}</div>
@@ -2901,6 +2945,29 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                       <td className="py-3 px-3 text-right font-bold text-slate-800 dark:text-slate-200 font-mono">
                         Rp {(l.total_lembur || 0).toLocaleString('id-ID')}
                       </td>
+                      {isAdmin && (
+                        <td className="py-3 px-3 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingLembur(l)}
+                              className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer transition-colors"
+                              title="Edit Data Lembur"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLembur(l)}
+                              disabled={actionLoadingId === l.id}
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition-colors disabled:opacity-50"
+                              title="Hapus Data Lembur"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -2943,7 +3010,10 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                       <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{c.nama}</div>
                       <div className="text-[11px] text-slate-500">
                         <b className="text-slate-700 dark:text-slate-200">{c.jenis}</b> ·{' '}
-                        <span className="font-mono">{c.tgl_mulai} s/d {c.tgl_selesai}</span>
+                        <span className="font-mono">
+                          {getDayNameId(c.tgl_mulai) ? `${getDayNameId(c.tgl_mulai)}, ` : ''}{c.tgl_mulai} s/d{' '}
+                          {getDayNameId(c.tgl_selesai) ? `${getDayNameId(c.tgl_selesai)}, ` : ''}{c.tgl_selesai}
+                        </span>
                       </div>
                     </div>
                     <span
@@ -2963,7 +3033,30 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                   )}
                   <div className="flex items-center justify-between gap-2 text-[11px] pt-0.5">
                     <span className="text-slate-400 truncate">{c.approved_by ? `ACC: ${c.approved_by}` : `NIK: ${c.nik}`}</span>
-                    <span className="font-mono font-extrabold text-teal-600 dark:text-teal-400 shrink-0">{c.jumlah_hari} Hari</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono font-extrabold text-teal-600 dark:text-teal-400">{c.jumlah_hari} Hari</span>
+                      {isAdmin && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCuti(c)}
+                            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-blue-600 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                            title="Edit Cuti"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCuti(c)}
+                            disabled={actionLoadingId === c.id}
+                            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-rose-600 border border-slate-200 dark:border-slate-700 cursor-pointer disabled:opacity-50"
+                            title="Hapus Cuti"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))
@@ -3005,8 +3098,13 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                       <td className="py-3 px-3 font-bold text-slate-700 dark:text-slate-300">
                         {c.jenis}
                       </td>
-                      <td className="py-3 px-3 text-center whitespace-nowrap text-slate-600 dark:text-slate-300 font-mono">
-                        {c.tgl_mulai} s/d {c.tgl_selesai}
+                      <td className="py-3 px-3 text-center whitespace-nowrap text-slate-600 dark:text-slate-300">
+                        <div className="font-mono font-semibold">{c.tgl_mulai} s/d {c.tgl_selesai}</div>
+                        {(getDayNameId(c.tgl_mulai) || getDayNameId(c.tgl_selesai)) && (
+                          <div className="text-[10px] text-slate-400">
+                            {getDayNameId(c.tgl_mulai)}{c.tgl_selesai && c.tgl_selesai !== c.tgl_mulai ? ` – ${getDayNameId(c.tgl_selesai)}` : ''}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-center font-black text-teal-600 dark:text-teal-400">
                         {c.jumlah_hari} Hari
@@ -3030,6 +3128,29 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                       <td className="py-3 px-3 text-slate-500 dark:text-slate-400 text-[11px]">
                         {c.approved_by || '-'}
                       </td>
+                      {isAdmin && (
+                        <td className="py-3 px-3 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditingCuti(c)}
+                              className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer transition-colors"
+                              title="Edit Data Cuti"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCuti(c)}
+                              disabled={actionLoadingId === c.id}
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition-colors disabled:opacity-50"
+                              title="Hapus Data Cuti"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -3130,6 +3251,11 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                       <div className="min-w-0">
                         <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{displayName}</div>
                         <div className="text-[11px] text-slate-500 font-mono">
+                          {getDayNameId(p.tanggal) && (
+                            <span className={`font-sans font-semibold mr-1 ${getDayNameId(p.tanggal) === 'Minggu' ? 'text-rose-500' : 'text-slate-600 dark:text-slate-300'}`}>
+                              {getDayNameId(p.tanggal)},
+                            </span>
+                          )}
                           {p.tanggal} · {p.nik} · <span className="font-sans">{p.shift || '-'}</span>
                         </div>
                       </div>
@@ -3247,8 +3373,13 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                           isBolosAudit ? 'bg-rose-50/30 dark:bg-rose-950/10' : ''
                         }`}
                       >
-                        <td className="py-3 px-2 font-bold text-slate-900 dark:text-white whitespace-nowrap font-mono">
-                          {p.tanggal}
+                        <td className="py-3 px-2 whitespace-nowrap">
+                          <div className="font-bold font-mono text-slate-900 dark:text-white">{p.tanggal}</div>
+                          {getDayNameId(p.tanggal) && (
+                            <div className={`text-[10px] font-semibold ${getDayNameId(p.tanggal) === 'Minggu' ? 'text-rose-500' : 'text-slate-400'}`}>
+                              {getDayNameId(p.tanggal)}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-extrabold text-slate-900 dark:text-white">

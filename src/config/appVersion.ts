@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.19.1",
-  "versionCode": 41901,
+  "version": "v4.19.2",
+  "versionCode": 41902,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41901-0820",
-  "releaseTitle": "WMS v4.19.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v41902-0834",
+  "releaseTitle": "WMS v4.19.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Hapus tombol dobel SOP Quality Control di toolbar & menu SOP (cukup lewat dropdown modul SOP)"
+    "Tambah tombol Edit/Hapus di tab Lembur & Cuti Rekap HR serta tampilkan nama hari pada kolom tanggal"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.19.1",
+    "versionCode": 41901,
+    "buildDate": "28 Desember 2026",
+    "buildHash": "wms-261228-v41901-0820",
+    "releaseTitle": "WMS v4.19.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Hapus tombol dobel SOP Quality Control di toolbar & menu SOP (cukup lewat dropdown modul SOP)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.19.0",
     "versionCode": 41900,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.14.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Upgrade Internal Request: Adopsi Tampilan Tabel 11 Kolom & Mesin Batch Picking, Label A6, Hambatan Picking, Tarik Store, Packing/Handover Universal & Semua Pesanan (Fase 2)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.13.1",
-    "versionCode": 41301,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41301-1505",
-    "releaseTitle": "WMS v4.13.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Perbesar tampilan awal Flowchart SOP (~85-100% terbaca jelas), tambah mode Layar Penuh, scroll mouse natural, floating controls, dan lengkung panah anti-tabrak kartu"
     ],
     "minSupportedVersion": "v2.0.0"
   }

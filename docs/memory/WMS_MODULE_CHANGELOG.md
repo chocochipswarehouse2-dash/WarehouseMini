@@ -4,6 +4,11 @@
 
 ---
 
+## v4.19.2 — 28 Desember 2026
+- **Tombol Edit/Hapus di Tab Lembur & Cuti Rekap HR + Nama Hari pada Kolom Tanggal (`src/components/hr/HrRekapView.tsx`)**:
+  - Melengkapi sel kolom **`Aksi`** (`Edit` & `Hapus` khusus `isAdmin`) pada Desktop Table maupun Mobile List di tab **Lembur** dan tab **Cuti** (menghubungkan ke handler `setEditingLembur`/`handleDeleteLembur` & `setEditingCuti`/`handleDeleteCuti` yang sudah tersedia sehingga duplikat lembur bisa langsung dihapus dari halaman Rekap & Gaji).
+  - Menambahkan helper bebas-timezone `getDayNameId()` untuk menampilkan nama hari (`Senin`–`Minggu`, dengan aksen merah untuk `Minggu`) di bawah/sebelah tanggal pada tab **Lembur**, **Cuti**, dan **Presensi** (Desktop & Mobile).
+
 ## v4.19.1 — 28 Desember 2026
 - **Hapus Tombol Dobel `SOP Quality Control (QC)` di Toolbar & Menu `···` SOP (`src/components/sop/SopWorkflowView.tsx`)**:
   - Membatasi tombol **`Lampiran Visual & AQL`** (toolbar & menu `···`) agar **hanya muncul saat modul `SOP-QC-01` (`wf-qc-fashion-wanita`) sedang dibuka**. Saat membuka modul SOP lain, pintasan **`SOP Quality Control (QC)`** tidak lagi tampil ganda karena sudah tersedia di dropdown **`Pilih Modul SOP`**.

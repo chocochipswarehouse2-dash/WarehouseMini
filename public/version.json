@@ -1,11 +1,11 @@
 {
-  "version": "v4.19.1",
-  "versionCode": 41901,
+  "version": "v4.19.2",
+  "versionCode": 41902,
   "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v41901-0820",
-  "releaseTitle": "WMS v4.19.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261228-v41902-0834",
+  "releaseTitle": "WMS v4.19.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Hapus tombol dobel SOP Quality Control di toolbar & menu SOP (cukup lewat dropdown modul SOP)"
+    "Tambah tombol Edit/Hapus di tab Lembur & Cuti Rekap HR serta tampilkan nama hari pada kolom tanggal"
   ],
   "minSupportedVersion": "v2.0.0"
 }
