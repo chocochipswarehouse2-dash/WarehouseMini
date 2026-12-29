@@ -26,28 +26,47 @@ export interface DetailTidakMasukItem {
   approvedBy: string;
 }
 
+export type HrReportPeriodStatus = 'future' | 'ongoing' | 'completed';
+
+/**
+ * Format Date lokal ke YYYY-MM-DD (aman tanpa geser hari UTC)
+ */
+export function formatLocalTodayIso(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 /**
  * Evaluates a PresensiRecord for audit:
  * - Valid Masuk Kerja (Hadir) requires BOTH jam_masuk AND jam_pulang.
- * - Has jam_masuk but NO jam_pulang -> Bolos (Tidak Absen Pulang), NOT counted as Masuk Kerja, log kept for audit.
- * - No jam_masuk -> Bolos (Tidak Absen Datang).
+ * - On today's active date (>= todayIso), missing jam_pulang / jam_masuk is NOT marked Bolos (marked Sedang Bekerja / Hari Berjalan).
+ * - On past dates (< todayIso), has jam_masuk but NO jam_pulang -> Bolos (Tidak Absen Pulang); no jam_masuk -> Bolos (Tidak Absen Datang).
  */
-export function evaluatePresensiForAudit(p?: PresensiRecord | null): {
+export function evaluatePresensiForAudit(
+  p?: PresensiRecord | null,
+  todayIso?: string
+): {
   hasMasuk: boolean;
   hasPulang: boolean;
   isValidHadir: boolean;
   isLeaveOrOff: boolean;
+  isTodayInProgress: boolean;
   isBolosTidakAbsenPulang: boolean;
   isBolosTidakAbsenDatang: boolean;
   auditStatusLabel: string;
   auditNote: string;
 } {
+  const effectiveToday = todayIso || formatLocalTodayIso();
+
   if (!p) {
     return {
       hasMasuk: false,
       hasPulang: false,
       isValidHadir: false,
       isLeaveOrOff: false,
+      isTodayInProgress: false,
       isBolosTidakAbsenPulang: false,
       isBolosTidakAbsenDatang: true,
       auditStatusLabel: 'Bolos (Tidak Absen Datang)',
@@ -65,6 +84,7 @@ export function evaluatePresensiForAudit(p?: PresensiRecord | null): {
       hasPulang,
       isValidHadir: false,
       isLeaveOrOff: true,
+      isTodayInProgress: false,
       isBolosTidakAbsenPulang: false,
       isBolosTidakAbsenDatang: false,
       auditStatusLabel: p.status || 'Izin/Cuti',
@@ -79,6 +99,7 @@ export function evaluatePresensiForAudit(p?: PresensiRecord | null): {
         hasPulang,
         isValidHadir: false,
         isLeaveOrOff: false,
+        isTodayInProgress: false,
         isBolosTidakAbsenPulang: true,
         isBolosTidakAbsenDatang: false,
         auditStatusLabel: 'Bolos (Tidak Absen Pulang)',
@@ -90,6 +111,7 @@ export function evaluatePresensiForAudit(p?: PresensiRecord | null): {
       hasPulang,
       isValidHadir: false,
       isLeaveOrOff: false,
+      isTodayInProgress: false,
       isBolosTidakAbsenPulang: false,
       isBolosTidakAbsenDatang: true,
       auditStatusLabel: 'Bolos (Tidak Absen Datang)',
@@ -97,12 +119,28 @@ export function evaluatePresensiForAudit(p?: PresensiRecord | null): {
     };
   }
 
+  const isTodayOrFuture = Boolean(p.tanggal && p.tanggal >= effectiveToday);
+
   if (hasMasuk && !hasPulang) {
+    if (isTodayOrFuture) {
+      return {
+        hasMasuk,
+        hasPulang,
+        isValidHadir: false,
+        isLeaveOrOff: false,
+        isTodayInProgress: true,
+        isBolosTidakAbsenPulang: false,
+        isBolosTidakAbsenDatang: false,
+        auditStatusLabel: 'Sedang Bekerja (Hari Ini)',
+        auditNote: `Absen Masuk ${p.jam_masuk} (shift hari ini sedang berjalan)${p.catatan ? ` | ${p.catatan}` : ''}`,
+      };
+    }
     return {
       hasMasuk,
       hasPulang,
       isValidHadir: false,
       isLeaveOrOff: false,
+      isTodayInProgress: false,
       isBolosTidakAbsenPulang: true,
       isBolosTidakAbsenDatang: false,
       auditStatusLabel: 'Bolos (Tidak Absen Pulang)',
@@ -111,11 +149,25 @@ export function evaluatePresensiForAudit(p?: PresensiRecord | null): {
   }
 
   if (!hasMasuk) {
+    if (isTodayOrFuture) {
+      return {
+        hasMasuk,
+        hasPulang,
+        isValidHadir: false,
+        isLeaveOrOff: false,
+        isTodayInProgress: true,
+        isBolosTidakAbsenPulang: false,
+        isBolosTidakAbsenDatang: false,
+        auditStatusLabel: 'Hari Berjalan (Belum Absen)',
+        auditNote: p.catatan || 'Hari berjalan belum selesai',
+      };
+    }
     return {
       hasMasuk,
       hasPulang,
       isValidHadir: false,
       isLeaveOrOff: false,
+      isTodayInProgress: false,
       isBolosTidakAbsenPulang: false,
       isBolosTidakAbsenDatang: true,
       auditStatusLabel: 'Bolos (Tidak Absen Datang)',
@@ -128,6 +180,7 @@ export function evaluatePresensiForAudit(p?: PresensiRecord | null): {
     hasPulang,
     isValidHadir: true,
     isLeaveOrOff: false,
+    isTodayInProgress: false,
     isBolosTidakAbsenPulang: false,
     isBolosTidakAbsenDatang: false,
     auditStatusLabel: p.status || 'Hadir',
@@ -165,6 +218,8 @@ export interface SummaryKaryawanRow {
   totalBolosTidakAbsenDatang: number;
   totalJamLembur: number;
   totalUangLembur: number;
+  sedangBekerjaHariIni: boolean;
+  jamMasukHariIni?: string;
   detailTidakMasukStr: string;
   detailCutiStr: string;
   detailLemburStr: string;
@@ -173,6 +228,12 @@ export interface SummaryKaryawanRow {
 }
 
 export interface DetailedHrReportResult {
+  periodStatus: HrReportPeriodStatus;
+  todayDate: string;
+  effectiveEvalEndDate: string;
+  elapsedCalendarDays: number;
+  totalCalendarDays: number;
+  totalSedangBekerjaHariIni: number;
   summaryRows: SummaryKaryawanRow[];
   allTidakMasukItems: DetailTidakMasukItem[];
   allLemburItems: DetailLemburExportItem[];
@@ -223,6 +284,7 @@ export function buildDetailedHrReport({
   cutiList,
   startDate,
   endDate,
+  todayOverride,
 }: {
   karyawanList: KaryawanRecord[];
   presensiList: PresensiRecord[];
@@ -231,8 +293,97 @@ export function buildDetailedHrReport({
   cutiList: PerijinanCutiRecord[];
   startDate: string;
   endDate: string;
+  todayOverride?: string;
 }): DetailedHrReportResult {
-  const datesInRange = getDatesInRange(startDate, endDate);
+  const todayStr = todayOverride || formatLocalTodayIso();
+  const periodStatus: HrReportPeriodStatus =
+    startDate > todayStr ? 'future' : endDate > todayStr ? 'ongoing' : 'completed';
+  const effectiveEndDate = endDate > todayStr ? todayStr : endDate;
+  const totalCalendarDays = getDatesInRange(startDate, endDate).length;
+  const datesInRange =
+    periodStatus === 'future' ? [] : getDatesInRange(startDate, effectiveEndDate);
+  const elapsedCalendarDays = datesInRange.length;
+
+  const isOffShiftText = (val?: string | null) => {
+    const s = (val || '').trim().toLowerCase();
+    return s.includes('libur') || s === 'off' || s.includes('(off)');
+  };
+
+  const classifyLeaveText = (val?: string | null): 'Sakit' | 'Cuti' | 'Izin' | null => {
+    const s = (val || '').trim().toLowerCase();
+    if (!s) return null;
+    if (s.includes('sakit') || s === 'skt') return 'Sakit';
+    if (s.includes('cuti') || s === 'cti') return 'Cuti';
+    if (s.includes('izin') || s.includes('ijin') || s === 'ijn') return 'Izin';
+    return null;
+  };
+
+  const parseTimeMins = (tStr?: string | null): number | null => {
+    if (!tStr) return null;
+    const clean = tStr.replace(/\./g, ':').trim();
+    const parts = clean.split(':');
+    if (parts.length < 2) return null;
+    const h = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    if (isNaN(h) || isNaN(m)) return null;
+    return h * 60 + m;
+  };
+
+  const resolveScheduledStartMins = (
+    rosterRec?: RosterShiftRecord | null,
+    presensiRec?: PresensiRecord | null
+  ): number => {
+    const rShift = (rosterRec?.shift || '').trim();
+    const hasActiveRoster = Boolean(
+      rosterRec && !isOffShiftText(rShift) && !classifyLeaveText(rShift)
+    );
+    const rosterStart = hasActiveRoster ? parseTimeMins(rosterRec?.jam_masuk) : null;
+    if (rosterStart !== null && rosterStart > 0) return rosterStart;
+    const shiftRaw = (
+      (hasActiveRoster ? rShift : '') ||
+      presensiRec?.shift ||
+      ''
+    ).toLowerCase();
+    if (shiftRaw.includes('3b') || shiftRaw.includes('s3b')) return 11 * 60;
+    if (
+      shiftRaw.includes('3a') ||
+      shiftRaw.includes('s3a') ||
+      shiftRaw.includes('shift 3') ||
+      shiftRaw.trim() === '3' ||
+      shiftRaw.includes('s3')
+    ) {
+      return 12 * 60;
+    }
+    if (shiftRaw.includes('shift 2') || shiftRaw.trim() === '2' || shiftRaw.includes('s2')) {
+      return 9 * 60;
+    }
+    return 8 * 60;
+  };
+
+  const isTodayInProgressForEmp = (
+    tgl: string,
+    p?: PresensiRecord | null,
+    r?: RosterShiftRecord | null,
+    matchingCuti?: PerijinanCutiRecord | null
+  ): boolean => {
+    if (tgl !== todayStr) return false;
+    if (isOffShiftText(p?.status) || isOffShiftText(r?.shift)) return false;
+    if (matchingCuti) return false;
+    if (classifyLeaveText(p?.status) || classifyLeaveText(r?.shift)) return false;
+    const sLower = (p?.status || '').trim().toLowerCase();
+    const rLower = (r?.shift || '').trim().toLowerCase();
+    if (
+      sLower.includes('alpha') ||
+      sLower.includes('bolos') ||
+      rLower.includes('alpha') ||
+      rLower.includes('bolos')
+    ) {
+      return false;
+    }
+    const hasM = Boolean(p?.jam_masuk && p.jam_masuk.trim() !== '' && p.jam_masuk.trim() !== '-');
+    const hasP = Boolean(p?.jam_pulang && p.jam_pulang.trim() !== '' && p.jam_pulang.trim() !== '-');
+    return !(hasM && hasP);
+  };
 
   const summaryRows: SummaryKaryawanRow[] = [];
   const allTidakMasukItems: DetailTidakMasukItem[] = [];
@@ -242,6 +393,7 @@ export function buildDetailedHrReport({
   let tidakMasukGlobalIndex = 1;
   let lemburGlobalIndex = 1;
   let presensiGlobalIndex = 1;
+  let totalSedangBekerjaHariIni = 0;
 
   karyawanList.forEach((k, idx) => {
     const kNik = (k.nik || '').trim();
@@ -252,58 +404,78 @@ export function buildDetailedHrReport({
         ? k.tgl_bergabung.trim()
         : '';
     const effectiveStartDate = joinDate && joinDate > startDate ? joinDate : startDate;
+    const hasEvalWindow = periodStatus !== 'future' && effectiveStartDate <= effectiveEndDate;
 
-    // Filter relevant records for this employee (mulai dari Tanggal Bergabung jika join di tengah periode)
-    const myRosters =
-      effectiveStartDate > endDate
-        ? []
-        : rosterList.filter(
-            (r) =>
-              (r.nik || '').trim() === kNik &&
-              r.tanggal >= effectiveStartDate &&
-              r.tanggal <= endDate
-          );
-    const myPresensi =
-      effectiveStartDate > endDate
-        ? []
-        : presensiList.filter(
-            (p) =>
-              (p.nik || '').trim() === kNik &&
-              p.tanggal >= effectiveStartDate &&
-              p.tanggal <= endDate
-          );
-    const myCuti =
-      effectiveStartDate > endDate
-        ? []
-        : cutiList.filter(
-            (c) =>
-              (c.nik || '').trim() === kNik &&
-              !(c.tgl_selesai < effectiveStartDate || c.tgl_mulai > endDate)
-          );
-    const myLembur =
-      effectiveStartDate > endDate
-        ? []
-        : lemburList.filter(
-            (l) =>
-              (l.nik || '').trim() === kNik &&
-              l.tanggal >= effectiveStartDate &&
-              l.tanggal <= endDate
-          );
+    // Filter relevant records for this employee (mulai dari Tanggal Bergabung s/d efektif hari ini)
+    const myRosters = !hasEvalWindow
+      ? []
+      : rosterList.filter(
+          (r) =>
+            (r.nik || '').trim() === kNik &&
+            r.tanggal >= effectiveStartDate &&
+            r.tanggal <= effectiveEndDate
+        );
+    const myPresensi = !hasEvalWindow
+      ? []
+      : presensiList.filter(
+          (p) =>
+            (p.nik || '').trim() === kNik &&
+            p.tanggal >= effectiveStartDate &&
+            p.tanggal <= effectiveEndDate
+        );
+    const myCuti = !hasEvalWindow
+      ? []
+      : cutiList.filter(
+          (c) =>
+            c.status === 'Disetujui' &&
+            (c.nik || '').trim() === kNik &&
+            !(c.tgl_selesai < effectiveStartDate || c.tgl_mulai > effectiveEndDate)
+        );
+    const myLembur = !hasEvalWindow
+      ? []
+      : lemburList.filter(
+          (l) =>
+            (l.nik || '').trim() === kNik &&
+            l.tanggal >= effectiveStartDate &&
+            l.tanggal <= effectiveEndDate
+        );
 
-    // Map scheduled working dates (kecualikan tanggal Pra-Join < effectiveStartDate)
+    // Map presensi & roster by date for fast lookup
+    const presensiByDate = new Map<string, PresensiRecord>();
+    myPresensi.forEach((p) => {
+      presensiByDate.set(p.tanggal, p);
+    });
+    const rosterByDate = new Map<string, RosterShiftRecord>();
+    myRosters.forEach((r) => {
+      rosterByDate.set(r.tanggal, r);
+    });
+
+    // Status aktif bekerja hari ini (tap masuk sudah dilakukan, shift belum selesai)
+    let sedangBekerjaHariIni = false;
+    let jamMasukHariIni: string | undefined;
+    if (hasEvalWindow && todayStr >= effectiveStartDate && todayStr <= effectiveEndDate) {
+      const pToday = presensiByDate.get(todayStr);
+      if (pToday) {
+        const evalToday = evaluatePresensiForAudit(pToday, todayStr);
+        if (evalToday.isTodayInProgress && evalToday.hasMasuk) {
+          sedangBekerjaHariIni = true;
+          jamMasukHariIni = pToday.jam_masuk || undefined;
+          totalSedangBekerjaHariIni++;
+        }
+      }
+    }
+
+    // Map scheduled working dates (kecualikan tanggal Pra-Join & tanggal masa depan)
     // 1) If employee has explicit roster shifts
     let scheduledWorkDays: Array<{ tanggal: string; shift: string }> = [];
-    if (effectiveStartDate > endDate) {
+    if (!hasEvalWindow) {
       scheduledWorkDays = [];
     } else if (myRosters.length > 0) {
       scheduledWorkDays = myRosters
-        .filter((r) => {
-          const s = (r.shift || '').toLowerCase();
-          return !s.includes('libur') && !s.includes('off');
-        })
+        .filter((r) => !isOffShiftText(r.shift))
         .map((r) => ({ tanggal: r.tanggal, shift: r.shift || 'Reguler' }));
     } else {
-      // 2) Fallback: Monday-Saturday in the effective date range
+      // 2) Fallback: Monday-Saturday in the effective date range (<= todayStr)
       scheduledWorkDays = datesInRange
         .filter(
           (d) =>
@@ -317,12 +489,21 @@ export function buildDetailedHrReport({
     const scheduledDateSet = new Set(scheduledWorkDays.map((s) => s.tanggal));
     myPresensi.forEach((p) => {
       if (p.tanggal && !scheduledDateSet.has(p.tanggal)) {
-        const s = (p.shift || '').toLowerCase();
-        if (!s.includes('libur') && !s.includes('off')) {
+        if (!isOffShiftText(p.shift) && !isOffShiftText(p.status)) {
           scheduledDateSet.add(p.tanggal);
           scheduledWorkDays.push({ tanggal: p.tanggal, shift: p.shift || 'Reguler' });
         }
       }
+    });
+
+    // Exclude today when shift is still in progress / has not started yet
+    scheduledWorkDays = scheduledWorkDays.filter((sched) => {
+      const p = presensiByDate.get(sched.tanggal);
+      const r = rosterByDate.get(sched.tanggal);
+      const matchingCuti = myCuti.find(
+        (c) => sched.tanggal >= c.tgl_mulai && sched.tanggal <= c.tgl_selesai
+      );
+      return !isTodayInProgressForEmp(sched.tanggal, p, r, matchingCuti);
     });
 
     // Sort scheduled dates ascending
@@ -333,29 +514,39 @@ export function buildDetailedHrReport({
     let totalTerlambat = 0;
     const empTidakMasukItems: DetailTidakMasukItem[] = [];
 
-    // Map presensi by date for fast lookup
-    const presensiByDate = new Map<string, PresensiRecord>();
-    myPresensi.forEach((p) => {
-      presensiByDate.set(p.tanggal, p);
-    });
-
     scheduledWorkDays.forEach((sched) => {
       const p = presensiByDate.get(sched.tanggal);
-      const evalRes = evaluatePresensiForAudit(p);
+      const r = rosterByDate.get(sched.tanggal);
+      const evalRes = evaluatePresensiForAudit(p, todayStr);
 
       if (evalRes.isValidHadir && p) {
         totalHadir++;
-        const sLower = (p.status || '').toLowerCase();
-        const catatan = p.catatan || '';
-        if (sLower === 'terlambat' || /terlambat\s+\d+/i.test(catatan)) {
-          totalTerlambat++;
+        const actIn = parseTimeMins(p.jam_masuk);
+        if (actIn !== null) {
+          const schedIn = resolveScheduledStartMins(r, p);
+          if (actIn - schedIn > 15) {
+            totalTerlambat++;
+          }
+        } else {
+          const match = (p.catatan || '').match(/Terlambat\s+(\d+)\s*mnt/i);
+          if (match && match[1] && (parseInt(match[1], 10) || 0) > 15) {
+            totalTerlambat++;
+          }
         }
       } else {
         // TIDAK DIHITUNG MASUK KERJA!
-        // Check if there is a cuti/izin/sakit request covering this date (only if they didn't tap partial check-in without checkout, or if they had official leave)
         const matchingCuti = myCuti.find(
           (c) => sched.tanggal >= c.tgl_mulai && sched.tanggal <= c.tgl_selesai
         );
+        const rosterLeaveType = classifyLeaveText(r?.shift);
+        const presensiLeaveType = classifyLeaveText(p?.status);
+        const sLower = (p?.status || '').trim().toLowerCase();
+        const rLower = (r?.shift || '').trim().toLowerCase();
+        const isExplicitAlpha =
+          sLower.includes('alpha') ||
+          sLower.includes('bolos') ||
+          rLower.includes('alpha') ||
+          rLower.includes('bolos');
 
         if (matchingCuti && !evalRes.isBolosTidakAbsenPulang) {
           const item: DetailTidakMasukItem = {
@@ -370,6 +561,23 @@ export function buildDetailedHrReport({
             shiftJadwal: sched.shift,
             statusApproval: matchingCuti.status,
             approvedBy: matchingCuti.approved_by || '-',
+          };
+          empTidakMasukItems.push(item);
+          allTidakMasukItems.push(item);
+        } else if ((rosterLeaveType || presensiLeaveType) && !isExplicitAlpha && !evalRes.isBolosTidakAbsenPulang) {
+          const leaveLabel = presensiLeaveType || rosterLeaveType || 'Izin';
+          const item: DetailTidakMasukItem = {
+            no: tidakMasukGlobalIndex++,
+            tanggal: sched.tanggal,
+            nik: kNik,
+            nama: kNama,
+            divisi: kDivisi,
+            kategori: leaveLabel,
+            isBolos: false,
+            alasan: p?.catatan || `${leaveLabel} tercatat pada jadwal/presensi`,
+            shiftJadwal: sched.shift,
+            statusApproval: 'Tercatat',
+            approvedBy: '-',
           };
           empTidakMasukItems.push(item);
           allTidakMasukItems.push(item);
@@ -421,12 +629,12 @@ export function buildDetailedHrReport({
       }
     });
 
-    // Also include any approved cuti dates that might fall outside roster (e.g. multi-day leave)
+    // Also include any approved cuti dates that might fall outside roster (capped to effectiveStartDate..effectiveEndDate)
     myCuti.forEach((c) => {
-      const cutiDates = getDatesInRange(
-        c.tgl_mulai < startDate ? startDate : c.tgl_mulai,
-        c.tgl_selesai > endDate ? endDate : c.tgl_selesai
-      );
+      const cutiStart = c.tgl_mulai < effectiveStartDate ? effectiveStartDate : c.tgl_mulai;
+      const cutiEnd = c.tgl_selesai > effectiveEndDate ? effectiveEndDate : c.tgl_selesai;
+      if (cutiStart > cutiEnd) return;
+      const cutiDates = getDatesInRange(cutiStart, cutiEnd);
       cutiDates.forEach((cd) => {
         const alreadyIncluded = empTidakMasukItems.some((tm) => tm.tanggal === cd);
         if (!alreadyIncluded) {
@@ -463,11 +671,16 @@ export function buildDetailedHrReport({
     const totalTidakMasuk = empTidakMasukItems.length;
 
     // String representation of absences for summary table
-    const detailTidakMasukStr = empTidakMasukItems.length > 0
-      ? empTidakMasukItems
-          .map((i) => `${i.tanggal}: ${i.kategori}${i.alasan && i.alasan !== i.kategori ? ` (${i.alasan})` : ''}`)
-          .join('; ')
-      : 'Nihil (Hadir Lengkap)';
+    const detailTidakMasukStr =
+      periodStatus === 'future'
+        ? 'Periode Belum Dimulai'
+        : empTidakMasukItems.length > 0
+        ? empTidakMasukItems
+            .map((i) => `${i.tanggal}: ${i.kategori}${i.alasan && i.alasan !== i.kategori ? ` (${i.alasan})` : ''}`)
+            .join('; ')
+        : scheduledWorkDays.length === 0
+        ? 'Belum Ada Hari Terevaluasi'
+        : 'Nihil (Hadir Lengkap)';
 
     // String representation of cuti
     const detailCutiStr = myCuti.length > 0
@@ -532,9 +745,9 @@ export function buildDetailedHrReport({
           .join('; ')
       : 'Nihil';
 
-    // Add presensi items to allPresensiItems (preserving raw log for audit with clear Bolos label)
+    // Add presensi items to allPresensiItems (preserving raw log for audit with accurate active-day label)
     myPresensi.forEach((p) => {
-      const evalRes = evaluatePresensiForAudit(p);
+      const evalRes = evaluatePresensiForAudit(p, todayStr);
       allPresensiItems.push({
         no: presensiGlobalIndex++,
         tanggal: p.tanggal,
@@ -542,8 +755,14 @@ export function buildDetailedHrReport({
         nama: kNama,
         divisi: kDivisi,
         shift: p.shift || '-',
-        jamMasuk: p.jam_masuk || 'Tidak Absen Datang',
-        jamPulang: p.jam_pulang || (evalRes.isBolosTidakAbsenPulang ? 'Tidak Absen Pulang' : '-'),
+        jamMasuk: p.jam_masuk || (evalRes.isTodayInProgress ? 'Belum Absen' : 'Tidak Absen Datang'),
+        jamPulang:
+          p.jam_pulang ||
+          (evalRes.isTodayInProgress && evalRes.hasMasuk
+            ? 'Belum Pulang (Aktif)'
+            : evalRes.isBolosTidakAbsenPulang
+            ? 'Tidak Absen Pulang'
+            : '-'),
         status: evalRes.auditStatusLabel,
         catatan: p.catatan || '-',
       });
@@ -564,6 +783,8 @@ export function buildDetailedHrReport({
       totalBolosTidakAbsenDatang,
       totalJamLembur,
       totalUangLembur,
+      sedangBekerjaHariIni,
+      jamMasukHariIni,
       detailTidakMasukStr,
       detailCutiStr,
       detailLemburStr,
@@ -573,6 +794,12 @@ export function buildDetailedHrReport({
   });
 
   return {
+    periodStatus,
+    todayDate: todayStr,
+    effectiveEvalEndDate: effectiveEndDate,
+    elapsedCalendarDays,
+    totalCalendarDays,
+    totalSedangBekerjaHariIni,
     summaryRows,
     allTidakMasukItems,
     allLemburItems,
@@ -599,14 +826,22 @@ export function exportHrReportToXlsx({
     ? `Periode ${periodLabel} (${startDate} s/d ${endDate})`
     : `Periode: ${startDate} s/d ${endDate}`;
 
+  const statusNoteLine =
+    data.periodStatus === 'future'
+      ? `Status: Periode Belum Dimulai (Evaluasi mulai ${startDate}; seluruh ringkasan bernilai 0).`
+      : data.periodStatus === 'ongoing'
+      ? `Status: Periode Sedang Berjalan (Hari ke-${data.elapsedCalendarDays}/${data.totalCalendarDays}, evaluasi s/d ${data.effectiveEvalEndDate}; hari ini yang belum selesai & tanggal mendatang tidak dihitung Bolos).`
+      : 'Status: Periode Selesai (Final).';
+
   // ----------------------------------------------------
   // SHEET 1: REKAPITULASI KARYAWAN (Summary)
   // ----------------------------------------------------
   const sheet1Data: any[][] = [
     ['REKAPITULASI LAPORAN KARYAWAN WMS'],
     [periodeTitle],
+    [statusNoteLine],
     [`Dicetak pada: ${new Date().toLocaleString('id-ID')}`],
-    ['Catatan Audit: Karyawan yang tidak melakukan absen pulang ditandai sebagai BOLOS dan tidak dihitung masuk kerja, namun catatan absensi tetap tersimpan untuk audit.'],
+    ['Catatan Audit: Karyawan yang tidak melakukan absen pulang pada hari yang sudah lewat ditandai sebagai BOLOS dan tidak dihitung masuk kerja, namun catatan absensi tetap tersimpan untuk audit.'],
     [], // empty row
     [
       'No',
@@ -923,12 +1158,19 @@ export function exportHrReportToCsv({
   const csvRows: string[] = [];
 
   // Title and metadata
+  const csvStatusNote =
+    data.periodStatus === 'future'
+      ? `"Status: Periode Belum Dimulai (Evaluasi mulai ${startDate})"`
+      : data.periodStatus === 'ongoing'
+      ? `"Status: Periode Sedang Berjalan (Hari ke-${data.elapsedCalendarDays}/${data.totalCalendarDays}, evaluasi s/d ${data.effectiveEvalEndDate}; hari ini yang belum selesai & tanggal mendatang tidak dihitung Bolos)"`
+      : `"Status: Periode Selesai (Final)"`;
   csvRows.push(`"REKAPITULASI LAPORAN KARYAWAN WMS"`);
   csvRows.push(
     periodLabel
       ? `"Periode ${periodLabel} (${startDate} s/d ${endDate})"`
       : `"Periode: ${startDate} s/d ${endDate}"`
   );
+  csvRows.push(csvStatusNote);
   csvRows.push(`"Waktu Ekspor: ${new Date().toLocaleString('id-ID')}"`);
   csvRows.push(''); // blank row
 

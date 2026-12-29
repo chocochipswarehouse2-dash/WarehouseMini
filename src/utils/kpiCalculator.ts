@@ -16,6 +16,7 @@ interface KpiCalculatorParams {
   izinPulangAwalList?: IzinPulangAwalRecord[];
   startDate: string;
   endDate: string;
+  todayOverride?: string;
 }
 
 /**
@@ -56,13 +57,43 @@ export function calculateKpiAbsensi({
   izinPulangAwalList = [],
   startDate,
   endDate,
+  todayOverride,
 }: KpiCalculatorParams): KpiAbsensiSummary {
   const nikUpper = (karyawan.nik || '').trim().toUpperCase();
 
   // Effective cutoff date: jangan pernah menghukum tanggal masa depan, hari ini yang belum selesai,
   // atau tanggal sebelum karyawan resmi bergabung (Pra-Join)
   const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayStr =
+    todayOverride ||
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+  if (startDate > todayStr) {
+    return {
+      nik: nikUpper,
+      nama: karyawan.nama,
+      divisi: karyawan.divisi || 'Warehouse',
+      totalHariKerja: 0,
+      totalHadir: 0,
+      totalOnTime: 0,
+      totalTerlambat: 0,
+      totalMenitTerlambat: 0,
+      totalPulangNormal: 0,
+      totalPulangAwalIzin: 0,
+      totalPulangAwalTanpaIzin: 0,
+      totalCutiIzin: 0,
+      totalAlpha: 0,
+      totalLemburJam: 0,
+      persenKehadiran: 100,
+      persenOnTime: 100,
+      skorBerangkat: 100,
+      skorPulang: 100,
+      nilaiKpiAbsensi: 100,
+      grade: 'A+',
+      labelStatus: 'Periode Belum Dimulai',
+    };
+  }
+
   const effectiveEndDate = endDate > todayStr ? todayStr : endDate;
   const joinDate =
     karyawan.tgl_bergabung && /^\d{4}-\d{2}-\d{2}$/.test(karyawan.tgl_bergabung.trim())
@@ -174,6 +205,11 @@ export function calculateKpiAbsensi({
   const isTodayInProgress = (tanggal: string): boolean => {
     if (tanggal !== todayStr) return false;
     const pToday = presensiMap.get(tanggal);
+    const rToday = rosterByDate.get(tanggal);
+    const hasApprovedCutiToday = myCuti.some((c) => tanggal >= c.tgl_mulai && tanggal <= c.tgl_selesai);
+    if (isOffShift(pToday?.status) || isOffShift(rToday?.shift)) return false;
+    if (hasApprovedCutiToday || isLeaveShift(pToday?.status) || isLeaveShift(rToday?.shift)) return false;
+    if (isBolosShift(pToday?.status) || isBolosShift(rToday?.shift)) return false;
     const hasM = Boolean(pToday?.jam_masuk && pToday.jam_masuk.trim() !== '' && pToday.jam_masuk.trim() !== '-');
     const hasP = Boolean(pToday?.jam_pulang && pToday.jam_pulang.trim() !== '' && pToday.jam_pulang.trim() !== '-');
     return !(hasM && hasP);
@@ -185,7 +221,8 @@ export function calculateKpiAbsensi({
     return true;
   });
 
-  const totalHariKerja = workingRoster.length > 0 ? workingRoster.length : Math.max(1, myPresensi.filter((p) => !isTodayInProgress(p.tanggal)).length);
+  const completedPresensiCount = myPresensi.filter((p) => !isTodayInProgress(p.tanggal)).length;
+  const totalHariKerja = workingRoster.length > 0 ? workingRoster.length : completedPresensiCount;
 
   let totalHadir = 0;
   let totalOnTime = 0;
@@ -371,11 +408,47 @@ export function calculateKpiAbsensi({
     }
   });
 
-  const totalCutiFromForm = myCuti.reduce((acc, c) => acc + (Number(c.jumlah_hari) || 1), 0);
+  // Hitung hari cuti Disetujui yang HANYA jatuh pada rentang evaluasi [effectiveStartDate..effectiveEndDate]
+  const totalCutiFromForm = myCuti.reduce((acc, c) => {
+    const start = c.tgl_mulai < effectiveStartDate ? effectiveStartDate : c.tgl_mulai;
+    const end = c.tgl_selesai > effectiveEndDate ? effectiveEndDate : c.tgl_selesai;
+    if (start > end) return acc;
+    const sDate = new Date(start + 'T00:00:00');
+    const eDate = new Date(end + 'T00:00:00');
+    if (isNaN(sDate.getTime()) || isNaN(eDate.getTime())) return acc + (Number(c.jumlah_hari) || 1);
+    const diffDays = Math.floor((eDate.getTime() - sDate.getTime()) / 86400000) + 1;
+    return acc + Math.max(0, diffDays);
+  }, 0);
   const totalCutiIzin = Math.max(totalCutiFromForm, leaveDates.size);
   const totalAlpha = bolosDates.size;
 
   const totalLemburJam = myLembur.reduce((acc, l) => acc + (Number(l.durasi_jam) || 0), 0);
+
+  if (totalHariKerja === 0 && totalAlpha === 0) {
+    return {
+      nik: nikUpper,
+      nama: karyawan.nama,
+      divisi: karyawan.divisi || 'Warehouse',
+      totalHariKerja: 0,
+      totalHadir: 0,
+      totalOnTime: 0,
+      totalTerlambat: 0,
+      totalMenitTerlambat: 0,
+      totalPulangNormal: 0,
+      totalPulangAwalIzin: 0,
+      totalPulangAwalTanpaIzin: 0,
+      totalCutiIzin,
+      totalAlpha: 0,
+      totalLemburJam,
+      persenKehadiran: 100,
+      persenOnTime: 100,
+      skorBerangkat: 100,
+      skorPulang: 100,
+      nilaiKpiAbsensi: 100,
+      grade: 'A+',
+      labelStatus: 'Belum Ada Hari Terevaluasi',
+    };
+  }
 
   // Percentages
   const persenKehadiran = totalHariKerja > 0 ? Math.min(100, Math.round((totalHadir / totalHariKerja) * 100)) : 100;
@@ -454,6 +527,7 @@ export function calculateKpiAbsensiBatch({
   izinPulangAwalList = [],
   startDate,
   endDate,
+  todayOverride,
 }: {
   karyawanList: { nik: string; nama: string; divisi?: string; tgl_bergabung?: string | null }[];
   presensiList: PresensiRecord[];
@@ -463,6 +537,7 @@ export function calculateKpiAbsensiBatch({
   izinPulangAwalList?: IzinPulangAwalRecord[];
   startDate: string;
   endDate: string;
+  todayOverride?: string;
 }): Record<string, KpiAbsensiSummary> {
   const presensiByNik = new Map<string, PresensiRecord[]>();
   const rosterByNik = new Map<string, RosterShiftRecord[]>();
@@ -535,6 +610,7 @@ export function calculateKpiAbsensiBatch({
       izinPulangAwalList: izinByNik.get(nikUpper) || [],
       startDate,
       endDate,
+      todayOverride,
     });
   }
   return map;

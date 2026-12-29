@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.22.0",
-  "versionCode": 42200,
+  "version": "v4.23.0",
+  "versionCode": 42300,
   "buildDate": "29 Desember 2026",
-  "buildHash": "wms-261229-v42200-0917",
-  "releaseTitle": "WMS v4.22.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261229-v42300-0921",
+  "releaseTitle": "WMS v4.23.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Picking Surat Jalan: tambah pilihan Prioritas Warehouse 1 (WH 1 -> WH 2) & Warehouse 2 (WH 2 -> WH 1) sebelum generate lokasi picking (App, WA Grup, Cetak A4) dengan fallback otomatis saat stok kurang/kosong"
+    "Perbaikan kalkulasi periode berjalan HR (batasi evaluasi s/d hari ini, proteksi Sedang Bekerja tanpa false-bolos, mode Akrual Berjalan vs Proyeksi Akhir Periode pada gaji, serta perbaikan edge case KPI & guard Publish/BBK)."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.22.0",
+    "versionCode": 42200,
+    "buildDate": "29 Desember 2026",
+    "buildHash": "wms-261229-v42200-0917",
+    "releaseTitle": "WMS v4.22.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Picking Surat Jalan: tambah pilihan Prioritas Warehouse 1 (WH 1 -> WH 2) & Warehouse 2 (WH 2 -> WH 1) sebelum generate lokasi picking (App, WA Grup, Cetak A4) dengan fallback otomatis saat stok kurang/kosong"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.21.0",
     "versionCode": 42100,
@@ -104,17 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.19.3 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Perbaikan tampilan header tabel (sticky/freeze) pada modul Internal Request agar tidak bergeser menutupi baris pertama saat dibuka maupun di-scroll."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.19.2",
-    "versionCode": 41902,
-    "buildDate": "28 Desember 2026",
-    "buildHash": "wms-261228-v41902-0834",
-    "releaseTitle": "WMS v4.19.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah tombol Edit/Hapus di tab Lembur & Cuti Rekap HR serta tampilkan nama hari pada kolom tanggal"
     ],
     "minSupportedVersion": "v2.0.0"
   }

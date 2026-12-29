@@ -175,6 +175,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
   const [toleransiTerlambatMenit, setToleransiTerlambatMenit] = useState<number>(30);
   const [potonganTerlambatPerKejadian, setPotonganTerlambatPerKejadian] = useState<number>(5000);
   const [sertakanPotonganKasbon, setSertakanPotonganKasbon] = useState<boolean>(true);
+  const [ongoingPayrollMode, setOngoingPayrollMode] = useState<'accrued' | 'projected'>('accrued');
   const [showSalaryNumbers, setShowSalaryNumbers] = useState<boolean>(true);
 
   // Publish Slip Gaji (Supabase Cloud Visibility Control)
@@ -703,7 +704,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
   const kpiSummaryList = useMemo(() => {
     const list: KpiAbsensiSummary[] = [];
     for (const k of filteredKaryawan) {
-      const kpi = kpiBatchMap[k.nik];
+      const kpi = kpiBatchMap[(k.nik || '').trim().toUpperCase()];
       if (kpi) list.push(kpi);
     }
     list.sort(
@@ -761,6 +762,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
         toleransiTerlambatMenit,
         potonganTerlambatPerKejadian,
         sertakanPotonganKasbon,
+        ongoingPayrollMode,
       },
     });
   }, [
@@ -784,6 +786,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
     toleransiTerlambatMenit,
     potonganTerlambatPerKejadian,
     sertakanPotonganKasbon,
+    ongoingPayrollMode,
   ]);
 
   const selectedPayrollSlip: EmployeeMonthlyPayrollRow | null = useMemo(() => {
@@ -819,12 +822,21 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
       onShowToast('Akses ditolak: Hanya HR / Admin yang dapat mempublikasikan slip gaji.', 'warning');
       return;
     }
+    if (monthlyPayroll.periodStatus === 'future') {
+      onShowToast('Periode ini belum dimulai sehingga slip gaji belum dapat dipublikasikan.', 'warning');
+      return;
+    }
     if (monthlyPayroll.rows.length === 0) {
       onShowToast('Tidak ada data karyawan pada periode ini.', 'warning');
       return;
     }
+    const ongoingWarning =
+      monthlyPayroll.periodStatus === 'ongoing'
+        ? `PERHATIAN: Periode ini MASIH BERJALAN (berakhir ${monthlyPayroll.period.endDate}, evaluasi baru s/d ${monthlyPayroll.effectiveEvalEndDate}).\n` +
+          `Mode angka yang dipublish: ${monthlyPayroll.calculationMode === 'accrued' ? 'Akrual Berjalan' : 'Proyeksi Akhir Periode'}.\n\n`
+        : '';
     const ok = window.confirm(
-      `Publish Slip Gaji Periode ${monthlyPayroll.period.label} (${monthlyPayroll.period.rangeLabel}) untuk ${monthlyPayroll.rows.length} karyawan?\n\n` +
+      `${ongoingWarning}Publish Slip Gaji Periode ${monthlyPayroll.period.label} (${monthlyPayroll.period.rangeLabel}) untuk ${monthlyPayroll.rows.length} karyawan?\n\n` +
         `Setelah di-publish, masing-masing karyawan dapat melihat slip gaji miliknya sendiri di menu Presensi -> Tab "Slip Gaji".`
     );
     if (!ok) return;
@@ -896,6 +908,22 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
         setPublishedPeriodDoc(updated);
         onShowToast(`Slip gaji ${row.nama} ditarik dari tampilan karyawan.`, 'info');
       } else {
+        if (monthlyPayroll.periodStatus === 'future') {
+          onShowToast('Periode ini belum dimulai sehingga slip gaji belum dapat dipublikasikan.', 'warning');
+          setPublishingPayslips(false);
+          return;
+        }
+        if (monthlyPayroll.periodStatus === 'ongoing') {
+          const okOngoing = window.confirm(
+            `PERHATIAN: Periode ${monthlyPayroll.period.label} masih berjalan (berakhir ${monthlyPayroll.period.endDate}, evaluasi s/d ${monthlyPayroll.effectiveEvalEndDate}).\n` +
+              `Mode aktif: ${monthlyPayroll.calculationMode === 'accrued' ? 'Akrual Berjalan' : 'Proyeksi Akhir Periode'}.\n\n` +
+              `Tetap publish slip gaji sementara untuk ${row.nama}?`
+          );
+          if (!okOngoing) {
+            setPublishingPayslips(false);
+            return;
+          }
+        }
         const updated = await publishPayslipsForPeriod({
           period: monthlyPayroll.period,
           rows: [row],
@@ -1640,6 +1668,48 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
         </div>
       </div>
 
+      {/* STATUS BANNER PERIODE BERJALAN / BELUM DIMULAI (0 Byte Egress) */}
+      {detailedReport.periodStatus !== 'completed' && (
+        <div
+          className={`flex items-start gap-2.5 px-4 py-3 rounded-2xl border text-xs ${
+            detailedReport.periodStatus === 'future'
+              ? 'bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
+              : 'bg-sky-50/80 dark:bg-sky-950/30 border-sky-200 dark:border-sky-800/70 text-sky-900 dark:text-sky-100'
+          }`}
+        >
+          <Info
+            className={`w-4 h-4 shrink-0 mt-0.5 ${
+              detailedReport.periodStatus === 'future'
+                ? 'text-slate-500 dark:text-slate-400'
+                : 'text-sky-600 dark:text-sky-400'
+            }`}
+          />
+          <div className="space-y-0.5">
+            {detailedReport.periodStatus === 'future' ? (
+              <>
+                <div className="font-extrabold">Periode Belum Dimulai</div>
+                <div className="text-[11px] opacity-85">
+                  Rentang <span className="font-mono font-bold">{startDate}</span> s/d <span className="font-mono font-bold">{endDate}</span> belum masuk hari berjalan (<span className="font-mono">{detailedReport.todayDate}</span>). Seluruh ringkasan kehadiran, bolos, dan gaji bernilai 0.
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="font-extrabold">
+                  Periode Sedang Berjalan · Hari ke-{detailedReport.elapsedCalendarDays} dari {detailedReport.totalCalendarDays}
+                </div>
+                <div className="text-[11px] opacity-90">
+                  Evaluasi hanya dihitung s/d <span className="font-mono font-bold">{detailedReport.effectiveEvalEndDate}</span>.
+                  {detailedReport.totalSedangBekerjaHariIni > 0 && (
+                    <> <strong>{detailedReport.totalSedangBekerjaHariIni} karyawan</strong> sedang bekerja hari ini (tidak dihitung Bolos / Tak Absen Pulang).</>
+                  )}{' '}
+                  Tanggal mendatang tidak dihitung Tidak Masuk atau Bolos.
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* STATS OVERVIEW CARDS */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
         <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 p-4 rounded-3xl shadow-sm">
@@ -1661,7 +1731,14 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
           <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
             {grandTotals.hadir}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Hari kehadiran</div>
+          <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
+            Hari hadir lengkap
+            {detailedReport.totalSedangBekerjaHariIni > 0 && (
+              <span className="text-sky-600 dark:text-sky-400 font-semibold">
+                {' '}· {detailedReport.totalSedangBekerjaHariIni} aktif hari ini
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 p-4 rounded-3xl shadow-sm">
@@ -1683,7 +1760,9 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
           <div className="text-2xl font-black text-amber-600 dark:text-amber-400">
             {grandTotals.tidakMasuk}
           </div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Total hari absen</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">
+            {detailedReport.periodStatus === 'ongoing' ? 'Total hari absen s/d hari ini' : 'Total hari absen'}
+          </div>
         </div>
 
         <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 p-4 rounded-3xl shadow-sm">
@@ -1707,6 +1786,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
           </div>
           <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">
             {grandTotals.bolosTidakAbsenPulang} Tak Absen Pulang • {grandTotals.bolosTidakAbsenDatang} Tak Datang
+            {detailedReport.periodStatus === 'ongoing' ? ' (s/d hari ini)' : ''}
           </div>
         </div>
 
@@ -1738,6 +1818,16 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                     <Wallet className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                     <span>Kalkulasi Gaji Bulanan — Periode {monthlyPayroll.period.label}</span>
                   </h2>
+                  {monthlyPayroll.periodStatus === 'future' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                      Belum Dimulai
+                    </span>
+                  )}
+                  {monthlyPayroll.periodStatus === 'ongoing' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                      Periode Berjalan · Hari ke-{monthlyPayroll.elapsedCalendarDays}/{monthlyPayroll.totalCalendarDays}
+                    </span>
+                  )}
                   {publishedPeriodDoc && Object.keys(publishedPeriodDoc.slipsByNik || {}).length > 0 ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                       <Unlock className="w-3 h-3" />
@@ -1774,7 +1864,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 {canSeeSalary && (
                   <button
                     type="button"
-                    disabled={monthlyPayroll.rows.length === 0}
+                    disabled={monthlyPayroll.rows.length === 0 || monthlyPayroll.periodStatus === 'future'}
                     onClick={() => setIsBbkModalOpen(true)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors cursor-pointer disabled:opacity-50"
                     title="Buat formulir Bukti Bank Keluar (BBK) pengajuan pembayaran gaji ke Finance"
@@ -1798,7 +1888,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 {isAdmin && (
                   <button
                     type="button"
-                    disabled={publishingPayslips || monthlyPayroll.rows.length === 0}
+                    disabled={publishingPayslips || monthlyPayroll.rows.length === 0 || monthlyPayroll.periodStatus === 'future'}
                     onClick={handlePublishAllPayslips}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white shadow-sm transition-colors cursor-pointer"
                     title="Publikasikan slip gaji periode ini agar dapat dilihat oleh masing-masing karyawan"
@@ -1903,11 +1993,49 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               </div>
             </div>
 
+            {/* Switcher Mode Kalkulasi Periode Berjalan */}
+            {monthlyPayroll.periodStatus !== 'completed' && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  <strong className="text-slate-900 dark:text-white">Mode Tampilan Periode Berjalan:</strong>{' '}
+                  {monthlyPayroll.calculationMode === 'accrued'
+                    ? 'Akrual menghitung hak gaji sesuai hari kerja yang sudah berjalan (hari/26 × Gaji Pokok), kasbon belum dipotong.'
+                    : `Proyeksi menampilkan estimasi gaji penuh akhir periode dengan asumsi sisa hari s/d ${monthlyPayroll.period.endDate} hadir penuh.`}
+                </div>
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setOngoingPayrollMode('accrued')}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                      ongoingPayrollMode === 'accrued'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Akrual Berjalan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOngoingPayrollMode('projected')}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                      ongoingPayrollMode === 'projected'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Proyeksi Akhir Periode
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* 4 Ringkasan Total Payroll */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
               <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                  Gaji Pokok + Tunjangan
+                  {monthlyPayroll.calculationMode === 'accrued'
+                    ? 'Gaji Pokok + Tunjangan (Akrual)'
+                    : 'Gaji Pokok + Tunjangan'}
                 </span>
                 <div className="text-base sm:text-lg font-black font-mono tabular-nums text-slate-900 dark:text-white mt-1">
                   {showSalaryNumbers
@@ -1916,6 +2044,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 </div>
                 <span className="text-[10px] text-slate-400">
                   {monthlyPayroll.totals.totalKaryawan} karyawan
+                  {monthlyPayroll.calculationMode === 'accrued' ? ' · s/d hari ini' : ''}
                 </span>
               </div>
 
@@ -1949,7 +2078,11 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
 
               <div className="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300 block">
-                  Total Gaji Bersih (Take-Home)
+                  {monthlyPayroll.calculationMode === 'accrued'
+                    ? 'Estimasi Gaji Berjalan (Akrual)'
+                    : monthlyPayroll.calculationMode === 'projected'
+                    ? 'Proyeksi Gaji Bersih (Penuh)'
+                    : 'Total Gaji Bersih (Take-Home)'}
                 </span>
                 <div className="text-base sm:text-lg font-black font-mono tabular-nums text-indigo-700 dark:text-indigo-200 mt-1">
                   {showSalaryNumbers
@@ -1957,7 +2090,11 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                     : 'Rp •••••••'}
                 </div>
                 <span className="text-[10px] text-indigo-600/80 dark:text-indigo-300/80">
-                  Periode {monthlyPayroll.period.label}
+                  {monthlyPayroll.calculationMode === 'projected'
+                    ? `Asumsi sisa hari s/d ${monthlyPayroll.period.endDate} hadir penuh`
+                    : monthlyPayroll.calculationMode === 'accrued'
+                    ? `Evaluasi s/d ${monthlyPayroll.effectiveEvalEndDate}`
+                    : `Periode ${monthlyPayroll.period.label}`}
                 </span>
               </div>
             </div>
@@ -2007,11 +2144,19 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                   <tr className="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 text-slate-400 font-extrabold uppercase tracking-wider text-[10px]">
                     <th className="py-2.5 px-3">Karyawan</th>
                     <th className="py-2.5 px-3 text-center">Kehadiran (26–25)</th>
-                    <th className="py-2.5 px-3 text-right">Gaji Pokok</th>
+                    <th className="py-2.5 px-3 text-right">
+                      {monthlyPayroll.calculationMode === 'accrued' ? 'Gaji Pokok (Akrual)' : 'Gaji Pokok'}
+                    </th>
                     <th className="py-2.5 px-3 text-right">Tunjangan</th>
                     <th className="py-2.5 px-3 text-right">Lembur ACC</th>
                     <th className="py-2.5 px-3 text-right text-rose-500">Potongan</th>
-                    <th className="py-2.5 px-3 text-right text-indigo-600 dark:text-indigo-400">Gaji Bersih</th>
+                    <th className="py-2.5 px-3 text-right text-indigo-600 dark:text-indigo-400">
+                      {monthlyPayroll.calculationMode === 'accrued'
+                        ? 'Est. Berjalan'
+                        : monthlyPayroll.calculationMode === 'projected'
+                        ? 'Proyeksi Bersih'
+                        : 'Gaji Bersih'}
+                    </th>
                     <th className="py-2.5 px-3 text-center">Slip</th>
                   </tr>
                 </thead>
@@ -2080,11 +2225,18 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
                           <div>{showSalaryNumbers ? `Rp ${r.gajiPokok.toLocaleString('id-ID')}` : 'Rp ••••••'}</div>
-                          {r.isProrataKaryawanBaru && (
+                          {monthlyPayroll.calculationMode === 'accrued' ? (
+                            <div className="text-[10px] text-sky-600 dark:text-sky-400 font-sans font-semibold">
+                              {r.totalJadwalKerja}/26 hr · dr{' '}
+                              {showSalaryNumbers
+                                ? `Rp ${r.gajiPokokBulanan.toLocaleString('id-ID')}`
+                                : 'Rp ••••'}
+                            </div>
+                          ) : r.isProrataKaryawanBaru ? (
                             <div className="text-[10px] text-indigo-500 font-sans font-semibold">
                               Prorata {r.totalJadwalKerja}/{r.totalHariKerjaPeriodePenuh}h
                             </div>
-                          )}
+                          ) : null}
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
                           {r.tunjangan > 0
@@ -2328,6 +2480,14 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 </h2>
                 <p className="text-[11px] text-slate-400 mt-0.5">
                   Nilai dihitung dari rasio kehadiran (40%), kedisiplinan jam datang (35%), jam pulang (25%), minus penalti alpha (-8/hari) &amp; pulang awal tanpa izin (-5/hari).
+                  {detailedReport.periodStatus === 'ongoing' && (
+                    <span className="text-sky-600 dark:text-sky-400 font-semibold">
+                      {' '}· Evaluasi sementara s/d {detailedReport.effectiveEvalEndDate}.
+                    </span>
+                  )}
+                  {detailedReport.periodStatus === 'future' && (
+                    <span className="text-slate-500 font-semibold"> · Periode belum dimulai.</span>
+                  )}
                 </p>
               </div>
               <span className="text-xs text-slate-400 font-bold">{kpiSummaryList.length} Karyawan</span>
@@ -2531,7 +2691,13 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 Ringkasan Kehadiran, Cuti & Lembur Karyawan
               </h2>
               <span className="text-xs text-slate-400 font-bold">
-                Periode: {startDate} s/d {endDate} • {summaryPerKaryawan.length} Karyawan
+                Periode: {startDate} s/d {endDate}
+                {detailedReport.periodStatus === 'ongoing'
+                  ? ` (Evaluasi berjalan s/d ${detailedReport.effectiveEvalEndDate})`
+                  : detailedReport.periodStatus === 'future'
+                  ? ' (Belum Dimulai)'
+                  : ''}{' '}
+                • {summaryPerKaryawan.length} Karyawan
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -2562,7 +2728,14 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 <div key={`m_sum_${s.nik}`} className="px-3.5 py-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{s.nama}</div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{s.nama}</div>
+                        {s.sedangBekerjaHariIni && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60 shrink-0">
+                            Aktif hari ini{s.jamMasukHariIni ? ` (${s.jamMasukHariIni.slice(0, 5)})` : ''}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-slate-400 font-mono">
                         {s.nik} · <span className="font-sans text-slate-500">{s.divisi}</span>
                       </div>
@@ -2662,7 +2835,14 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors"
                     >
                       <td className="py-3 px-2">
-                        <div className="font-extrabold text-slate-900 dark:text-white">{s.nama}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-extrabold text-slate-900 dark:text-white">{s.nama}</span>
+                          {s.sedangBekerjaHariIni && (
+                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60">
+                              Aktif hari ini{s.jamMasukHariIni ? ` (${s.jamMasukHariIni.slice(0, 5)})` : ''}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-400 font-mono">
                           NIK: {s.nik}
                         </div>
@@ -3237,6 +3417,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               filteredPresensi.map((p, idx) => {
                 const evalRes = evaluatePresensiForAudit(p);
                 const isBolosAudit = evalRes.isBolosTidakAbsenPulang || evalRes.isBolosTidakAbsenDatang;
+                const isTodayActive = evalRes.isTodayInProgress;
                 const displayName =
                   p.nama && p.nama.trim().toLowerCase() !== p.nik.trim().toLowerCase()
                     ? p.nama
@@ -3245,7 +3426,9 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 return (
                   <div
                     key={`m_abs_${p.id || idx}`}
-                    className={`px-3.5 py-3 space-y-2 ${isBolosAudit ? 'bg-rose-50/35 dark:bg-rose-950/15' : ''}`}
+                    className={`px-3.5 py-3 space-y-2 ${
+                      isBolosAudit ? 'bg-rose-50/35 dark:bg-rose-950/15' : isTodayActive ? 'bg-sky-50/30 dark:bg-sky-950/10' : ''
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -3263,6 +3446,8 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                         className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
                           isBolosAudit
                             ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                            : isTodayActive
+                            ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60'
                             : evalRes.isValidHadir && (p.status === 'Tepat Waktu' || p.status === 'Hadir')
                             ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400'
                             : evalRes.isValidHadir && p.status === 'Terlambat'
@@ -3280,6 +3465,8 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                         <div className="font-bold mt-0.5">
                           {evalRes.hasMasuk ? (
                             <span className="text-emerald-600 dark:text-emerald-400">{p.jam_masuk}</span>
+                          ) : isTodayActive ? (
+                            <span className="text-[10.5px] font-sans text-sky-600 dark:text-sky-400">Belum Absen</span>
                           ) : evalRes.isBolosTidakAbsenDatang ? (
                             <span className="text-[10.5px] font-sans text-rose-600">Tidak Absen Datang</span>
                           ) : (
@@ -3292,6 +3479,8 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                         <div className="font-bold mt-0.5">
                           {evalRes.hasPulang ? (
                             <span className="text-slate-800 dark:text-slate-100">{p.jam_pulang}</span>
+                          ) : isTodayActive && evalRes.hasMasuk ? (
+                            <span className="text-[10.5px] font-sans text-sky-600 dark:text-sky-400">Belum Pulang (Aktif)</span>
                           ) : evalRes.isBolosTidakAbsenPulang ? (
                             <span className="text-[10.5px] font-sans text-rose-600">Tidak Absen Pulang</span>
                           ) : (
@@ -3366,11 +3555,12 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                   filteredPresensi.map((p, idx) => {
                     const evalRes = evaluatePresensiForAudit(p);
                     const isBolosAudit = evalRes.isBolosTidakAbsenPulang || evalRes.isBolosTidakAbsenDatang;
+                    const isTodayActive = evalRes.isTodayInProgress;
                     return (
                       <tr
                         key={p.id || idx}
                         className={`hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors ${
-                          isBolosAudit ? 'bg-rose-50/30 dark:bg-rose-950/10' : ''
+                          isBolosAudit ? 'bg-rose-50/30 dark:bg-rose-950/10' : isTodayActive ? 'bg-sky-50/25 dark:bg-sky-950/10' : ''
                         }`}
                       >
                         <td className="py-3 px-2 whitespace-nowrap">
@@ -3395,6 +3585,10 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                         <td className="py-3 px-3 text-center font-mono font-bold">
                           {evalRes.hasMasuk ? (
                             <span className="text-emerald-600 dark:text-emerald-400">{p.jam_masuk}</span>
+                          ) : isTodayActive ? (
+                            <span className="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60 text-[10px] font-bold">
+                              Belum Absen
+                            </span>
                           ) : evalRes.isBolosTidakAbsenDatang ? (
                             <span className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
                               Tidak Absen Datang
@@ -3406,6 +3600,13 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                         <td className="py-3 px-3 text-center font-mono">
                           {evalRes.hasPulang ? (
                             <span className="text-slate-700 dark:text-slate-200 font-bold">{p.jam_pulang}</span>
+                          ) : isTodayActive && evalRes.hasMasuk ? (
+                            <span
+                              className="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60 text-[10px] font-bold"
+                              title="Shift hari ini masih berjalan — belum dihitung Bolos"
+                            >
+                              Belum Pulang (Aktif)
+                            </span>
                           ) : evalRes.isBolosTidakAbsenPulang ? (
                             <span
                               className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold"
@@ -3423,6 +3624,8 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                               className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-black ${
                                 isBolosAudit
                                   ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
+                                  : isTodayActive
+                                  ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60'
                                   : evalRes.isValidHadir && (p.status === 'Tepat Waktu' || p.status === 'Hadir')
                                   ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400'
                                   : evalRes.isValidHadir && p.status === 'Terlambat'
@@ -4245,11 +4448,19 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-600 dark:text-slate-300">
                     Gaji Pokok
-                    {selectedPayrollSlip.isProrataKaryawanBaru && (
+                    {monthlyPayroll.calculationMode === 'accrued' ? (
+                      <span className="ml-1 text-[10px] text-sky-600 dark:text-sky-400 font-semibold">
+                        (Akrual {selectedPayrollSlip.totalJadwalKerja}/26 hr · dr{' '}
+                        {showSalaryNumbers
+                          ? `Rp ${selectedPayrollSlip.gajiPokokBulanan.toLocaleString('id-ID')}`
+                          : 'Rp ••••••'}
+                        )
+                      </span>
+                    ) : selectedPayrollSlip.isProrataKaryawanBaru ? (
                       <span className="ml-1 text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">
                         (Prorata {selectedPayrollSlip.totalJadwalKerja}/{selectedPayrollSlip.totalHariKerjaPeriodePenuh}h)
                       </span>
-                    )}
+                    ) : null}
                   </span>
                   <span className="font-mono font-bold shrink-0">
                     {showSalaryNumbers ? `Rp ${selectedPayrollSlip.gajiPokok.toLocaleString('id-ID')}` : 'Rp ••••••'}
@@ -4258,11 +4469,15 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-600 dark:text-slate-300">
                     Tunjangan
-                    {selectedPayrollSlip.isProrataKaryawanBaru && selectedPayrollSlip.tunjanganBulanan > 0 && (
+                    {monthlyPayroll.calculationMode === 'accrued' && selectedPayrollSlip.tunjanganBulanan > 0 ? (
+                      <span className="ml-1 text-[10px] text-sky-600 dark:text-sky-400 font-semibold">
+                        (Akrual)
+                      </span>
+                    ) : selectedPayrollSlip.isProrataKaryawanBaru && selectedPayrollSlip.tunjanganBulanan > 0 ? (
                       <span className="ml-1 text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">
                         (Prorata)
                       </span>
-                    )}
+                    ) : null}
                   </span>
                   <span className="font-mono font-bold shrink-0">
                     {showSalaryNumbers ? `Rp ${selectedPayrollSlip.tunjangan.toLocaleString('id-ID')}` : 'Rp ••••••'}
@@ -4327,7 +4542,11 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-600 dark:text-slate-300">
-                    Potongan Kasbon (Saldo: Rp {selectedPayrollSlip.saldoKasbon.toLocaleString('id-ID')})
+                    Potongan Kasbon (Saldo: Rp {selectedPayrollSlip.saldoKasbon.toLocaleString('id-ID')}
+                    {monthlyPayroll.calculationMode === 'accrued' && selectedPayrollSlip.scheduledKasbonBulanan > 0
+                      ? ` · Dijadwalkan akhir periode: Rp ${selectedPayrollSlip.scheduledKasbonBulanan.toLocaleString('id-ID')}`
+                      : ''}
+                    )
                   </span>
                   <span className="font-mono font-bold text-rose-600 dark:text-rose-400 shrink-0">
                     {showSalaryNumbers ? `-Rp ${selectedPayrollSlip.potonganKasbon.toLocaleString('id-ID')}` : '-Rp ••••'}
@@ -4344,10 +4563,19 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               <div className="p-4 rounded-2xl bg-indigo-600 text-white flex items-center justify-between">
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-100">
-                    Gaji Bersih (Take-Home Pay)
+                    {monthlyPayroll.calculationMode === 'accrued'
+                      ? 'Estimasi Gaji Berjalan (Akrual)'
+                      : monthlyPayroll.calculationMode === 'projected'
+                      ? 'Proyeksi Gaji Bersih (Penuh)'
+                      : 'Gaji Bersih (Take-Home Pay)'}
                   </div>
                   <div className="text-[11px] text-indigo-100">
                     Periode {selectedPayrollSlip.payrollPeriodLabel} (Siklus 26–25)
+                    {monthlyPayroll.calculationMode === 'accrued'
+                      ? ` · s/d ${monthlyPayroll.effectiveEvalEndDate}`
+                      : monthlyPayroll.calculationMode === 'projected'
+                      ? ' · Asumsi sisa hari hadir penuh'
+                      : ''}
                   </div>
                 </div>
                 <div className="text-xl font-black font-mono tabular-nums">

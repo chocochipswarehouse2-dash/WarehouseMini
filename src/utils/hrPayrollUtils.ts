@@ -94,6 +94,8 @@ export interface HrShiftCalendarPeriod {
 }
 
 export type BolosDeductionMode = 'proporsional' | 'nominal' | 'tanpa_potongan';
+export type PayrollPeriodStatus = 'future' | 'ongoing' | 'completed';
+export type PayrollCalculationMode = 'accrued' | 'projected' | 'final';
 
 export interface PayrollAbsenceDetailItem {
   tanggal: string;
@@ -163,6 +165,8 @@ export interface MonthlyPayrollConfig {
   sertakanPotonganKasbon?: boolean;
   /** Pembagi hari kerja standar untuk prorate potongan tidak masuk kerja (default tetap 26 hari -> N/26 × Gaji Pokok) */
   defaultWorkingDaysDivisor?: number;
+  /** Mode kalkulasi saat periode belum selesai: 'accrued' (akrual s/d hari ini, default) atau 'projected' (simulasi penuh akhir periode) */
+  ongoingPayrollMode?: 'accrued' | 'projected';
 }
 
 export interface EmployeeMonthlyPayrollRow {
@@ -228,7 +232,11 @@ export interface EmployeeMonthlyPayrollRow {
   /** Potongan terlambat setelah akumulasi melewati 30 menit (Rp 5.000/hari) */
   potonganTerlambat: number;
   potonganKasbon: number;
+  /** Jadwal potongan kasbon penuh bulan ini (tetap tercatat meski di mode akrual potonganKasbon = 0) */
+  scheduledKasbonBulanan: number;
   saldoKasbon: number;
+  sedangBekerjaHariIni: boolean;
+  jamMasukHariIni?: string;
   totalPendapatanKotor: number;
   totalPotongan: number;
   gajiBersih: number;
@@ -270,6 +278,13 @@ export interface MonthlyPayrollSummaryTotals {
 
 export interface MonthlyPayrollResult {
   period: HrPayrollPeriod;
+  periodStatus: PayrollPeriodStatus;
+  calculationMode: PayrollCalculationMode;
+  todayDate: string;
+  effectiveEvalEndDate: string;
+  elapsedCalendarDays: number;
+  totalCalendarDays: number;
+  totalSedangBekerjaHariIni: number;
   /** Referensi kalender jadwal shift (tetap tgl 1 s/d akhir bulan) yang mencakup periode 26–25 ini */
   shiftCalendarMonths: {
     previousMonth: HrShiftCalendarPeriod;
@@ -523,6 +538,7 @@ export function calculateMonthlyPayroll({
   monthKey,
   startDateOverride,
   endDateOverride,
+  todayOverride,
   karyawanList,
   presensiList,
   rosterList,
@@ -538,6 +554,8 @@ export function calculateMonthlyPayroll({
   startDateOverride?: string;
   /** Opsional: override tanggal selesai jika sedang mengecek rentang kustom */
   endDateOverride?: string;
+  /** Opsional: override tanggal hari ini (YYYY-MM-DD) untuk pengujian deterministik */
+  todayOverride?: string;
   karyawanList: KaryawanRecord[];
   presensiList: PresensiRecord[];
   rosterList: RosterShiftRecord[];
@@ -591,11 +609,20 @@ export function calculateMonthlyPayroll({
       1,
       Number(config.defaultWorkingDaysDivisor) || PAYROLL_PRORATE_DIVISOR_DAYS
     ),
+    ongoingPayrollMode: config.ongoingPayrollMode === 'projected' ? 'projected' : 'accrued',
   };
 
-  const todayStr = formatLocalIsoDate(new Date());
+  const todayStr = todayOverride || formatLocalIsoDate(new Date());
+  const periodStatus: PayrollPeriodStatus =
+    period.startDate > todayStr ? 'future' : period.endDate > todayStr ? 'ongoing' : 'completed';
+  const calculationMode: PayrollCalculationMode =
+    periodStatus === 'completed' ? 'final' : resolvedConfig.ongoingPayrollMode;
   const effectiveEvalEndDate = period.endDate > todayStr ? todayStr : period.endDate;
-  const allDatesInEvalRange = getDatesInRange(period.startDate, effectiveEvalEndDate);
+  const allDatesInFullPeriod = getDatesInRange(period.startDate, period.endDate);
+  const totalCalendarDays = allDatesInFullPeriod.length;
+  const allDatesInEvalRange =
+    periodStatus === 'future' ? [] : getDatesInRange(period.startDate, effectiveEvalEndDate);
+  const elapsedCalendarDays = allDatesInEvalRange.length;
 
   // Bangun rekap kehadiran, bolos, cuti, & lembur tepat pada rentang evaluasi
   const detailedReport = buildDetailedHrReport({
@@ -605,7 +632,8 @@ export function calculateMonthlyPayroll({
     lemburList,
     cutiList,
     startDate: period.startDate,
-    endDate: effectiveEvalEndDate,
+    endDate: period.endDate,
+    todayOverride: todayStr,
   });
 
   const kpiBatch = calculateKpiAbsensiBatch({
@@ -616,7 +644,8 @@ export function calculateMonthlyPayroll({
     cutiList,
     izinPulangAwalList,
     startDate: period.startDate,
-    endDate: effectiveEvalEndDate,
+    endDate: period.endDate,
+    todayOverride: todayStr,
   });
 
   // Lookup O(1) master karyawan, presensi, roster, dan cuti by NIK
@@ -636,12 +665,17 @@ export function calculateMonthlyPayroll({
   }
 
   const rosterByNikDate = new Map<string, Map<string, RosterShiftRecord>>();
+  const fullRosterByNikDate = new Map<string, Map<string, RosterShiftRecord>>();
   for (const r of rosterList) {
-    if (r.tanggal < period.startDate || r.tanggal > effectiveEvalEndDate) continue;
+    if (r.tanggal < period.startDate || r.tanggal > period.endDate) continue;
     const key = (r.nik || '').trim().toUpperCase();
     if (!key) continue;
-    if (!rosterByNikDate.has(key)) rosterByNikDate.set(key, new Map());
-    rosterByNikDate.get(key)!.set(r.tanggal, r);
+    if (!fullRosterByNikDate.has(key)) fullRosterByNikDate.set(key, new Map());
+    fullRosterByNikDate.get(key)!.set(r.tanggal, r);
+    if (r.tanggal <= effectiveEvalEndDate && periodStatus !== 'future') {
+      if (!rosterByNikDate.has(key)) rosterByNikDate.set(key, new Map());
+      rosterByNikDate.get(key)!.set(r.tanggal, r);
+    }
   }
 
   const cutiByNik = new Map<string, PerijinanCutiRecord[]>();
@@ -678,6 +712,7 @@ export function calculateMonthlyPayroll({
 
     const empPresensiMap = presensiByNikDate.get(nikUpper) || new Map<string, PresensiRecord>();
     const empRosterMap = rosterByNikDate.get(nikUpper) || new Map<string, RosterShiftRecord>();
+    const empFullRosterMap = fullRosterByNikDate.get(nikUpper) || new Map<string, RosterShiftRecord>();
     const empCutiList = cutiByNik.get(nikUpper) || [];
 
     const gajiPokokBulanan = Math.max(0, Number(emp?.gaji_pokok) || 0);
@@ -712,23 +747,25 @@ export function calculateMonthlyPayroll({
     };
 
     // Hitung segmen Pra-Join (tanggal < Tanggal Bergabung) agar TIDAK pernah dihitung Alpha/Bolos
-    const preJoinDates = isProrataKaryawanBaru
+    // Gunakan seluruh rentang periode (startDate..endDate) agar prorata mode 'projected'/'final' selalu akurat
+    const fullPreJoinDates = isProrataKaryawanBaru
+      ? allDatesInFullPeriod.filter((d) => d < effectiveEmpStartDate)
+      : [];
+    const evalPreJoinDates = isProrataKaryawanBaru
       ? allDatesInEvalRange.filter((d) => d < effectiveEmpStartDate)
       : [];
-    const totalHariBelumBergabung = preJoinDates.length;
-    const preJoinWorkDaysCount = preJoinDates.filter(
-      (d) => !isTodayStillWorking(d) && new Date(d + 'T00:00:00').getDay() !== 0
-    ).length;
+    const totalHariBelumBergabung = evalPreJoinDates.length > 0 ? evalPreJoinDates.length : fullPreJoinDates.length;
 
     let praJoinLabel: string | undefined;
-    if (totalHariBelumBergabung > 0) {
-      const lastPreJoinIso = preJoinDates[preJoinDates.length - 1];
-      praJoinLabel = `${formatIndonesianShortDate(preJoinDates[0])} – ${formatIndonesianShortDate(lastPreJoinIso)} (${totalHariBelumBergabung} hari)`;
+    if (fullPreJoinDates.length > 0) {
+      const displayPreDates = evalPreJoinDates.length > 0 ? evalPreJoinDates : fullPreJoinDates;
+      const lastPreJoinIso = displayPreDates[displayPreDates.length - 1];
+      praJoinLabel = `${formatIndonesianShortDate(displayPreDates[0])} – ${formatIndonesianShortDate(lastPreJoinIso)} (${displayPreDates.length} hari)`;
     }
 
     // Kumpulkan tanggal kerja terjadwal MULAI dari tanggal efektif bergabung (>= effectiveEmpStartDate)
     const scheduledDatesMap = new Map<string, { shiftJadwal: string; rosterRec?: RosterShiftRecord }>();
-    if (effectiveEmpStartDate <= effectiveEvalEndDate) {
+    if (periodStatus !== 'future' && effectiveEmpStartDate <= effectiveEvalEndDate) {
       const postJoinRosterEntries = Array.from(empRosterMap.entries()).filter(
         ([tgl]) => tgl >= effectiveEmpStartDate
       );
@@ -763,14 +800,26 @@ export function calculateMonthlyPayroll({
     const sortedDates = Array.from(scheduledDatesMap.keys()).sort();
     const evaluatedDates = sortedDates.filter((d) => !isTodayStillWorking(d));
 
-    const totalJadwalKerja = isProrataKaryawanBaru
-      ? evaluatedDates.length
-      : evaluatedDates.length > 0
-      ? evaluatedDates.length
-      : summary.totalJadwalKerja;
+    const totalJadwalKerja =
+      periodStatus === 'future'
+        ? 0
+        : isProrataKaryawanBaru
+        ? evaluatedDates.length
+        : evaluatedDates.length > 0
+        ? evaluatedDates.length
+        : summary.totalJadwalKerja;
 
+    // Untuk karyawan baru (prorata), hitung hari kerja penuh & hari kerja post-join pada SELURUH periode
+    const isWorkingInFullPeriod = (d: string): boolean => {
+      const r = empFullRosterMap.get(d);
+      if (r) return !isOffText(r.shift);
+      return new Date(d + 'T00:00:00').getDay() !== 0;
+    };
+    const fullPostJoinWorkDaysCount = isProrataKaryawanBaru
+      ? allDatesInFullPeriod.filter((d) => d >= effectiveEmpStartDate && isWorkingInFullPeriod(d)).length
+      : totalJadwalKerja;
     const totalHariKerjaPeriodePenuh = isProrataKaryawanBaru
-      ? totalJadwalKerja + preJoinWorkDaysCount
+      ? allDatesInFullPeriod.filter((d) => isWorkingInFullPeriod(d)).length
       : totalJadwalKerja;
 
     // Pembagi prorate potongan tidak masuk kerja WAJIB tetap 26 hari (misal tidak masuk 2 hari = 2/26 × Gaji Pokok)
@@ -783,18 +832,35 @@ export function calculateMonthlyPayroll({
         ? totalHariKerjaPeriodePenuh
         : pembagiPotonganTidakMasuk;
 
-    // Prorata Gaji Pokok & Tunjangan jika karyawan baru masuk di tengah periode
-    const gajiPokok = isProrataKaryawanBaru
-      ? totalJadwalKerja > 0
-        ? Math.min(gajiPokokBulanan, Math.round((gajiPokokBulanan * totalJadwalKerja) / pembagiProrataJoin))
-        : 0
-      : gajiPokokBulanan;
-
-    const tunjangan = isProrataKaryawanBaru
-      ? totalJadwalKerja > 0
-        ? Math.min(tunjanganBulanan, Math.round((tunjanganBulanan * totalJadwalKerja) / pembagiProrataJoin))
-        : 0
-      : tunjanganBulanan;
+    // Hitung Gaji Pokok & Tunjangan sesuai mode kalkulasi ('accrued' | 'projected' | 'final')
+    let gajiPokok: number;
+    let tunjangan: number;
+    if (calculationMode === 'accrued') {
+      const accruedRatio =
+        periodStatus === 'future' || totalJadwalKerja <= 0
+          ? 0
+          : Math.min(1, totalJadwalKerja / pembagiPotonganTidakMasuk);
+      gajiPokok = Math.min(gajiPokokBulanan, Math.round(gajiPokokBulanan * accruedRatio));
+      tunjangan = Math.min(tunjanganBulanan, Math.round(tunjanganBulanan * accruedRatio));
+    } else if (isProrataKaryawanBaru) {
+      gajiPokok =
+        fullPostJoinWorkDaysCount > 0
+          ? Math.min(
+              gajiPokokBulanan,
+              Math.round((gajiPokokBulanan * fullPostJoinWorkDaysCount) / pembagiProrataJoin)
+            )
+          : 0;
+      tunjangan =
+        fullPostJoinWorkDaysCount > 0
+          ? Math.min(
+              tunjanganBulanan,
+              Math.round((tunjanganBulanan * fullPostJoinWorkDaysCount) / pembagiProrataJoin)
+            )
+          : 0;
+    } else {
+      gajiPokok = gajiPokokBulanan;
+      tunjangan = tunjanganBulanan;
+    }
 
     let totalHadir = 0;
     let totalHariDibayar = 0;
@@ -1036,7 +1102,9 @@ export function calculateMonthlyPayroll({
     const totalHariBolos = totalTidakHadirTanpaAbsen + totalTidakAbsenPulang;
 
     const scheduledKasbonAmount = structuredKasbon ? structuredKasbon.potonganPeriode : legacySaldoKasbon;
-    const potonganKasbon = resolvedConfig.sertakanPotonganKasbon ? scheduledKasbonAmount : 0;
+    const scheduledKasbonBulanan = resolvedConfig.sertakanPotonganKasbon ? scheduledKasbonAmount : 0;
+    const potonganKasbon =
+      calculationMode === 'accrued' ? 0 : scheduledKasbonBulanan;
 
     const totalPendapatanKotor = gajiPokok + tunjangan + uangLembur;
     const totalPotongan =
@@ -1215,7 +1283,10 @@ export function calculateMonthlyPayroll({
       potonganBolos,
       potonganTerlambat,
       potonganKasbon,
+      scheduledKasbonBulanan,
       saldoKasbon,
+      sedangBekerjaHariIni: summary.sedangBekerjaHariIni,
+      jamMasukHariIni: summary.jamMasukHariIni,
       totalPendapatanKotor,
       totalPotongan,
       gajiBersih,
@@ -1288,6 +1359,13 @@ export function calculateMonthlyPayroll({
 
   return {
     period,
+    periodStatus,
+    calculationMode,
+    todayDate: todayStr,
+    effectiveEvalEndDate,
+    elapsedCalendarDays,
+    totalCalendarDays,
+    totalSedangBekerjaHariIni: detailedReport.totalSedangBekerjaHariIni,
     shiftCalendarMonths,
     config: resolvedConfig,
     rows,
@@ -1309,9 +1387,21 @@ export function exportMonthlyPayrollToXlsx(result: MonthlyPayrollResult): void {
       ? `Nominal Tetap Rp ${config.potonganBolosNominal.toLocaleString('id-ID')} / hari`
       : 'Tanpa Potongan Tidak Hadir';
 
+  const statusModeLine =
+    result.periodStatus === 'future'
+      ? `Status Periode: Belum Dimulai (mulai ${period.startDate}; seluruh kalkulasi bernilai 0)`
+      : result.periodStatus === 'ongoing'
+      ? `Status Periode: Sedang Berjalan (Hari ke-${result.elapsedCalendarDays}/${result.totalCalendarDays} · Evaluasi s/d ${result.effectiveEvalEndDate}) | Mode Kalkulasi: ${
+          result.calculationMode === 'accrued'
+            ? `Akrual Berjalan (Hari Terevaluasi/${config.defaultWorkingDaysDivisor} × Gaji Pokok)`
+            : 'Proyeksi Akhir Periode (Asumsi sisa hari hadir penuh)'
+        }`
+      : 'Status Periode: Selesai (Kalkulasi Final)';
+
   const sheetData: any[][] = [
     [`REKAP KALKULASI GAJI BULANAN KARYAWAN — PERIODE ${period.label.toUpperCase()}`],
     [`Siklus Periode Gaji (Cut-off 26–25): ${period.startDate} s/d ${period.endDate} (${period.rangeLabel})`],
+    [statusModeLine],
     [
       `Sumber Jadwal Shift (Kalender 1–Akhir Bulan): ${shiftCalendarMonths.previousMonth.label} (${shiftCalendarMonths.previousMonth.startDate}..${shiftCalendarMonths.previousMonth.endDate}) & ${shiftCalendarMonths.currentMonth.label} (${shiftCalendarMonths.currentMonth.startDate}..${shiftCalendarMonths.currentMonth.endDate})`,
     ],

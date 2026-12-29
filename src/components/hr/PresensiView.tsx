@@ -2269,74 +2269,81 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
               </div>
             ) : (
               filteredLogRecords.slice(0, logVisibleCount).map((r, i) => {
-                const evalRes = evaluatePresensiForAudit(r);
-                const isBolosAudit = evalRes.isBolosTidakAbsenPulang || evalRes.isBolosTidakAbsenDatang;
-                const displayName =
-                  r.nama && r.nama.trim().toLowerCase() !== r.nik.trim().toLowerCase()
-                    ? r.nama
-                    : getUserPersonName(r.nik, r.nama || r.nik);
+                    const evalRes = evaluatePresensiForAudit(r);
+                    const isBolosAudit = evalRes.isBolosTidakAbsenPulang || evalRes.isBolosTidakAbsenDatang;
+                    const isTodayActive = evalRes.isTodayInProgress;
+                    const displayName =
+                      r.nama && r.nama.trim().toLowerCase() !== r.nik.trim().toLowerCase()
+                        ? r.nama
+                        : getUserPersonName(r.nik, r.nama || r.nik);
 
-                return (
-                  <div
-                    key={`m_${r.id || i}`}
-                    className={`px-3.5 py-3 space-y-2 ${isBolosAudit ? 'bg-rose-50/35 dark:bg-rose-950/15' : ''}`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{displayName}</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 mt-0.5">
-                          <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{r.tanggal}</span>
-                          <span>·</span>
-                          <span className="font-mono">{r.nik}</span>
-                          {r.shift && (
-                            <>
-                              <span>·</span>
-                              <span>{r.shift}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                          isBolosAudit
-                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
-                            : evalRes.isValidHadir && (r.status === 'Hadir' || r.status === 'Tepat Waktu')
-                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : evalRes.isValidHadir && r.status === 'Terlambat'
-                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                        }`}
+                    return (
+                      <div
+                        key={`m_${r.id || i}`}
+                        className={`px-3.5 py-3 space-y-2 ${isBolosAudit ? 'bg-rose-50/35 dark:bg-rose-950/15' : isTodayActive ? 'bg-sky-50/30 dark:bg-sky-950/10' : ''}`}
                       >
-                        {evalRes.auditStatusLabel}
-                      </span>
-                    </div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{displayName}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 mt-0.5">
+                              <span className="font-mono font-bold text-slate-700 dark:text-slate-200">{r.tanggal}</span>
+                              <span>·</span>
+                              <span className="font-mono">{r.nik}</span>
+                              {r.shift && (
+                                <>
+                                  <span>·</span>
+                                  <span>{r.shift}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                              isBolosAudit
+                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
+                                : isTodayActive
+                                ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60'
+                                : evalRes.isValidHadir && (r.status === 'Hadir' || r.status === 'Tepat Waktu')
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : evalRes.isValidHadir && r.status === 'Terlambat'
+                                ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {evalRes.auditStatusLabel}
+                          </span>
+                        </div>
 
-                    <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-xs font-mono tabular-nums">
-                      <div>
-                        <div className="text-[9.5px] font-sans font-bold uppercase text-slate-400">Jam Masuk</div>
-                        <div className="mt-0.5 font-bold">
-                          {evalRes.hasMasuk ? (
-                            <span className="text-emerald-600 dark:text-emerald-400">{r.jam_masuk}</span>
-                          ) : evalRes.isBolosTidakAbsenDatang ? (
-                            <span className="text-[10.5px] font-sans text-rose-600 dark:text-rose-400">Tidak Absen Datang</span>
-                          ) : (
-                            <span className="text-slate-400">-</span>
-                          )}
+                        <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-xs font-mono tabular-nums">
+                          <div>
+                            <div className="text-[9.5px] font-sans font-bold uppercase text-slate-400">Jam Masuk</div>
+                            <div className="mt-0.5 font-bold">
+                              {evalRes.hasMasuk ? (
+                                <span className="text-emerald-600 dark:text-emerald-400">{r.jam_masuk}</span>
+                              ) : isTodayActive ? (
+                                <span className="text-[10.5px] font-sans text-sky-600 dark:text-sky-400">Belum Absen</span>
+                              ) : evalRes.isBolosTidakAbsenDatang ? (
+                                <span className="text-[10.5px] font-sans text-rose-600 dark:text-rose-400">Tidak Absen Datang</span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="border-l border-slate-200/80 dark:border-slate-700/70 pl-2">
+                            <div className="text-[9.5px] font-sans font-bold uppercase text-slate-400">Jam Pulang</div>
+                            <div className="mt-0.5 font-bold">
+                              {evalRes.hasPulang ? (
+                                <span className="text-slate-900 dark:text-white">{r.jam_pulang}</span>
+                              ) : isTodayActive && evalRes.hasMasuk ? (
+                                <span className="text-[10.5px] font-sans text-sky-600 dark:text-sky-400">Belum Pulang (Aktif)</span>
+                              ) : evalRes.isBolosTidakAbsenPulang ? (
+                                <span className="text-[10.5px] font-sans text-rose-600 dark:text-rose-400">Tidak Absen Pulang</span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                      <div className="border-l border-slate-200/80 dark:border-slate-700/70 pl-2">
-                        <div className="text-[9.5px] font-sans font-bold uppercase text-slate-400">Jam Pulang</div>
-                        <div className="mt-0.5 font-bold">
-                          {evalRes.hasPulang ? (
-                            <span className="text-slate-900 dark:text-white">{r.jam_pulang}</span>
-                          ) : evalRes.isBolosTidakAbsenPulang ? (
-                            <span className="text-[10.5px] font-sans text-rose-600 dark:text-rose-400">Tidak Absen Pulang</span>
-                          ) : (
-                            <span className="text-slate-400">-</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
 
                     {(r.catatan || evalRes.isBolosTidakAbsenPulang || userIsAdmin) && (
                       <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -2393,11 +2400,13 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                 {filteredLogRecords.slice(0, logVisibleCount).map((r, i) => {
                   const evalRes = evaluatePresensiForAudit(r);
                   const isBolosAudit = evalRes.isBolosTidakAbsenPulang || evalRes.isBolosTidakAbsenDatang;
+                  const isTodayActive = evalRes.isTodayInProgress;
                   return (
                     <tr
                       key={r.id || i}
-                      className={`hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors ${isBolosAudit ? 'bg-rose-50/30 dark:bg-rose-950/10' : ''
-                        }`}
+                      className={`hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors ${
+                        isBolosAudit ? 'bg-rose-50/30 dark:bg-rose-950/10' : isTodayActive ? 'bg-sky-50/25 dark:bg-sky-950/10' : ''
+                      }`}
                     >
                       <td className="p-3 font-mono font-bold">{r.tanggal}</td>
                       <td className="p-3 font-mono text-slate-500 dark:text-slate-400">{r.nik}</td>
@@ -2410,6 +2419,10 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                       <td className="p-3 font-mono font-bold">
                         {evalRes.hasMasuk ? (
                           <span className="text-emerald-600 dark:text-emerald-400">{r.jam_masuk}</span>
+                        ) : isTodayActive ? (
+                          <span className="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60 text-[10px] font-bold">
+                            Belum Absen
+                          </span>
                         ) : evalRes.isBolosTidakAbsenDatang ? (
                           <span className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
                             Tidak Absen Datang
@@ -2421,6 +2434,13 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                       <td className="p-3 font-mono">
                         {evalRes.hasPulang ? (
                           <span className="font-bold">{r.jam_pulang}</span>
+                        ) : isTodayActive && evalRes.hasMasuk ? (
+                          <span
+                            className="px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60 text-[10px] font-bold"
+                            title="Shift hari ini masih berjalan — belum dihitung Bolos"
+                          >
+                            Belum Pulang (Aktif)
+                          </span>
                         ) : evalRes.isBolosTidakAbsenPulang ? (
                           <span
                             className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold"
@@ -2437,11 +2457,13 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isBolosAudit
                               ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
-                              : evalRes.isValidHadir && (r.status === 'Hadir' || r.status === 'Tepat Waktu')
-                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                : evalRes.isValidHadir && r.status === 'Terlambat'
-                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              : isTodayActive
+                                ? 'bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300 border border-sky-200 dark:border-sky-800/60'
+                                : evalRes.isValidHadir && (r.status === 'Hadir' || r.status === 'Tepat Waktu')
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : evalRes.isValidHadir && r.status === 'Terlambat'
+                                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                               }`}
                           >
                             {evalRes.auditStatusLabel}

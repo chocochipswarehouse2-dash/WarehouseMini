@@ -2263,6 +2263,11 @@ async function execAnalyzeHrKpiAndPayroll(args: any, ctx: ExtendedToolExecutionC
   return {
     aturan_siklus: {
       periode_gaji_dan_kpi: `${payrollResult.period.label} (${payrollResult.period.startDate} s/d ${payrollResult.period.endDate}) — Siklus wajib 26 bulan lalu s/d 25 bulan berjalan`,
+      status_periode: payrollResult.periodStatus,
+      mode_kalkulasi: payrollResult.calculationMode,
+      evaluasi_sd_tanggal: payrollResult.effectiveEvalEndDate,
+      progres_hari_kalender: `${payrollResult.elapsedCalendarDays}/${payrollResult.totalCalendarDays}`,
+      sedang_bekerja_hari_ini: payrollResult.totalSedangBekerjaHariIni,
       sumber_kalender_roster_shift: `Roster Shift tetap kalender 1 s/d akhir bulan: ${payrollResult.shiftCalendarMonths.previousMonth.label} (${payrollResult.shiftCalendarMonths.previousMonth.startDate}..${payrollResult.shiftCalendarMonths.previousMonth.endDate}) & ${payrollResult.shiftCalendarMonths.currentMonth.label} (${payrollResult.shiftCalendarMonths.currentMonth.startDate}..${payrollResult.shiftCalendarMonths.currentMonth.endDate})`
     },
     konfigurasi_potongan: payrollResult.config,
