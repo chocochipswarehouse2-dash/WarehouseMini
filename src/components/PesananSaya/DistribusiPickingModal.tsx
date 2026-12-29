@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   X, Printer, Send, Smartphone, Copy, Check, MessageSquare,
   Package, MapPin, Calendar, ArrowRight, ExternalLink, Loader2,
-  CheckCircle2, AlertTriangle, FileText, ChevronRight, Layers, Lock, RefreshCw
+  CheckCircle2, AlertTriangle, FileText, ChevronRight, Layers, Lock, RefreshCw, Building2
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { PengecekanSJDraft, ProductItem, UserSession, ProductLocationInfo, StockRealtimeItem } from '../../types';
@@ -18,9 +18,15 @@ import {
   resolveWarehouseIdForLocation,
 } from '../../services/rackCapacityService';
 import {
+  applyWarehousePriorityToStrategy,
+  getWarehousePriorityLabel,
+  getWarehousePrioritySortRank,
   inferPickingChannelFromCode,
   resolveChannelStrategy,
+  selectPrioritizedLocationsForQty,
   sortLocationsByChannelStrategy,
+  type PrioritizedLocationTier,
+  type WarehousePickingPriorityMode,
 } from '../../utils/pickingAllocationEngine';
 import { getWhatsAppWebUrl, getFonnteConfig, sendFonnteMessage, generateRefillPickingGroupMessage } from '../../services/whatsapp';
 import { playSaveSuccessChime, playSuccessBeep } from '../../services/audio';
@@ -53,6 +59,8 @@ export interface EnrichedPickingItem {
   emptyRacks: string[];
   isKosong: boolean;
   isLocked?: boolean;
+  allocationTier?: PrioritizedLocationTier;
+  usedFallback?: boolean;
   qty: number;
 }
 
@@ -115,7 +123,9 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   const [realtimeSkuStocks, setRealtimeSkuStocks] = useState<Record<string, StockRealtimeItem[]>>({});
   const [loadingStock, setLoadingStock] = useState<boolean>(false);
   const [lockedPickingBySj, setLockedPickingBySj] = useState<Map<string, LockedPickingSjSummary>>(new Map());
+  const [loadingLockedCheck, setLoadingLockedCheck] = useState<boolean>(false);
   const [reprintLocationMode, setReprintLocationMode] = useState<ReprintLocationMode>('locked');
+  const [warehousePriority, setWarehousePriority] = useState<WarehousePickingPriorityMode | null>(null);
   const [rackConfigVersion, setRackConfigVersion] = useState<number>(0);
 
   useEffect(() => {
@@ -139,6 +149,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       setProgressStep(null);
       setSelectedPreviewDraftIdx(0);
       setReprintLocationMode('locked');
+      setWarehousePriority(null);
     }
   }, [isOpen, initialTab, targetDrafts.length]);
 
@@ -156,11 +167,15 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     const sjList = allDraftsNoSjKey.split(',').filter(Boolean);
     if (sjList.length === 0) return;
     let alive = true;
+    setLoadingLockedCheck(true);
     fetchLockedPickingLocationsForSjs(sjList)
       .then((res) => {
         if (alive) setLockedPickingBySj(res);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setLoadingLockedCheck(false);
+      });
     return () => {
       alive = false;
     };
@@ -206,13 +221,34 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       });
   }, [isOpen, allDraftsSkusKey]);
 
+  // Deteksi apakah pemilihan prioritas gudang (WH 1 / WH 2) wajib ditampilkan sebelum generate lokasi
+  const allDraftsHaveSpecificSourceArea = useMemo(
+    () => targetDrafts.length > 0 && targetDrafts.every((d) => isSpecificPickingSourceArea(d.source_area)),
+    [targetDrafts]
+  );
+
+  const allDraftsLocked = useMemo(
+    () =>
+      targetDrafts.length > 0 &&
+      targetDrafts.every((d) => {
+        const s = lockedPickingBySj.get(String(d.no_sj || '').trim().toUpperCase());
+        return Boolean(s && s.rows.length > 0);
+      }),
+    [targetDrafts, lockedPickingBySj]
+  );
+
+  const isUsingLockedOnly = allDraftsLocked && reprintLocationMode === 'locked';
+  const showPriorityControls = !allDraftsHaveSpecificSourceArea && !isUsingLockedOnly;
+  const needsPrioritySelection = showPriorityControls && !warehousePriority && !loadingLockedCheck;
+
   // Helper: Cek apakah lokasi sesuai dengan area sumber picking spesifik (dari Keranjang Order)
   // atau mengikuti aturan baku Pengecekan SJ (Priority 1 & 2 saja) bila sourceArea tidak diset.
   const isLocationEligibleForDraft = (
     loc: string,
     area?: string,
     sourceArea?: string,
-    draftMeta?: { no_sj?: string; destination?: string }
+    draftMeta?: { no_sj?: string; destination?: string },
+    priorityOverride?: WarehousePickingPriorityMode
   ): boolean => {
     const rawLoc = String(loc || '').trim().toUpperCase();
     const cleanLoc = normalizeLokasi(rawLoc) || rawLoc;
@@ -220,12 +256,17 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
     const cleanSource = String(sourceArea || '').trim();
     // Default Pengecekan SJ (tanpa source_area): ikuti Strategi Multi-Gedung channel
+    // + override prioritas eksplisit WH 1 / WH 2 bila dipilih admin di modal.
     // - sj_store: ketat P1 & P2 (+ OnProgress), Head Office (Blok F) mengikuti toggle enabled
     // - non-sj_store (Endorsement/Peminjaman/Online/Manual): izinkan semua gedung aktif (termasuk Blok F) dengan urutan P1 -> P2 -> P3 -> P4
     if (!cleanSource) {
       const channelId = inferPickingChannelFromCode(draftMeta?.no_sj, draftMeta?.destination);
       const cfg = loadLocalRackCapacityConfig();
-      const strategy = resolveChannelStrategy(channelId, cfg);
+      const strategy = applyWarehousePriorityToStrategy(
+        resolveChannelStrategy(channelId, cfg),
+        priorityOverride,
+        cfg
+      );
       const enabledBuildingIds = new Set(
         strategy.steps
           .filter((s) => s.type === 'BUILDING' && s.enabled && s.buildingId)
@@ -298,9 +339,11 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   // Helper: Extract all warehouse locations for a given item / SKU across realtime stock, master catalog, and draft items
   const getProductLocations = (
     sku: string,
+    catalogMap: Map<string, ProductItem>,
     itemLokasi?: string,
     sourceArea?: string,
-    draftMeta?: { no_sj?: string; destination?: string }
+    draftMeta?: { no_sj?: string; destination?: string },
+    priorityOverride?: WarehousePickingPriorityMode
   ): ProductLocationInfo[] => {
     const cleanSku = String(sku || '').trim().toUpperCase();
     if (!cleanSku) return [];
@@ -314,7 +357,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         const rawLoc = String(stk.lokasi || '').trim().toUpperCase();
         const loc = normalizeLokasi(rawLoc) || rawLoc;
         const qty = Number(stk.sisa_stok) || 0;
-        if (loc && loc !== '-' && loc !== '--' && isLocationEligibleForDraft(loc, stk.area, sourceArea, draftMeta) && qty > 0) {
+        if (loc && loc !== '-' && loc !== '--' && isLocationEligibleForDraft(loc, stk.area, sourceArea, draftMeta, priorityOverride) && qty > 0) {
           const existing = map.get(loc);
           if (existing) {
             existing.qty = (existing.qty || 0) + qty;
@@ -346,7 +389,8 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
             const ranked = sortLocationsByChannelStrategy(
               rawValues.map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
               channelId,
-              cfg
+              cfg,
+              priorityOverride
             ).primaryLocs;
             return ranked.map((r) => map.get(r.lokasi)!).filter(Boolean);
           })();
@@ -357,7 +401,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     }
 
     // 2. Fallback only while realtime data is still loading
-    const catMatch = buildProductLookupMap(productCatalog).get(cleanSku);
+    const catMatch = catalogMap.get(cleanSku);
     if (catMatch) {
       if (Array.isArray(catMatch.locList)) {
         catMatch.locList.forEach((itemLoc) => {
@@ -366,7 +410,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
             const qty = Number(itemLoc.qty) || 0;
             const parts = rawLocStr.split(/[,/;\n|]+/).map((s) => normalizeLokasi(s.trim().toUpperCase()) || s.trim().toUpperCase()).filter(Boolean);
             parts.forEach((loc) => {
-              if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta) && qty > 0 && !map.has(loc)) {
+              if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta, priorityOverride) && qty > 0 && !map.has(loc)) {
                 map.set(loc, {
                   lokasi: loc,
                   qty: parts.length === 1 ? qty : 0,
@@ -379,7 +423,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           } else if (typeof itemLoc === 'string') {
             const parts = itemLoc.split(/[,/;\n|]+/).map((s) => normalizeLokasi(s.trim().toUpperCase()) || s.trim().toUpperCase()).filter(Boolean);
             parts.forEach((loc) => {
-              if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta) && !map.has(loc)) {
+              if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta, priorityOverride) && !map.has(loc)) {
                 map.set(loc, {
                   lokasi: loc,
                   qty: 0,
@@ -395,7 +439,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       if (catMatch.lokasi && map.size === 0) {
         const parts = String(catMatch.lokasi).split(/[,/;\n|]+/).map((s) => normalizeLokasi(s.trim().toUpperCase()) || s.trim().toUpperCase()).filter(Boolean);
         parts.forEach((loc) => {
-          if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta) && !map.has(loc)) {
+          if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta, priorityOverride) && !map.has(loc)) {
             map.set(loc, {
               lokasi: loc,
               qty: 0,
@@ -417,7 +461,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           const up = String(s || '').trim().toUpperCase();
           return up ? normalizeLokasi(up) || up : '';
         })
-        .filter((loc) => loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta));
+        .filter((loc) => loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta, priorityOverride));
       parts.forEach((loc) => {
         if (!map.has(loc)) {
           map.set(loc, {
@@ -431,7 +475,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       });
     }
 
-    const rawAllLocs = Array.from(map.values()).filter((l) => l && l.lokasi && isLocationEligibleForDraft(l.lokasi, l.area, sourceArea, draftMeta));
+    const rawAllLocs = Array.from(map.values()).filter((l) => l && l.lokasi && isLocationEligibleForDraft(l.lokasi, l.area, sourceArea, draftMeta, priorityOverride));
     const allLocs = isSpecificPickingSourceArea(sourceArea)
       ? rawAllLocs.sort((a, b) => {
           const pA = getPickingPriority(a.lokasi, a.area);
@@ -448,7 +492,8 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           const ranked = sortLocationsByChannelStrategy(
             rawAllLocs.map((v) => ({ lokasi: v.lokasi, qty: Math.max(1, v.qty || 0), area: v.area })),
             channelId,
-            cfg
+            cfg,
+            priorityOverride
           ).primaryLocs;
           return ranked.map((r) => byLok.get(r.lokasi)!).filter(Boolean);
         })();
@@ -462,7 +507,8 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   const getRecordedEmptyLocations = (
     sku: string,
     sourceArea?: string,
-    draftMeta?: { no_sj?: string; destination?: string }
+    draftMeta?: { no_sj?: string; destination?: string },
+    priorityOverride?: WarehousePickingPriorityMode
   ): string[] => {
     const cleanSku = String(sku || '').trim().toUpperCase();
     if (!cleanSku || !(cleanSku in realtimeSkuStocks)) return [];
@@ -472,7 +518,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       const rawLoc = String(stk.lokasi || '').trim().toUpperCase();
       const loc = normalizeLokasi(rawLoc) || rawLoc;
       const qty = Number(stk.sisa_stok) || 0;
-      if (loc && isLocationEligibleForDraft(loc, stk.area, sourceArea, draftMeta) && qty <= 0) {
+      if (loc && isLocationEligibleForDraft(loc, stk.area, sourceArea, draftMeta, priorityOverride) && qty <= 0) {
         if (!emptyLocs.includes(loc)) emptyLocs.push(loc);
       }
     });
@@ -484,6 +530,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     if (targetDrafts.length === 0) return [];
 
     const catalogMap = buildProductLookupMap(productCatalog);
+    const rackCfg = loadLocalRackCapacityConfig();
 
     return targetDrafts.map((d) => {
       const sjKey = String(d.no_sj || '').trim().toUpperCase();
@@ -493,6 +540,10 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           lockedSummary.rows.length > 0 &&
           (reprintLocationMode === 'locked' || !lockedSummary.canRegenerate)
       );
+      const effectivePriority: WarehousePickingPriorityMode | undefined =
+        !isSpecificPickingSourceArea(d.source_area) && !useLockedRows
+          ? warehousePriority || undefined
+          : undefined;
 
       const items: EnrichedPickingItem[] = (d.items || []).map((it, idx) => {
         const cleanSku = it.sku.toUpperCase().trim();
@@ -502,15 +553,25 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         let size = lookup.found ? (lookup.size || '-') : '-';
 
         const draftMeta = { no_sj: d.no_sj, destination: d.destination };
-        const locs = getProductLocations(cleanSku, (it as any).lokasi, d.source_area, draftMeta);
+        const locs = getProductLocations(
+          cleanSku,
+          catalogMap,
+          (it as any).lokasi,
+          d.source_area,
+          draftMeta,
+          effectivePriority
+        );
         const locsWithStock = locs.filter((l) => (l.qty || 0) > 0);
-        const recordedEmpty = getRecordedEmptyLocations(cleanSku, d.source_area, draftMeta);
+        const recordedEmpty = getRecordedEmptyLocations(cleanSku, d.source_area, draftMeta, effectivePriority);
         const isRealtimeChecked = cleanSku in realtimeSkuStocks;
 
         let lokasiDisplay = '-';
         let isKosong = false;
         let isLocked = false;
         let primaryLokasi = 'Belum Ada Rak';
+        let finalLocList = locs;
+        let allocationTier: PrioritizedLocationTier | undefined;
+        let usedFallback = false;
 
         const lockedSkuRows = useLockedRows ? lockedSummary?.bySku.get(cleanSku) : undefined;
         if (lockedSkuRows && lockedSkuRows.length > 0) {
@@ -548,11 +609,31 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
             isKosong = true;
           }
         } else if (locsWithStock.length > 0) {
-          lokasiDisplay = locsWithStock.map((l) => `${l.lokasi} (${l.qty || 0} pcs)`).join(', ');
-          primaryLokasi = locsWithStock[0].lokasi;
-          isKosong = false;
+          let chosenLocs = locsWithStock;
+          if (effectivePriority) {
+            const prioritized = selectPrioritizedLocationsForQty(
+              locsWithStock,
+              it.qty_sj || 1,
+              effectivePriority,
+              rackCfg
+            );
+            chosenLocs = prioritized.selected;
+            allocationTier = prioritized.tier;
+            usedFallback = prioritized.usedFallback;
+          }
+          if (chosenLocs.length > 0) {
+            finalLocList = chosenLocs.map((l, lIdx) => ({ ...l, isPrimary: lIdx === 0 }));
+            lokasiDisplay = chosenLocs.map((l) => `${l.lokasi} (${l.qty || 0} pcs)`).join(', ');
+            primaryLokasi = chosenLocs[0].lokasi;
+            isKosong = false;
+          } else {
+            isKosong = true;
+            lokasiDisplay = 'KOSONG (0 pcs)';
+            primaryLokasi = 'KOSONG';
+          }
         } else if (isRealtimeChecked) {
           isKosong = true;
+          allocationTier = 'EMPTY';
           if (recordedEmpty.length > 0) {
             lokasiDisplay = recordedEmpty.join(', ');
             primaryLokasi = recordedEmpty[0];
@@ -595,15 +676,23 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           size: size || '-',
           lokasi: lokasiDisplay,
           primaryLokasi,
-          locList: locs,
+          locList: finalLocList,
           emptyRacks: recordedEmpty,
           isKosong,
           isLocked,
+          allocationTier,
+          usedFallback,
           qty: it.qty_sj || 1,
         };
       });
 
       items.sort((a, b) => {
+        if (effectivePriority) {
+          const rankDiff =
+            getWarehousePrioritySortRank(a.primaryLokasi, effectivePriority, rackCfg) -
+            getWarehousePrioritySortRank(b.primaryLokasi, effectivePriority, rackCfg);
+          if (rankDiff !== 0) return rankDiff;
+        }
         const locComp = a.primaryLokasi.localeCompare(b.primaryLokasi, undefined, {
           numeric: true,
           sensitivity: 'base',
@@ -619,6 +708,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         source: d.source || 'Warehouse',
         tanggal_sj: dateStr,
         operatorName: session?.name || session?.username || 'Admin Warehouse',
+        priorityLabel: effectivePriority ? getWarehousePriorityLabel(effectivePriority) : undefined,
         items: items.map((it) => {
           let locTag = '';
           if (it.isLocked) {
@@ -656,7 +746,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         isPenerimaan: isPenerimaanDraft(d),
       };
     });
-  }, [targetDrafts, productCatalog, realtimeSkuStocks, loadingStock, session, lockedPickingBySj, reprintLocationMode, rackConfigVersion]);
+  }, [targetDrafts, productCatalog, realtimeSkuStocks, loadingStock, session, lockedPickingBySj, reprintLocationMode, warehousePriority, rackConfigVersion]);
 
   const printableGroups = useMemo(
     () => enrichedDraftGroups.filter((g) => !g.isPenerimaan),
@@ -684,8 +774,40 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
   const activePreviewGroup = enrichedDraftGroups[selectedPreviewDraftIdx] || enrichedDraftGroups[0] || null;
   const enrichedItems = activePreviewGroup ? activePreviewGroup.items : [];
+  const activePreviewPriorityStats = useMemo(() => {
+    const stats = { primaryOnly: 0, mixed: 0, fallbackOnly: 0, empty: 0, locked: 0 };
+    for (const it of enrichedItems) {
+      if (it.isLocked) stats.locked++;
+      else if (it.isKosong || it.allocationTier === 'EMPTY') stats.empty++;
+      else if (it.allocationTier === 'PRIMARY_ONLY') stats.primaryOnly++;
+      else if (it.allocationTier === 'PRIMARY_PLUS_FALLBACK') stats.mixed++;
+      else if (it.allocationTier === 'FALLBACK_ONLY') stats.fallbackOnly++;
+    }
+    return stats;
+  }, [enrichedItems]);
   const totalQtyAll = useMemo(() => enrichedDraftGroups.reduce((s, g) => s + g.totalQty, 0), [enrichedDraftGroups]);
   const totalSkuAll = useMemo(() => enrichedDraftGroups.reduce((s, g) => s + g.totalSku, 0), [enrichedDraftGroups]);
+
+  const renderTierBadge = (it: EnrichedPickingItem) => {
+    if (!warehousePriority || !showPriorityControls || it.isLocked || it.isKosong) return null;
+    const pLabel = warehousePriority === 'WH1_FIRST' ? 'WH 1' : 'WH 2';
+    const sLabel = warehousePriority === 'WH1_FIRST' ? 'WH 2' : 'WH 1';
+    if (it.allocationTier === 'PRIMARY_PLUS_FALLBACK') {
+      return (
+        <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 text-[10px] font-bold">
+          {pLabel} + Fallback {sLabel}
+        </span>
+      );
+    }
+    if (it.allocationTier === 'FALLBACK_ONLY') {
+      return (
+        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 text-[10px] font-bold">
+          Fallback {sLabel}
+        </span>
+      );
+    }
+    return null;
+  };
 
   // Combined WA text (or single SJ text)
   const generatedWaText = useMemo(() => {
@@ -704,6 +826,10 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
   // 1. HANDLER CETAK SJ PICKING (PRINT OUT KERTAS A4 — STANDAR QR #OUT [invoice_picking] SHOPEE)
   const handlePrintSjPicking = async (overrideGroups?: EnrichedDraftGroup[]) => {
+    if (showPriorityControls && !warehousePriority) {
+      onNotify('Pilih Prioritas Warehouse 1 atau Warehouse 2 terlebih dahulu.', 'warning');
+      return;
+    }
     const groupsToPrint = (overrideGroups ?? selectedPrintGroups).filter((g) => !g.isPenerimaan);
     if (groupsToPrint.length === 0) {
       onNotify(
@@ -728,11 +854,15 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     printWindow.document.close();
 
     // Resolusi invoice_picking nyata di Tugas Picking & generate QR #OUT lokal (tanpa external API)
+    const rackCfgForPrint = loadLocalRackCapacityConfig();
     const resolvedPages = await Promise.all(
       groupsToPrint.map(async (group) => {
         const d = group.draft;
         const sjKey = String(d.no_sj || '').trim().toUpperCase();
         const lockedSummary = lockedPickingBySj.get(sjKey);
+        const draftPriority: WarehousePickingPriorityMode | undefined = !isSpecificPickingSourceArea(d.source_area)
+          ? warehousePriority || undefined
+          : undefined;
         let invCode = '';
         let printItems = group.items;
         try {
@@ -765,7 +895,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
               d.no_sj,
               d.destination || 'Store',
               regenPayload,
-              { sourceArea: d.source_area }
+              { sourceArea: d.source_area, warehousePriority: draftPriority }
             );
             invCode = regenRes.invoice_picking || lockedSummary.invoicePicking || '';
             if (Array.isArray(regenRes.createdItems) && regenRes.createdItems.length > 0) {
@@ -800,6 +930,12 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                   };
                 })
                 .sort((a, b) => {
+                  if (draftPriority) {
+                    const rankDiff =
+                      getWarehousePrioritySortRank(a.primaryLokasi, draftPriority, rackCfgForPrint) -
+                      getWarehousePrioritySortRank(b.primaryLokasi, draftPriority, rackCfgForPrint);
+                    if (rankDiff !== 0) return rankDiff;
+                  }
                   const locComp = a.primaryLokasi.localeCompare(b.primaryLokasi, undefined, {
                     numeric: true,
                     sensitivity: 'base',
@@ -830,7 +966,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                   qty_req: it.qty,
                 };
               }),
-              { sourceArea: d.source_area }
+              { sourceArea: d.source_area, warehousePriority: draftPriority }
             );
             invCode = ensured.invoice_picking || lockedSummary?.invoicePicking || '';
             if (ensured.created && Array.isArray(ensured.createdItems) && ensured.createdItems.length > 0) {
@@ -867,6 +1003,12 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                   };
                 })
                 .sort((a, b) => {
+                  if (draftPriority) {
+                    const rankDiff =
+                      getWarehousePrioritySortRank(a.primaryLokasi, draftPriority, rackCfgForPrint) -
+                      getWarehousePrioritySortRank(b.primaryLokasi, draftPriority, rackCfgForPrint);
+                    if (rankDiff !== 0) return rankDiff;
+                  }
                   const locComp = a.primaryLokasi.localeCompare(b.primaryLokasi, undefined, {
                     numeric: true,
                     sensitivity: 'base',
@@ -889,7 +1031,16 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         } catch (err) {
           console.warn('Gagal membuat QR lokal SJ Refill:', err);
         }
-        return { group: { ...group, items: printItems }, invCode, qrPayload, qrDataUrl };
+        return {
+          group: { ...group, items: printItems },
+          invCode,
+          qrPayload,
+          qrDataUrl,
+          priorityLabel:
+            draftPriority && !(lockedSummary && lockedSummary.rows.length > 0 && reprintLocationMode === 'locked')
+              ? getWarehousePriorityLabel(draftPriority)
+              : undefined,
+        };
       })
     );
 
@@ -901,7 +1052,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     }
 
     const pagesHtml = resolvedPages
-      .map(({ group, invCode, qrPayload, qrDataUrl }, gIdx) => {
+      .map(({ group, invCode, qrPayload, qrDataUrl, priorityLabel }, gIdx) => {
         const d = group.draft;
         const itemsRowsHtml = group.items
           .map(
@@ -943,6 +1094,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
               <div class="info-item"><span class="info-label">No Surat Jalan:</span><span class="info-val font-mono" style="font-size:12px;">${d.no_sj}</span></div>
               ${invCode ? `<div class="info-item"><span class="info-label">Invoice Picking:</span><span class="info-val font-mono" style="font-size:11px; color:#0f172a;">${invCode}</span></div>` : ''}
               <div class="info-item"><span class="info-label">Asal Gudang:</span><span class="info-val">${d.source || 'Warehouse'}</span></div>
+              ${priorityLabel ? `<div class="info-item"><span class="info-label">Prioritas Gudang:</span><span class="info-val">${priorityLabel}</span></div>` : ''}
               <div class="info-item"><span class="info-label">Tujuan Kirim:</span><span class="info-val" style="color:#2563eb;">${d.destination}</span></div>
             </div>
             <div>
@@ -1230,6 +1382,10 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
   // 3. HANDLER KIRIM KE TUGAS PICKING APP (SINGLE & MASSAL)
   const handleSendToPickingApp = async () => {
+    if (showPriorityControls && !warehousePriority) {
+      onNotify('Pilih Prioritas Warehouse 1 atau Warehouse 2 terlebih dahulu.', 'warning');
+      return;
+    }
     setIsSendingToApp(true);
     let successCount = 0;
     let waSentCount = 0;
@@ -1260,11 +1416,14 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           };
         });
 
+        const draftPriority: WarehousePickingPriorityMode | undefined = !isSpecificPickingSourceArea(d.source_area)
+          ? warehousePriority || undefined
+          : undefined;
         const res = await createPickingSuratJalanSupabase(
           d.no_sj,
           d.destination || 'Gudang',
           itemsForApp,
-          { sourceArea: d.source_area }
+          { sourceArea: d.source_area, warehousePriority: draftPriority }
         );
 
         if (res.success) {
@@ -1334,6 +1493,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                 tanggal_sj: dateStr,
                 operatorName: session?.name || session?.username || 'Admin Warehouse',
                 invoice_picking: res.invoice_picking,
+                priorityLabel: draftPriority ? getWarehousePriorityLabel(draftPriority) : undefined,
                 items: group.items.map((it) => {
                   const cleanSku = String(it.sku || '').trim().toUpperCase();
                   const lockedLocs = createdBySku.get(cleanSku);
@@ -1562,7 +1722,149 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
         {/* TAB CONTENT AREA */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          
+
+          {/* LOADING CHECK STATUS KUNCI SJ */}
+          {loadingLockedCheck && showPriorityControls && !warehousePriority && (
+            <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400">
+              <Loader2 className="w-5 h-5 animate-spin text-indigo-600 dark:text-indigo-400" />
+              <span className="text-xs font-semibold">Memeriksa status antrean SJ...</span>
+            </div>
+          )}
+
+          {/* STEP 1 GATE: PILIH PRIORITAS GUDANG SEBELUM GENERATE LOKASI PICKING */}
+          {needsPrioritySelection && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-1">
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Pilih Prioritas Gudang Sebelum Generate Lokasi Picking
+                  </h4>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                  Jika stok di gudang prioritas cukup untuk Qty SJ, hanya lokasi gudang tersebut yang dipakai. Jika kurang atau kosong, otomatis dilengkapi dari gudang kedua dalam 1 tugas picking.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setWarehousePriority('WH1_FIRST')}
+                  className="min-h-[112px] p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-left flex flex-col justify-between transition-all cursor-pointer group active:scale-[0.99]"
+                >
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span className="text-sm font-extrabold text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300">
+                      Prioritas Warehouse 1
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shrink-0">
+                      WH 1 → WH 2
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+                    Utamakan rak Warehouse 1 (A–E, dll.). Fallback ke Warehouse 2 hanya jika stok WH 1 kurang atau kosong.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setWarehousePriority('WH2_FIRST')}
+                  className="min-h-[112px] p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:border-indigo-500 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 text-left flex flex-col justify-between transition-all cursor-pointer group active:scale-[0.99]"
+                >
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span className="text-sm font-extrabold text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300">
+                      Prioritas Warehouse 2
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shrink-0">
+                      WH 2 → WH 1
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+                    Utamakan rak Warehouse 2 (F–I, Kolian WH 2, dll.). Fallback ke Warehouse 1 hanya jika stok WH 2 kurang atau kosong.
+                  </p>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 px-1">
+                {loadingStock ? (
+                  <span className="inline-flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400 font-semibold">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    Menyiapkan data stok rak terbaru...
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    Data stok rak siap — klik salah satu prioritas untuk langsung generate lokasi.
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* BAR TOGGLE PRIORITAS GUDANG RINGKAS (SETELAH DIPILIH) */}
+          {!needsPrioritySelection && showPriorityControls && warehousePriority && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
+                  <Building2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  Prioritas Gudang
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setWarehousePriority('WH1_FIRST')}
+                    className={`h-8 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      warehousePriority === 'WH1_FIRST'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Warehouse 1 (WH 1 → WH 2)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWarehousePriority('WH2_FIRST')}
+                    className={`h-8 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      warehousePriority === 'WH2_FIRST'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Warehouse 2 (WH 2 → WH 1)
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                <span>
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {warehousePriority === 'WH1_FIRST' ? 'WH 1' : 'WH 2'}:
+                  </strong>{' '}
+                  {activePreviewPriorityStats.primaryOnly} SKU
+                </span>
+                {activePreviewPriorityStats.mixed > 0 && (
+                  <span className="text-amber-700 dark:text-amber-300">
+                    <strong>Campur ({warehousePriority === 'WH1_FIRST' ? 'WH 1 + WH 2' : 'WH 2 + WH 1'}):</strong>{' '}
+                    {activePreviewPriorityStats.mixed} SKU
+                  </span>
+                )}
+                {activePreviewPriorityStats.fallbackOnly > 0 && (
+                  <span>
+                    <strong className="text-slate-800 dark:text-slate-200">
+                      Fallback {warehousePriority === 'WH1_FIRST' ? 'WH 2' : 'WH 1'}:
+                    </strong>{' '}
+                    {activePreviewPriorityStats.fallbackOnly} SKU
+                  </span>
+                )}
+                {activePreviewPriorityStats.empty > 0 && (
+                  <span className="text-rose-600 dark:text-rose-400">
+                    <strong>Kosong:</strong> {activePreviewPriorityStats.empty} SKU
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!needsPrioritySelection && !(loadingLockedCheck && showPriorityControls && !warehousePriority) && (
+          <>
           {/* MULTI-SJ SELECTOR PILLS FOR PREVIEW */}
           {isBulkMode && !isSentToAppSuccess && (
             <div className="space-y-1.5">
@@ -1799,6 +2101,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                                   Rak: {it.lokasi}
                                 </span>
                               )}
+                              {renderTierBadge(it)}
                             </div>
                             <div className="text-[11px] text-slate-500 truncate mt-0.5">{it.nama_produk}{it.size && it.size !== '-' ? ` (Size: ${it.size})` : ''}</div>
                           </div>
@@ -2030,6 +2333,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                                   Rak: {it.lokasi}
                                 </span>
                               )}
+                              {renderTierBadge(it)}
                             </div>
                             <div className="text-[11px] text-slate-500 truncate mt-0.5">{it.nama_produk}{it.size && it.size !== '-' ? ` (Size: ${it.size})` : ''}</div>
                           </div>
@@ -2092,6 +2396,9 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                 </>
               )}
             </div>
+          )}
+
+          </>
           )}
 
         </div>

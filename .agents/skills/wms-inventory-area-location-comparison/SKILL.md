@@ -282,3 +282,16 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - **Katalog Cache Global**: `localDb.ts` & `supabase.ts` (`fetchMasterProducts`) **WAJIB** memakai **`sortLocationsWithChannelPrimaryFirst(locs, 'online')`** agar tetap mengurutkan gedung utama terlebih dulu tanpa menghapus stok gedung yang dinonaktifkan.
   - **Default Fallback Building (`rackCapacityService.ts`)**: `getDefaultWarehouseIdForZone` memetakan `Warehouse 2` / `WH 2` / `WH2` ke `'gudang_3_wh_new'`.
   - **Live Event Reactivity**: Keep-alive view/modal (`DistribusiPickingModal`, `FulfillmentRefillModal`, `PeminjamanView`, `PickingTasksView`) mendengarkan `wms_rack_capacity_config_updated` sehingga perubahan urutan gedung di Setup langsung berlaku tanpa reload.
+
+---
+
+## 16. Override Prioritas Gudang Per-Sesi di Picking Surat Jalan (`WH1_FIRST` / `WH2_FIRST`, `v4.22.0`)
+
+- **Helper Murni di `src/utils/pickingAllocationEngine.ts` (0 Byte Egress)**:
+  - `WarehousePickingPriorityMode = 'WH1_FIRST' | 'WH2_FIRST'` dan `PrioritizedLocationTier = 'PRIMARY_ONLY' | 'PRIMARY_PLUS_FALLBACK' | 'FALLBACK_ONLY' | 'EMPTY'`.
+  - `applyWarehousePriorityToStrategy(strategy, warehousePriority, config)`: menempatkan `gudang_1` & `gudang_3_wh_new` di indeks `0` & `1` dengan **`enabled: true`** agar primary + fallback tetap berjalan walaupun pengaturan global menonaktifkan salah satunya.
+  - `selectPrioritizedLocationsForQty(sortedLocs, qtyReq, warehousePriority, config)`: mengembalikan `tier1` saja jika `primaryTotalQty >= qtyReq`, `tier1 + tier2` (+ `tier3` bila aktif & masih kurang) jika `0 < primaryTotalQty < qtyReq`, dan fallback `tier2` (lalu `tier3`) jika `tier1` kosong.
+  - `getWarehousePrioritySortRank(lokasi, warehousePriority, config)`: mengurutkan item di Preview, WA Grup, dan Cetak A4 agar rak gudang prioritas selalu di atas fallback.
+- **Propagasi Ke Reservasi & Pembuatan Tugas Picking**:
+  - `options.warehousePriority` diteruskan melalui `DistribusiPickingModal` → `ensurePickingInvoiceForSjSupabase` / `createPickingSuratJalanSupabase` (`src/services/supabase.ts`) → `buildCandidateLocationsForPickingItems` & `resolveLocationsWithLevel1ReservationFallback` (`src/services/stockReservationService.ts`).
+  - Tetap menjaga **1 Tugas Picking & 1 lembar SJ** (tidak dipecah menjadi 2 tugas).

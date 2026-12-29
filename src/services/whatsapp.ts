@@ -303,6 +303,7 @@ export interface RefillPickingMessageParams {
   tanggal_sj?: string;
   operatorName?: string;
   invoice_picking?: string;
+  priorityLabel?: string;
   status?: string;
   items: RefillPickingItemParam[];
 }
@@ -347,6 +348,7 @@ export function generateRefillPickingGroupMessage(params: RefillPickingMessagePa
   const sourceStr = params.source || 'Warehouse';
   const destStr = params.destination || 'Toko / Store';
   const invoiceLine = params.invoice_picking ? `• Kode Antrian   : \`${params.invoice_picking}\`\n` : '';
+  const priorityLine = params.priorityLabel ? `• Prioritas Rak  : *${params.priorityLabel}*\n` : '';
   const statusStr = params.status || 'PENDING PICKING';
 
   return (
@@ -355,6 +357,7 @@ export function generateRefillPickingGroupMessage(params: RefillPickingMessagePa
     `*INFORMASI PENGIRIMAN:*\n` +
     `• Tujuan / Store : *${destStr}*\n` +
     `• Asal Gudang    : ${sourceStr}\n` +
+    priorityLine +
     `• Tanggal SJ     : ${dateStr}\n` +
     `• Waktu Submit   : ${timeStr} WIB\n` +
     `• Operator Input : ${operatorStr}\n` +

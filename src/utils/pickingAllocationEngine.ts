@@ -104,6 +104,215 @@ export function inferPickingChannelFromCode(noSj?: string | null, tujuan?: strin
   return 'online';
 }
 
+export type WarehousePickingPriorityMode = 'WH1_FIRST' | 'WH2_FIRST';
+
+export type PrioritizedLocationTier = 'PRIMARY_ONLY' | 'PRIMARY_PLUS_FALLBACK' | 'FALLBACK_ONLY' | 'EMPTY';
+
+export function getWarehousePriorityLabel(mode: WarehousePickingPriorityMode): string {
+  return mode === 'WH1_FIRST'
+    ? 'Warehouse 1 (WH 1 → WH 2)'
+    : 'Warehouse 2 (WH 2 → WH 1)';
+}
+
+export function getWarehouseIdsForPriority(mode: WarehousePickingPriorityMode): {
+  primaryWhId: string;
+  secondaryWhId: string;
+} {
+  return mode === 'WH1_FIRST'
+    ? { primaryWhId: 'gudang_1', secondaryWhId: 'gudang_3_wh_new' }
+    : { primaryWhId: 'gudang_3_wh_new', secondaryWhId: 'gudang_1' };
+}
+
+/**
+ * Override urutan gedung strategi channel sesuai pilihan eksplisit admin (WH1_FIRST / WH2_FIRST).
+ * Kedua gedung WH 1 (`gudang_1`) dan WH 2 (`gudang_3_wh_new`) selalu diaktifkan agar mekanisme
+ * primary + fallback tetap berjalan walaupun di pengaturan global salah satunya dinonaktifkan.
+ */
+export function applyWarehousePriorityToStrategy(
+  strategy: PickingChannelStrategy,
+  warehousePriority?: WarehousePickingPriorityMode,
+  config?: RackCapacityConfig
+): PickingChannelStrategy {
+  if (!warehousePriority) return strategy;
+  const cfg = config || loadLocalRackCapacityConfig();
+  const { primaryWhId, secondaryWhId } = getWarehouseIdsForPriority(warehousePriority);
+
+  const findOrBuildStep = (buildingId: string, fallbackLabel: string) => {
+    const existing = strategy.steps.find((s) => s.type === 'BUILDING' && s.buildingId === buildingId);
+    if (existing) return { ...existing, enabled: true };
+    const bld = (cfg.buildings || []).find((b) => b.id === buildingId);
+    return {
+      id: `step_bld_${buildingId}`,
+      type: 'BUILDING' as const,
+      buildingId,
+      label: bld?.shortName || bld?.name || fallbackLabel,
+      enabled: true,
+    };
+  };
+
+  const primaryStep = findOrBuildStep(
+    primaryWhId,
+    primaryWhId === 'gudang_1' ? 'Warehouse 1' : 'Warehouse 2'
+  );
+  const secondaryStep = findOrBuildStep(
+    secondaryWhId,
+    secondaryWhId === 'gudang_1' ? 'Warehouse 1' : 'Warehouse 2'
+  );
+  const restSteps = strategy.steps.filter(
+    (s) => !(s.type === 'BUILDING' && (s.buildingId === primaryWhId || s.buildingId === secondaryWhId))
+  );
+
+  return {
+    ...strategy,
+    steps: [primaryStep, secondaryStep, ...restSteps],
+  };
+}
+
+/**
+ * Pilih lokasi picking berdasarkan prioritas gudang & qty kebutuhan SJ:
+ * - Stok di gudang prioritas >= qtyReq -> hanya lokasi gudang prioritas (PRIMARY_ONLY)
+ * - Stok di gudang prioritas ada (>0) tetapi < qtyReq -> gudang prioritas + fallback gudang kedua (PRIMARY_PLUS_FALLBACK)
+ * - Stok di gudang prioritas 0 -> fallback gudang kedua (FALLBACK_ONLY)
+ * - Jika masih kurang & ada gedung aktif lain (mis. Blok F pada Endorsement), gunakan sebagai tier ke-3.
+ */
+export function selectPrioritizedLocationsForQty<T extends { lokasi: string; qty?: number; area?: string }>(
+  sortedLocs: T[],
+  qtyReq: number,
+  warehousePriority: WarehousePickingPriorityMode,
+  config?: RackCapacityConfig
+): {
+  selected: T[];
+  tier: PrioritizedLocationTier;
+  primaryWhId: string;
+  secondaryWhId: string;
+  primaryTotalQty: number;
+  secondaryTotalQty: number;
+  usedFallback: boolean;
+} {
+  const cfg = config || loadLocalRackCapacityConfig();
+  const { primaryWhId, secondaryWhId } = getWarehouseIdsForPriority(warehousePriority);
+  const targetQty = Math.max(1, Number(qtyReq) || 1);
+
+  const tier1: T[] = [];
+  const tier2: T[] = [];
+  const tier3: T[] = [];
+
+  for (const loc of sortedLocs || []) {
+    const whId = resolveWarehouseIdForLocation(loc.lokasi, cfg);
+    if (whId === primaryWhId) tier1.push(loc);
+    else if (whId === secondaryWhId) tier2.push(loc);
+    else tier3.push(loc);
+  }
+
+  const primaryTotalQty = tier1.reduce((sum, l) => sum + Math.max(0, Number(l.qty) || 0), 0);
+  const secondaryTotalQty = tier2.reduce((sum, l) => sum + Math.max(0, Number(l.qty) || 0), 0);
+
+  if (tier1.length > 0 && primaryTotalQty >= targetQty) {
+    return {
+      selected: tier1,
+      tier: 'PRIMARY_ONLY',
+      primaryWhId,
+      secondaryWhId,
+      primaryTotalQty,
+      secondaryTotalQty,
+      usedFallback: false,
+    };
+  }
+
+  if (tier1.length > 0 && primaryTotalQty < targetQty) {
+    if (tier2.length > 0) {
+      const selected =
+        primaryTotalQty + secondaryTotalQty >= targetQty || tier3.length === 0
+          ? [...tier1, ...tier2]
+          : [...tier1, ...tier2, ...tier3];
+      return {
+        selected,
+        tier: 'PRIMARY_PLUS_FALLBACK',
+        primaryWhId,
+        secondaryWhId,
+        primaryTotalQty,
+        secondaryTotalQty,
+        usedFallback: true,
+      };
+    }
+    if (tier3.length > 0) {
+      return {
+        selected: [...tier1, ...tier3],
+        tier: 'PRIMARY_PLUS_FALLBACK',
+        primaryWhId,
+        secondaryWhId,
+        primaryTotalQty,
+        secondaryTotalQty,
+        usedFallback: true,
+      };
+    }
+    return {
+      selected: tier1,
+      tier: 'PRIMARY_ONLY',
+      primaryWhId,
+      secondaryWhId,
+      primaryTotalQty,
+      secondaryTotalQty,
+      usedFallback: false,
+    };
+  }
+
+  if (tier2.length > 0) {
+    const selected = secondaryTotalQty >= targetQty || tier3.length === 0 ? tier2 : [...tier2, ...tier3];
+    return {
+      selected,
+      tier: 'FALLBACK_ONLY',
+      primaryWhId,
+      secondaryWhId,
+      primaryTotalQty,
+      secondaryTotalQty,
+      usedFallback: true,
+    };
+  }
+
+  if (tier3.length > 0) {
+    return {
+      selected: tier3,
+      tier: 'FALLBACK_ONLY',
+      primaryWhId,
+      secondaryWhId,
+      primaryTotalQty,
+      secondaryTotalQty,
+      usedFallback: true,
+    };
+  }
+
+  return {
+    selected: [],
+    tier: 'EMPTY',
+    primaryWhId,
+    secondaryWhId,
+    primaryTotalQty: 0,
+    secondaryTotalQty: 0,
+    usedFallback: false,
+  };
+}
+
+/**
+ * Rank pengurutan daftar item di Preview, WA Grup, & Cetak A4 agar rak gudang prioritas
+ * selalu muncul di urutan paling atas (mis. saat WH2_FIRST: F/G/H tampil sebelum fallback A/B/C).
+ */
+export function getWarehousePrioritySortRank(
+  lokasi: string,
+  warehousePriority?: WarehousePickingPriorityMode,
+  config?: RackCapacityConfig
+): number {
+  const clean = String(lokasi || '').trim().toUpperCase();
+  if (!clean || clean === '-' || clean === 'KOSONG' || clean === 'BELUM ADA RAK') return 99;
+  if (!warehousePriority) return 0;
+  const cfg = config || loadLocalRackCapacityConfig();
+  const { primaryWhId, secondaryWhId } = getWarehouseIdsForPriority(warehousePriority);
+  const whId = resolveWarehouseIdForLocation(clean, cfg);
+  if (whId === primaryWhId) return 0;
+  if (whId === secondaryWhId) return 1;
+  return 2;
+}
+
 /**
  * Sort candidate physical locations strictly according to Multi-Building Strategy:
  * 1. Exclude Staging (ONLINE/OFFLINE), Anomali, Sortir unconditionally (DO NOT PICK).
@@ -113,10 +322,15 @@ export function inferPickingChannelFromCode(noSj?: string | null, tujuan?: strin
 export function sortLocationsByChannelStrategy(
   locations: PickableLocCandidate[],
   channelId: PickingChannelId = 'online',
-  config?: RackCapacityConfig
+  config?: RackCapacityConfig,
+  warehousePriority?: WarehousePickingPriorityMode
 ): SortedChannelLocationPool {
   const cfg = config || loadLocalRackCapacityConfig();
-  const strategy = resolveChannelStrategy(channelId, cfg);
+  const strategy = applyWarehousePriorityToStrategy(
+    resolveChannelStrategy(channelId, cfg),
+    warehousePriority,
+    cfg
+  );
 
   const buildingRankMap = new Map<string, number>();
   let storeFallbackEnabled = false;

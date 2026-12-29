@@ -15,19 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.21.0",
-  "versionCode": 42100,
+  "version": "v4.22.0",
+  "versionCode": 42200,
   "buildDate": "29 Desember 2026",
-  "buildHash": "wms-261229-v42100-0856",
-  "releaseTitle": "WMS v4.21.0 — Filter Store, Ranking PIC Store Manual Shipment & Fix Label Periode Parsial",
+  "buildHash": "wms-261229-v42200-0917",
+  "releaseTitle": "WMS v4.22.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Perbaikan deteksi periode parsial (*) pada grafik Bulanan & Mingguan beserta info cakupan tanggal aktual saat terpotong filter rentang (mis. Nov '26* 1/30 hr pada 30 Hari)",
-    "Fitur baru Filter Store (Manual/Alter) & sub-tab PIC Store berisi daftar ranking PIC Store terbanyak input Manual Shipment, ringkasan per Store, drill-down pesanan + CSV, dan Sheet 8 Excel"
+    "Picking Surat Jalan: tambah pilihan Prioritas Warehouse 1 (WH 1 -> WH 2) & Warehouse 2 (WH 2 -> WH 1) sebelum generate lokasi picking (App, WA Grup, Cetak A4) dengan fallback otomatis saat stok kurang/kosong"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.21.0",
+    "versionCode": 42100,
+    "buildDate": "29 Desember 2026",
+    "buildHash": "wms-261229-v42100-0856",
+    "releaseTitle": "WMS v4.21.0 — Filter Store, Ranking PIC Store Manual Shipment & Fix Label Periode Parsial",
+    "releaseNotes": [
+      "Perbaikan deteksi periode parsial (*) pada grafik Bulanan & Mingguan beserta info cakupan tanggal aktual saat terpotong filter rentang (mis. Nov '26* 1/30 hr pada 30 Hari)",
+      "Fitur baru Filter Store (Manual/Alter) & sub-tab PIC Store berisi daftar ranking PIC Store terbanyak input Manual Shipment, ringkasan per Store, drill-down pesanan + CSV, dan Sheet 8 Excel"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.20.0",
     "versionCode": 42000,
@@ -104,17 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.19.2 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tambah tombol Edit/Hapus di tab Lembur & Cuti Rekap HR serta tampilkan nama hari pada kolom tanggal"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.19.1",
-    "versionCode": 41901,
-    "buildDate": "28 Desember 2026",
-    "buildHash": "wms-261228-v41901-0820",
-    "releaseTitle": "WMS v4.19.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Hapus tombol dobel SOP Quality Control di toolbar & menu SOP (cukup lewat dropdown modul SOP)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

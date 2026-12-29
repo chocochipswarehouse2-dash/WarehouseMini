@@ -16,6 +16,7 @@ import {
 import {
   inferPickingChannelFromCode,
   sortLocationsByChannelStrategy,
+  type WarehousePickingPriorityMode,
 } from '../utils/pickingAllocationEngine';
 
 export type StagingLocationCode = 'ONLINE' | 'OFFLINE';
@@ -1031,7 +1032,8 @@ export function buildCandidateLocationsForPickingItems(
   items: Array<{ sku: string; lokasi?: string }>,
   noSj: string,
   tujuan?: string,
-  sourceArea?: string
+  sourceArea?: string,
+  warehousePriority?: WarehousePickingPriorityMode
 ): Map<string, string[]> {
   const cfg = loadLocalRackCapacityConfig();
   const hasSpecificSource = isSpecificPickingSourceArea(sourceArea);
@@ -1070,7 +1072,7 @@ export function buildCandidateLocationsForPickingItems(
             return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
           })
           .map((l) => l.lokasi)
-      : sortLocationsByChannelStrategy(rawList, channelId, cfg).primaryLocs.map((l) => l.lokasi);
+      : sortLocationsByChannelStrategy(rawList, channelId, cfg, warehousePriority).primaryLocs.map((l) => l.lokasi);
     const explicitParts = String(it.lokasi || '')
       .split(/[,/;\n|]+/)
       .map((part) => {
@@ -1159,7 +1161,13 @@ export async function tryAtomicPickingBatchRpc(params: {
  */
 export async function resolveLocationsWithLevel1ReservationFallback<
   T extends { sku: string; lokasi: string; qty_req: number }
->(items: T[], noSj: string, tujuan?: string, sourceArea?: string): Promise<T[]> {
+>(
+  items: T[],
+  noSj: string,
+  tujuan?: string,
+  sourceArea?: string,
+  warehousePriority?: WarehousePickingPriorityMode
+): Promise<T[]> {
   if (!Array.isArray(items) || items.length === 0) return items;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return items;
 
@@ -1261,7 +1269,7 @@ export async function resolveLocationsWithLevel1ReservationFallback<
           if (qtyDiff !== 0) return qtyDiff;
           return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
         })
-      : sortLocationsByChannelStrategy(allLocsBySku.get(cleanSku) || [], channelId, cfg).primaryLocs;
+      : sortLocationsByChannelStrategy(allLocsBySku.get(cleanSku) || [], channelId, cfg, warehousePriority).primaryLocs;
     for (const cand of rerouteCandidates) {
       const ck = buildSkuLocReservationKey(cleanSku, cand.lokasi);
       const cPhys = physBySkuLoc.get(ck) || cand.qty;

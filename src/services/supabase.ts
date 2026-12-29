@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type { WarehousePickingPriorityMode } from '../utils/pickingAllocationEngine';
 import { uploadMultipleImagesToGdrive } from './gdriveUpload';
 import { getStoredGasEndpoint, getRecountAuditMap, saveRecountAuditRecord } from './settings';
 import {
@@ -8958,7 +8959,7 @@ export async function createPickingSuratJalanSupabase(
   no_sj: string,
   tujuan: string,
   items: Array<{ sku: string; nama_produk: string; size?: string; lokasi?: string; qty_req: number }>,
-  options?: { sourceArea?: string }
+  options?: { sourceArea?: string; warehousePriority?: WarehousePickingPriorityMode }
 ): Promise<{ success: boolean; createdItems: PickingListItem[]; invoice_picking?: string }> {
   const nowIso = new Date().toISOString();
   const baseTime = Math.max(Date.now(), lastPickingBatchBaseTime + 1);
@@ -9101,8 +9102,15 @@ export async function createPickingSuratJalanSupabase(
     );
 
     const sourceArea = options?.sourceArea;
+    const warehousePriority = options?.warehousePriority;
     const hasSpecificSource = isSpecificPickingSourceArea(sourceArea);
-    const candidateMap = buildCandidateLocationsForPickingItems(newItems, cleanNoSj, cleanTujuan, sourceArea);
+    const candidateMap = buildCandidateLocationsForPickingItems(
+      newItems,
+      cleanNoSj,
+      cleanTujuan,
+      sourceArea,
+      warehousePriority
+    );
     const channelIdForFallback = inferPickingChannelFromCode(cleanNoSj, cleanTujuan);
     const rackCfgForSource = hasSpecificSource
       ? (await import('./rackCapacityService')).loadLocalRackCapacityConfig()
@@ -9160,7 +9168,12 @@ export async function createPickingSuratJalanSupabase(
               item.lokasi = filteredCat[0].lokasi;
             }
           } else {
-            const sortedCat = sortLocationsByChannelStrategy(catLocs, channelIdForFallback);
+            const sortedCat = sortLocationsByChannelStrategy(
+              catLocs,
+              channelIdForFallback,
+              undefined,
+              warehousePriority
+            );
             if (sortedCat.primaryLocs.length > 0) {
               item.lokasi = sortedCat.primaryLocs[0].lokasi;
             }
@@ -9211,7 +9224,8 @@ export async function createPickingSuratJalanSupabase(
         newItems,
         cleanNoSj,
         cleanTujuan,
-        sourceArea
+        sourceArea,
+        warehousePriority
       );
       invalidateBinReservationsCache();
     }
@@ -9288,7 +9302,7 @@ export async function ensurePickingInvoiceForSjSupabase(
   no_sj: string,
   tujuan: string,
   items?: Array<{ sku: string; nama_produk: string; size?: string; lokasi?: string; qty_req: number }>,
-  options?: { sourceArea?: string }
+  options?: { sourceArea?: string; warehousePriority?: WarehousePickingPriorityMode }
 ): Promise<{ invoice_picking: string; created: boolean; createdItems?: PickingListItem[] }> {
   const cleanNoSj = String(no_sj || '').trim().toUpperCase();
   if (!cleanNoSj) return { invoice_picking: '', created: false };
