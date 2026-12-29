@@ -15,18 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.20.0",
-  "versionCode": 42000,
-  "buildDate": "28 Desember 2026",
-  "buildHash": "wms-261228-v42000-1935",
-  "releaseTitle": "WMS v4.20.0 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v4.21.0",
+  "versionCode": 42100,
+  "buildDate": "29 Desember 2026",
+  "buildHash": "wms-261229-v42100-0856",
+  "releaseTitle": "WMS v4.21.0 — Filter Store, Ranking PIC Store Manual Shipment & Fix Label Periode Parsial",
   "releaseNotes": [
-    "Tambah modul Label Paket di Layanan Store (ID Paket manual, pengirim otomatis sesuai Store login, Template/Import CSV & Auto-Fill)"
+    "Perbaikan deteksi periode parsial (*) pada grafik Bulanan & Mingguan beserta info cakupan tanggal aktual saat terpotong filter rentang (mis. Nov '26* 1/30 hr pada 30 Hari)",
+    "Fitur baru Filter Store (Manual/Alter) & sub-tab PIC Store berisi daftar ranking PIC Store terbanyak input Manual Shipment, ringkasan per Store, drill-down pesanan + CSV, dan Sheet 8 Excel"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.20.0",
+    "versionCode": 42000,
+    "buildDate": "28 Desember 2026",
+    "buildHash": "wms-261228-v42000-1935",
+    "releaseTitle": "WMS v4.20.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tambah modul Label Paket di Layanan Store (ID Paket manual, pengirim otomatis sesuai Store login, Template/Import CSV & Auto-Fill)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.19.7",
     "versionCode": 41907,
@@ -103,17 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.19.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Hapus tombol dobel SOP Quality Control di toolbar & menu SOP (cukup lewat dropdown modul SOP)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.19.0",
-    "versionCode": 41900,
-    "buildDate": "27 Desember 2026",
-    "buildHash": "wms-261227-v41900-1601",
-    "releaseTitle": "WMS v4.19.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Paperbag Dispatched OTW Efektif, Katalog OTW, & Tab Total Stok Global + Breakdown Pemetaan Stok"
     ],
     "minSupportedVersion": "v2.0.0"
   }

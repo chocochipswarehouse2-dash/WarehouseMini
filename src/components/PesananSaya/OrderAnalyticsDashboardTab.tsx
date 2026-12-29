@@ -23,12 +23,14 @@ import {
   CancelResponsibility,
   categorizeCancelReason,
   computeChannelTrendSeries,
+  computeManualPicStoreAnalytics,
   computeOrderAnalytics,
   doesFilterRequireFullHistory,
   exportOrderAnalyticsToExcel,
   fetchOrderAnalyticsDataset,
   getTodayWibDateKey,
   invalidateOrderAnalyticsCache,
+  ManualPicSortBy,
   OrderAnalyticsFilter,
   rebuildAndUploadOrderAnalyticsSnapshot,
   resolveAllowedAnalyticsChannels,
@@ -38,6 +40,7 @@ import {
   TrendBucketPoint,
   YoYMonthRow,
 } from '../../services/orderAnalyticsService';
+import { ResponsiveSelect } from '../common/ResponsiveSelect';
 import { AllRegionsModal, OrderDrilldownModal } from './OrderAnalyticsDrilldownModals';
 
 interface OrderAnalyticsDashboardTabProps {
@@ -52,7 +55,8 @@ type AnalyticsSectionView =
   | 'shipping_courier'
   | 'cancellations'
   | 'products_size'
-  | 'channels_ops';
+  | 'channels_ops'
+  | 'manual_pic';
 
 type TrendMetricMode = 'orders' | 'qty';
 type TrendAllDisplayMode = 'combined' | 'split_lines';
@@ -100,6 +104,14 @@ const SECTION_VIEWS: Array<{ id: AnalyticsSectionView; label: string }> = [
   { id: 'cancellations', label: 'Pembatalan & Retur' },
   { id: 'products_size', label: 'Produk & Size Mix' },
   { id: 'channels_ops', label: 'Kanal & Jam Puncak' },
+  { id: 'manual_pic', label: 'PIC Store' },
+];
+
+const PIC_SORT_OPTIONS: Array<{ value: ManualPicSortBy; label: string }> = [
+  { value: 'orders', label: 'Input Terbanyak' },
+  { value: 'net_orders', label: 'Pesanan Bersih' },
+  { value: 'qty', label: 'Qty Terbanyak' },
+  { value: 'cancel_rate', label: 'Batal Tertinggi' },
 ];
 
 const YOY_STROKE_COLORS = ['#94a3b8', '#0ea5e9', '#4f46e5', '#0f766e', '#d97706'];
@@ -723,6 +735,12 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
     const [granularity, setGranularity] = useState<AnalyticsGranularity>('daily');
     const [selectedChannels, setSelectedChannels] = useState<AnalyticsChannel[]>([]);
     const [selectedTiers, setSelectedTiers] = useState<ShippingServiceTierKey[]>([]);
+    const [selectedStore, setSelectedStore] = useState<string>('ALL');
+    const [picTabStoreFilter, setPicTabStoreFilter] = useState<string>('ALL');
+    const [picIncludeAlter, setPicIncludeAlter] = useState<boolean>(false);
+    const [picSortBy, setPicSortBy] = useState<ManualPicSortBy>('orders');
+    const [picSearch, setPicSearch] = useState<string>('');
+    const deferredPicSearch = useDeferredValue(picSearch);
     const [includeCancelledInTrend, setIncludeCancelledInTrend] = useState<boolean>(true);
     const [comparePrevYearTrend, setComparePrevYearTrend] = useState<boolean>(true);
     const [hideMissingMonthsBanner, setHideMissingMonthsBanner] = useState<boolean>(() => {
@@ -761,7 +779,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
       title: string;
       subtitle?: string;
       records: AnalyticsOrderRecord[];
-      mode: 'cancel' | 'return' | 'cancel_and_return';
+      mode: 'cancel' | 'return' | 'cancel_and_return' | 'orders';
       initialResponsibility?: 'all' | CancelResponsibility;
     }>({ open: false, title: '', records: [], mode: 'cancel' });
 
@@ -776,6 +794,15 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
     const prevTabActiveRef = useRef<boolean>(Boolean(isTabActive));
     const eventDebounceTimerRef = useRef<number | null>(null);
 
+    const canViewManualPicTab =
+      allowedChannels.includes('manual') || allowedChannels.includes('alter');
+
+    const visibleSectionViews = useMemo(
+      () =>
+        SECTION_VIEWS.filter((v) => v.id !== 'manual_pic' || canViewManualPicTab),
+      [canViewManualPicTab]
+    );
+
     const activeFilter = useMemo<OrderAnalyticsFilter>(
       () => ({
         preset,
@@ -785,6 +812,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
         channels: selectedChannels.length > 0 ? selectedChannels : allowedChannels,
         serviceTiers: selectedTiers,
         includeCancelledInTrend,
+        storeOrigins: selectedStore !== 'ALL' ? [selectedStore] : [],
       }),
       [
         preset,
@@ -795,6 +823,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
         allowedChannels,
         selectedTiers,
         includeCancelledInTrend,
+        selectedStore,
       ]
     );
 
@@ -959,6 +988,76 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
       return computeOrderAnalytics(dataset?.records || [], activeFilter, productCatalog);
     }, [dataset?.records, activeFilter, productCatalog]);
 
+    const availableManualStores = useMemo(() => {
+      const counts = new Map<string, number>();
+      const recs = dataset?.records || [];
+      for (const r of recs) {
+        if ((r.channel === 'manual' || r.channel === 'alter') && r.storeOrigin) {
+          counts.set(r.storeOrigin, (counts.get(r.storeOrigin) || 0) + 1);
+        }
+      }
+      return Array.from(counts.entries())
+        .map(([store, count]) => ({ store, count }))
+        .sort((a, b) => b.count - a.count || a.store.localeCompare(b.store));
+    }, [dataset?.records]);
+
+    const globalStoreSelectOptions = useMemo(
+      () => [
+        { value: 'ALL', label: 'Semua Store (Semua Kanal)' },
+        ...availableManualStores.map((s) => ({
+          value: s.store,
+          label: s.store,
+          meta: `${fmtInt(s.count)} ord`,
+        })),
+      ],
+      [availableManualStores]
+    );
+
+    const effectivePicStore = selectedStore !== 'ALL' ? selectedStore : picTabStoreFilter;
+
+    const picAnalytics = useMemo(() => {
+      return computeManualPicStoreAnalytics(dataset?.records || [], {
+        startKey: analytics.kpi.periodStartKey,
+        endKey: analytics.kpi.periodEndKey,
+        storeFilter: effectivePicStore,
+        includeAlter: picIncludeAlter,
+        sortBy: picSortBy,
+      });
+    }, [
+      dataset?.records,
+      analytics.kpi.periodStartKey,
+      analytics.kpi.periodEndKey,
+      effectivePicStore,
+      picIncludeAlter,
+      picSortBy,
+    ]);
+
+    const picTabStoreSelectOptions = useMemo(
+      () => [
+        {
+          value: 'ALL',
+          label: 'Semua Store',
+          meta: `${fmtInt(picAnalytics.stores.reduce((s, x) => s + x.totalOrders, 0))} ord`,
+        },
+        ...picAnalytics.stores.map((s) => ({
+          value: s.store,
+          label: s.store,
+          meta: `${fmtInt(s.totalOrders)} ord`,
+        })),
+      ],
+      [picAnalytics.stores]
+    );
+
+    const filteredPicRankings = useMemo(() => {
+      const q = deferredPicSearch.trim().toLowerCase();
+      if (!q) return picAnalytics.picRankings;
+      return picAnalytics.picRankings.filter(
+        (row) =>
+          row.picName.toLowerCase().includes(q) ||
+          row.store.toLowerCase().includes(q)
+      );
+    }, [picAnalytics.picRankings, deferredPicSearch]);
+
     const filteredTopProducts = useMemo(() => {
       const q = deferredProductSearch.trim().toLowerCase();
       return analytics.topProducts.filter((p) => {
@@ -1064,7 +1163,8 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
       }
     };
 
-    const activeFilterCount = selectedChannels.length + selectedTiers.length;
+    const activeFilterCount =
+      selectedChannels.length + selectedTiers.length + (selectedStore !== 'ALL' ? 1 : 0);
     const { kpi } = analytics;
     const maxDowOrders = Math.max(1, ...analytics.dayOfWeek.map((d) => d.totalOrders));
     const maxHourOrders = Math.max(1, ...analytics.hourOfDay.map((h) => h.totalOrders));
@@ -1106,6 +1206,24 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                     <span className="text-slate-500">
                       {fmtInt(dataset.duplicateRowsSkipped)} duplikat disaring
                     </span>
+                  </>
+                )}
+                {selectedStore !== 'ALL' && (
+                  <>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold">
+                      Store: {selectedStore}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedStore('ALL');
+                        setSelectedTrendIdx(null);
+                      }}
+                      className="ml-1 text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Hapus
+                    </button>
                   </>
                 )}
                 {dataset?.truncatedOnlineCap && (
@@ -1274,6 +1392,8 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                       onClick={() => {
                         setSelectedChannels([]);
                         setSelectedTiers([]);
+                        setSelectedStore('ALL');
+                        setSelectedTrendIdx(null);
                       }}
                       className="px-2.5 py-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
                     >
@@ -1282,6 +1402,36 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                   )}
                 </div>
               </div>
+
+              {canViewManualPicTab && availableManualStores.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 w-24 shrink-0">
+                    Store (Manual):
+                  </span>
+                  <div className="w-full sm:w-72">
+                    <ResponsiveSelect
+                      options={globalStoreSelectOptions}
+                      value={selectedStore}
+                      defaultValue="ALL"
+                      onChange={(val) => {
+                        setSelectedStore(val);
+                        setSelectedTrendIdx(null);
+                      }}
+                      ariaLabel="Filter Store Manual Shipment"
+                      title="Filter Store (Manual Shipment)"
+                      subtitle="Membatasi analisa ke pesanan Manual/Alter milik store terpilih"
+                      searchPlaceholder="Cari nama store..."
+                      size="sm"
+                      desktopWidth={300}
+                    />
+                  </div>
+                  {selectedStore !== 'ALL' && (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Menampilkan pesanan Manual/Alter dari <strong className="text-slate-800 dark:text-slate-200">{selectedStore}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1422,7 +1572,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
               aria-label="Bagian Analisa Pesanan"
               className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-xl overflow-x-auto max-w-full"
             >
-              {SECTION_VIEWS.map((view) => (
+              {visibleSectionViews.map((view) => (
                 <button
                   key={view.id}
                   type="button"
@@ -1461,13 +1611,13 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           ? granularity === 'daily'
                             ? 'Tren harian · Tanda * menandakan hari berjalan'
                             : granularity === 'weekly'
-                              ? 'Agregasi mingguan (mulai Senin) · Tanda * menandakan minggu berjalan'
-                              : 'Agregasi bulanan · Tanda * menandakan bulan berjalan'
+                              ? 'Agregasi mingguan (mulai Senin) · Tanda * menandakan minggu parsial / berjalan'
+                              : 'Agregasi bulanan · Tanda * menandakan bulan parsial / berjalan'
                           : granularity === 'daily'
                             ? 'Bar harian disertai garis rata-rata bergerak 7 hari · Tanda * menandakan hari berjalan'
                             : granularity === 'weekly'
-                              ? 'Agregasi mingguan (mulai Senin) · Tanda * menandakan minggu berjalan'
-                              : 'Agregasi bulanan · Tanda * menandakan bulan berjalan'}
+                              ? 'Agregasi mingguan (mulai Senin) · Tanda * menandakan minggu parsial / berjalan'
+                              : 'Agregasi bulanan · Tanda * menandakan bulan parsial / berjalan'}
                       </p>
                     </div>
 
@@ -1761,7 +1911,11 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                               ? ` · ${TREND_CHANNEL_SHORT_LABELS[effectiveTrendChannel]}`
                               : ''}
                             : {inspectedPoint.label}
-                            {inspectedPoint.isPartial ? ' (Periode berjalan *)' : ''}
+                            {inspectedPoint.isPartial
+                              ? inspectedPoint.partialNote
+                                ? ` (Parsial: ${inspectedPoint.partialNote} *)`
+                                : ' (Periode berjalan *)'
+                              : ''}
                           </div>
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
                             <span>Total: <strong>{fmtInt(inspectedPoint.totalOrders)}</strong></span>
@@ -2538,9 +2692,16 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                         .map((pt) => (
                           <div key={`m_cr_${pt.key}`} className="py-2.5 space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-slate-900 dark:text-white">
-                                {pt.label}{pt.isPartial ? ' *' : ''}
-                              </span>
+                              <div className="min-w-0">
+                                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                  {pt.label}{pt.isPartial ? ' *' : ''}
+                                </span>
+                                {pt.isPartial && pt.partialNote && (
+                                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                    Parsial: {pt.partialNote}
+                                  </div>
+                                )}
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2631,8 +2792,15 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                                 className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                               >
                                 <td className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-100 whitespace-nowrap">
-                                  {pt.label}
-                                  {pt.isPartial ? ' *' : ''}
+                                  <div>
+                                    {pt.label}
+                                    {pt.isPartial ? ' *' : ''}
+                                  </div>
+                                  {pt.isPartial && pt.partialNote && (
+                                    <div className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                                      {pt.partialNote}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
                                   {fmtInt(pt.totalOrders)}
@@ -3481,6 +3649,425 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           </div>
                         );
                       })}
+                    </div>
+                  </section>
+                </div>
+              </div>
+            )}
+            {/* ── VIEW 6: RANKING PIC STORE & RINGKASAN STORE (MANUAL SHIPMENT) ── */}
+            {sectionView === 'manual_pic' && canViewManualPicTab && (
+              <div className="space-y-4">
+                {/* 4-Metric Flat Summary Strip */}
+                <section
+                  aria-label="Ringkasan Input PIC Store"
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-slate-800 overflow-hidden"
+                >
+                  <div className="p-4 space-y-1">
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Total Input {picIncludeAlter ? 'Manual & Alter' : 'Manual'}
+                    </div>
+                    <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+                      {fmtInt(picAnalytics.totalOrders)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Bersih {fmtInt(picAnalytics.netOrders)} · Batal {fmtInt(picAnalytics.cancelledOrders)}
+                    </div>
+                  </div>
+
+                  <div className="p-4 space-y-1">
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Qty Bersih
+                    </div>
+                    <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+                      {fmtInt(picAnalytics.netQty)}{' '}
+                      <span className="text-xs font-normal text-slate-400">pcs</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      Rata-rata {fmtDec(picAnalytics.netOrders > 0 ? picAnalytics.netQty / picAnalytics.netOrders : 0, 2)} pcs/input
+                    </div>
+                  </div>
+
+                  <div className="p-4 space-y-1">
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      PIC &amp; Store Aktif
+                    </div>
+                    <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+                      {fmtInt(picAnalytics.activePicCount)}{' '}
+                      <span className="text-xs font-normal text-slate-400">PIC</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {fmtInt(picAnalytics.activeStoreCount)} store aktif
+                      {picAnalytics.unnamedOrders > 0 ? ` · ${fmtInt(picAnalytics.unnamedOrders)} tanpa nama PIC` : ''}
+                    </div>
+                  </div>
+
+                  <div className="p-4 space-y-1">
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      PIC Teratas (#1)
+                    </div>
+                    <div className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate">
+                      {picAnalytics.topPic ? picAnalytics.topPic.picName : '-'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                      {picAnalytics.topPic
+                        ? `${picAnalytics.topPic.store} · ${fmtInt(picAnalytics.topPic.totalOrders)} input`
+                        : 'Belum ada input pada periode ini'}
+                    </div>
+                  </div>
+                </section>
+
+                {/* 2-Column Layout: Ringkasan Store + Ranking PIC Store */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  {/* Left: Ringkasan per Store (clickable filter) */}
+                  <section className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Ringkasan per Store
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          Klik store untuk menyaring ranking PIC di samping
+                        </p>
+                      </div>
+                      {effectivePicStore !== 'ALL' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (selectedStore !== 'ALL') setSelectedStore('ALL');
+                            setPicTabStoreFilter('ALL');
+                          }}
+                          className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0 cursor-pointer"
+                        >
+                          Semua
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-2 max-h-[520px] overflow-y-auto pr-0.5">
+                      {picAnalytics.stores.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-slate-400">
+                          Belum ada data Manual Shipment pada periode ini.
+                        </div>
+                      ) : (
+                        picAnalytics.stores.map((st, idx) => {
+                          const isActive = effectivePicStore === st.store;
+                          return (
+                            <button
+                              key={st.store}
+                              type="button"
+                              onClick={() => {
+                                if (selectedStore !== 'ALL') {
+                                  setSelectedStore(isActive ? 'ALL' : st.store);
+                                } else {
+                                  setPicTabStoreFilter(isActive ? 'ALL' : st.store);
+                                }
+                              }}
+                              className={`w-full text-left p-2.5 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
+                                isActive
+                                  ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
+                                  : 'border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2 text-xs">
+                                <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                  <span className="font-mono text-slate-400 mr-1.5">{idx + 1}.</span>
+                                  {st.store}
+                                </span>
+                                <span className="font-mono font-bold text-slate-900 dark:text-white shrink-0 tabular-nums">
+                                  {fmtInt(st.totalOrders)}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                <span className="truncate">
+                                  {fmtInt(st.activePicCount)} PIC · Top: {st.topPicName}
+                                </span>
+                                <span className="font-mono shrink-0">
+                                  {fmtInt(st.netQty)} pcs · {fmtDec(st.sharePct, 1)}%
+                                </span>
+                              </div>
+                              <div className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-indigo-500 dark:bg-indigo-400 rounded-full"
+                                  style={{ width: `${Math.min(100, Math.max(2, st.sharePct))}%` }}
+                                />
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </section>
+
+                  {/* Right: Ranking PIC Store */}
+                  <section className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-[200px] flex-1">
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                          Ranking PIC Store Input Manual Shipment
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          {effectivePicStore !== 'ALL' ? `${effectivePicStore} · ` : 'Semua store · '}
+                          {fmtInt(filteredPicRankings.length)} baris · Dikelompokkan per nama PIC &amp; store (huruf besar/kecil disatukan)
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPicIncludeAlter(false)}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                            !picIncludeAlter
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          Manual Saja
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPicIncludeAlter(true)}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                            picIncludeAlter
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          Manual + Alter
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Controls Bar (Zero Raw <select>) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <div className="sm:col-span-5 relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={picSearch}
+                          onChange={(e) => setPicSearch(e.target.value)}
+                          placeholder="Cari nama PIC atau store..."
+                          className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-4">
+                        <ResponsiveSelect
+                          options={picTabStoreSelectOptions}
+                          value={effectivePicStore}
+                          defaultValue="ALL"
+                          onChange={(val) => {
+                            if (selectedStore !== 'ALL') setSelectedStore(val);
+                            else setPicTabStoreFilter(val);
+                          }}
+                          ariaLabel="Filter Store pada Ranking PIC"
+                          title="Pilih Store"
+                          subtitle={
+                            selectedStore !== 'ALL'
+                              ? 'Mengikuti Filter Store global di toolbar atas'
+                              : 'Hanya menyaring tabel PIC Store ini'
+                          }
+                          searchPlaceholder="Cari nama store..."
+                          size="sm"
+                          desktopWidth={280}
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <ResponsiveSelect
+                          options={PIC_SORT_OPTIONS}
+                          value={picSortBy}
+                          defaultValue="orders"
+                          onChange={(val) => setPicSortBy(val as ManualPicSortBy)}
+                          ariaLabel="Urutkan Ranking PIC Store"
+                          title="Urutkan Ranking"
+                          searchable={false}
+                          size="sm"
+                          desktopWidth={210}
+                          desktopAlign="right"
+                        />
+                      </div>
+                    </div>
+
+                    {selectedStore !== 'ALL' && (
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>Filter Store global aktif: <strong className="text-slate-800 dark:text-slate-200">{selectedStore}</strong></span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedStore('ALL');
+                            setPicTabStoreFilter('ALL');
+                          }}
+                          className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          Lepas filter global
+                        </button>
+                      </div>
+                    )}
+
+                    {/* MOBILE APP LIST (< md) */}
+                    <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[520px] overflow-y-auto">
+                      {filteredPicRankings.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-400">
+                          Tidak ada PIC Store yang cocok pada periode ini.
+                        </div>
+                      ) : (
+                        filteredPicRankings.map((row) => (
+                          <div key={`m_pic_${row.picKey}_${row.store}`} className="py-3 space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
+                                  <span className="font-mono text-slate-400 mr-1.5">
+                                    {row.rank > 0 ? `#${row.rank}` : '—'}
+                                  </span>
+                                  <span className={row.isUnnamedPic ? 'italic text-slate-500 dark:text-slate-400 font-medium' : ''}>
+                                    {row.picName}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                  {row.store} · Terakhir {row.lastInputDateWib}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDrilldownModal({
+                                    open: true,
+                                    title: `Input ${row.picName} · ${row.store}`,
+                                    subtitle: `${fmtInt(row.totalOrders)} input · ${fmtInt(row.netQty)} pcs bersih`,
+                                    records: row.records,
+                                    mode: 'orders',
+                                  })
+                                }
+                                className="h-7 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 shrink-0 cursor-pointer"
+                              >
+                                Rincian
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-center font-mono text-[10.5px] tabular-nums">
+                              <div>
+                                <div className="text-[8.5px] font-sans text-slate-400">Input</div>
+                                <div className="font-bold text-slate-900 dark:text-white">{fmtInt(row.totalOrders)}</div>
+                              </div>
+                              <div>
+                                <div className="text-[8.5px] font-sans text-slate-400">Bersih</div>
+                                <div className="font-bold text-emerald-700 dark:text-emerald-400">{fmtInt(row.netOrders)}</div>
+                              </div>
+                              <div>
+                                <div className="text-[8.5px] font-sans text-slate-400">Batal</div>
+                                <div className={row.cancelledOrders > 0 ? 'font-bold text-rose-600 dark:text-rose-400' : 'font-bold text-slate-400'}>
+                                  {fmtInt(row.cancelledOrders)}
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-[8.5px] font-sans text-slate-400">Qty</div>
+                                <div className="font-bold">{fmtInt(row.netQty)}</div>
+                              </div>
+                              <div>
+                                <div className="text-[8.5px] font-sans text-slate-400">Porsi</div>
+                                <div className="font-bold">{fmtDec(row.sharePct, 1)}%</div>
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* DESKTOP TABLE (>= md) */}
+                    <div className="hidden md:block overflow-x-auto max-h-[540px] overflow-y-auto">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead className="sticky top-0 bg-white dark:bg-slate-900 z-10">
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                            <th className="py-2 pr-2 font-semibold w-10">#</th>
+                            <th className="py-2 px-2 font-semibold">Nama PIC Store</th>
+                            <th className="py-2 px-2 font-semibold">Store</th>
+                            <th className="py-2 px-2 font-semibold text-right">Input</th>
+                            <th className="py-2 px-2 font-semibold text-right">Bersih</th>
+                            <th className="py-2 px-2 font-semibold text-right">Batal</th>
+                            <th className="py-2 px-2 font-semibold text-right">Qty</th>
+                            <th className="py-2 px-2 font-semibold text-right">UPT</th>
+                            <th className="py-2 px-2 font-semibold text-right">Porsi</th>
+                            <th className="py-2 px-2 font-semibold text-right whitespace-nowrap">Terakhir</th>
+                            <th className="py-2 pl-2 font-semibold text-right">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                          {filteredPicRankings.length === 0 ? (
+                            <tr>
+                              <td colSpan={11} className="py-8 text-center text-slate-400">
+                                Tidak ada PIC Store yang cocok pada periode ini.
+                              </td>
+                            </tr>
+                          ) : (
+                            filteredPicRankings.map((row) => (
+                              <tr
+                                key={`${row.picKey}_${row.store}`}
+                                className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                              >
+                                <td className="py-2.5 pr-2 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                  {row.rank > 0 ? row.rank : '—'}
+                                </td>
+                                <td className="py-2.5 px-2 font-semibold text-slate-900 dark:text-white">
+                                  <span className={row.isUnnamedPic ? 'italic text-slate-500 dark:text-slate-400 font-normal' : ''}>
+                                    {row.picName}
+                                  </span>
+                                  {picIncludeAlter && row.alterOrders > 0 && (
+                                    <span className="ml-1.5 text-[10px] font-normal text-amber-700 dark:text-amber-400">
+                                      ({fmtInt(row.alterOrders)} alter)
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-2 text-slate-600 dark:text-slate-300">
+                                  {row.store}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+                                  {fmtInt(row.totalOrders)}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                                  {fmtInt(row.netOrders)}
+                                </td>
+                                <td
+                                  className={`py-2.5 px-2 text-right font-mono tabular-nums ${
+                                    row.cancelledOrders > 0
+                                      ? 'text-rose-700 dark:text-rose-400 font-semibold'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  {fmtInt(row.cancelledOrders)}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                                  {fmtInt(row.netQty)}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {fmtDec(row.upt, 2)}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {fmtDec(row.sharePct, 1)}%
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                  {row.lastInputDateWib}
+                                </td>
+                                <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDrilldownModal({
+                                        open: true,
+                                        title: `Input ${row.picName} · ${row.store}`,
+                                        subtitle: `${fmtInt(row.totalOrders)} input · ${fmtInt(row.netQty)} pcs bersih`,
+                                        records: row.records,
+                                        mode: 'orders',
+                                      })
+                                    }
+                                    className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                  >
+                                    Rincian
+                                  </button>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
                     </div>
                   </section>
                 </div>

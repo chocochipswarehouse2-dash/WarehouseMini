@@ -44,7 +44,7 @@ export interface OrderDrilldownModalProps {
   subtitle?: string;
   records: AnalyticsOrderRecord[];
   productCatalog: ProductItem[];
-  mode: 'cancel' | 'return' | 'cancel_and_return';
+  mode: 'cancel' | 'return' | 'cancel_and_return' | 'orders';
   initialResponsibility?: 'all' | CancelResponsibility;
   onClose: () => void;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
@@ -63,6 +63,7 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [respFilter, setRespFilter] = useState<'all' | CancelResponsibility>(initialResponsibility);
+  const [outcomeFilter, setOutcomeFilter] = useState<'all' | 'net' | 'cancelled'>('all');
   const [catFilter, setCatFilter] = useState<string>('ALL');
   const [page, setPage] = useState(1);
 
@@ -70,6 +71,7 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
     if (!open) return;
     setSearch('');
     setRespFilter(initialResponsibility);
+    setOutcomeFilter('all');
     setCatFilter('ALL');
     setPage(1);
   }, [open, title, initialResponsibility]);
@@ -88,11 +90,19 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
   const enriched = useMemo(() => {
     return records.map((r) => {
       const cat =
-        r.outcome === 'cancelled'
-          ? r.cancelReasonRaw
-            ? categorizeCancelReason(r.cancelReasonRaw)
-            : r.cancelCategory || 'Tanpa Keterangan / Sistem'
-          : 'Pengembalian / Retur';
+        mode === 'orders'
+          ? r.outcome === 'completed'
+            ? 'Selesai'
+            : r.outcome === 'cancelled'
+              ? 'Batal'
+              : r.outcome === 'returned'
+                ? 'Retur'
+                : 'Aktif'
+          : r.outcome === 'cancelled'
+            ? r.cancelReasonRaw
+              ? categorizeCancelReason(r.cancelReasonRaw)
+              : r.cancelCategory || 'Tanpa Keterangan / Sistem'
+            : 'Pengembalian / Retur';
       const resp: CancelResponsibility =
         r.outcome === 'cancelled'
           ? classifyCancelResponsibility(cat, r.cancelReasonRaw)
@@ -125,12 +135,19 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
     let other = 0;
     let cancelled = 0;
     let returned = 0;
+    let netOrders = 0;
+    let totalQty = 0;
     const catMap = new Map<string, { resp: CancelResponsibility; count: number }>();
 
     for (const row of enriched) {
       if (row.r.outcome === 'returned') {
         returned += 1;
         continue;
+      }
+      if (row.r.outcome !== 'cancelled') {
+        netOrders += 1;
+        totalQty += row.r.totalQty;
+        if (mode === 'orders') continue;
       }
       cancelled += 1;
       if (row.resp === 'internal') internal += 1;
@@ -150,26 +167,35 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
       }))
       .sort((a, b) => b.count - a.count);
 
-    return { internal, buyerPayment, other, cancelled, returned, categories };
-  }, [enriched]);
+    return { internal, buyerPayment, other, cancelled, returned, netOrders, totalQty, categories };
+  }, [enriched, mode]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return enriched.filter((row) => {
-      if (mode !== 'return' && respFilter !== 'all') {
+      if (mode === 'orders') {
+        if (outcomeFilter === 'net' && (row.r.outcome === 'cancelled' || row.r.outcome === 'returned')) {
+          return false;
+        }
+        if (outcomeFilter === 'cancelled' && row.r.outcome !== 'cancelled') {
+          return false;
+        }
+      } else if (mode !== 'return' && respFilter !== 'all') {
         if (row.r.outcome !== 'cancelled' || row.resp !== respFilter) return false;
       }
-      if (catFilter !== 'ALL' && row.cat !== catFilter) return false;
+      if (mode !== 'orders' && catFilter !== 'ALL' && row.cat !== catFilter) return false;
       if (!q) return true;
       return (
         row.r.orderNo.toLowerCase().includes(q) ||
         row.r.cancelReasonRaw.toLowerCase().includes(q) ||
         row.cat.toLowerCase().includes(q) ||
         row.itemSearchText.includes(q) ||
-        row.r.courierNormalized.toLowerCase().includes(q)
+        row.r.courierNormalized.toLowerCase().includes(q) ||
+        (row.r.picStoreName || '').toLowerCase().includes(q) ||
+        (row.r.storeOrigin || '').toLowerCase().includes(q)
       );
     });
-  }, [enriched, mode, respFilter, catFilter, search]);
+  }, [enriched, mode, respFilter, outcomeFilter, catFilter, search]);
 
   if (!open) return null;
 
@@ -223,68 +249,86 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
           </button>
         </div>
 
-        {/* Summary & Breakdown (hanya untuk pembatalan) */}
-        {mode !== 'return' && summary.cancelled > 0 && (
-          <div className="px-4 sm:px-5 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs tabular-nums">
-              <span>
-                Internal / Tim:{' '}
-                <strong className="text-rose-700 dark:text-rose-400">
-                  {fmtInt(summary.internal)} ({fmtDec((summary.internal / summary.cancelled) * 100, 1)}%)
-                </strong>
-              </span>
-              <span>
-                Pembeli &amp; Bayar:{' '}
-                <strong className="text-slate-800 dark:text-slate-100">
-                  {fmtInt(summary.buyerPayment)} ({fmtDec((summary.buyerPayment / summary.cancelled) * 100, 1)}%)
-                </strong>
-              </span>
-              <span>
-                Kurir / Lainnya:{' '}
-                <strong className="text-amber-700 dark:text-amber-400">
-                  {fmtInt(summary.other)} ({fmtDec((summary.other / summary.cancelled) * 100, 1)}%)
-                </strong>
-              </span>
-            </div>
+        {/* Summary & Breakdown */}
+        {mode === 'orders' ? (
+          <div className="px-4 sm:px-5 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs tabular-nums">
+            <span>
+              Total: <strong className="text-slate-900 dark:text-white">{fmtInt(enriched.length)}</strong>
+            </span>
+            <span>
+              Bersih: <strong className="text-emerald-700 dark:text-emerald-400">{fmtInt(summary.netOrders)}</strong>
+            </span>
+            <span>
+              Batal: <strong className="text-rose-700 dark:text-rose-400">{fmtInt(summary.cancelled)}</strong>
+            </span>
+            <span>
+              Qty Bersih: <strong className="text-slate-900 dark:text-white">{fmtInt(summary.totalQty)} pcs</strong>
+            </span>
+          </div>
+        ) : (
+          mode !== 'return' &&
+          summary.cancelled > 0 && (
+            <div className="px-4 sm:px-5 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs tabular-nums">
+                <span>
+                  Internal / Tim:{' '}
+                  <strong className="text-rose-700 dark:text-rose-400">
+                    {fmtInt(summary.internal)} ({fmtDec((summary.internal / summary.cancelled) * 100, 1)}%)
+                  </strong>
+                </span>
+                <span>
+                  Pembeli &amp; Bayar:{' '}
+                  <strong className="text-slate-800 dark:text-slate-100">
+                    {fmtInt(summary.buyerPayment)} ({fmtDec((summary.buyerPayment / summary.cancelled) * 100, 1)}%)
+                  </strong>
+                </span>
+                <span>
+                  Kurir / Lainnya:{' '}
+                  <strong className="text-amber-700 dark:text-amber-400">
+                    {fmtInt(summary.other)} ({fmtDec((summary.other / summary.cancelled) * 100, 1)}%)
+                  </strong>
+                </span>
+              </div>
 
-            {summary.categories.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCatFilter('ALL');
-                    setPage(1);
-                  }}
-                  className={`px-2 py-1 text-[11px] font-semibold rounded-md border cursor-pointer ${
-                    catFilter === 'ALL'
-                      ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  Semua Kategori ({fmtInt(summary.cancelled)})
-                </button>
-                {summary.categories.map((c) => (
+              {summary.categories.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
-                    key={c.category}
                     type="button"
                     onClick={() => {
-                      setCatFilter(catFilter === c.category ? 'ALL' : c.category);
+                      setCatFilter('ALL');
                       setPage(1);
                     }}
-                    className={`px-2 py-1 text-[11px] font-medium rounded-md border cursor-pointer tabular-nums ${
-                      catFilter === c.category
+                    className={`px-2 py-1 text-[11px] font-semibold rounded-md border cursor-pointer ${
+                      catFilter === 'ALL'
                         ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
-                        : c.resp === 'internal'
-                          ? 'border-rose-200 dark:border-rose-900/70 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {c.category}: {fmtInt(c.count)} ({fmtDec(c.pct, 0)}%)
+                    Semua Kategori ({fmtInt(summary.cancelled)})
                   </button>
-                ))}
-              </div>
-            )}
-          </div>
+                  {summary.categories.map((c) => (
+                    <button
+                      key={c.category}
+                      type="button"
+                      onClick={() => {
+                        setCatFilter(catFilter === c.category ? 'ALL' : c.category);
+                        setPage(1);
+                      }}
+                      className={`px-2 py-1 text-[11px] font-medium rounded-md border cursor-pointer tabular-nums ${
+                        catFilter === c.category
+                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
+                          : c.resp === 'internal'
+                            ? 'border-rose-200 dark:border-rose-900/70 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {c.category}: {fmtInt(c.count)} ({fmtDec(c.pct, 0)}%)
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
         )}
 
         {/* Toolbar */}
@@ -299,30 +343,29 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
                   setSearch(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Cari no. pesanan, SKU, alasan..."
+                placeholder={mode === 'orders' ? 'Cari no. pesanan, SKU, store...' : 'Cari no. pesanan, SKU, alasan...'}
                 className="w-full h-8 pl-8 pr-2.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
               />
             </div>
 
-            {mode !== 'return' && (
+            {mode === 'orders' ? (
               <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
                 {(
                   [
                     { id: 'all', label: 'Semua' },
-                    { id: 'internal', label: 'Internal' },
-                    { id: 'buyer_payment', label: 'Pembeli/Bayar' },
-                    { id: 'courier_other', label: 'Kurir/Lain' },
-                  ] as Array<{ id: 'all' | CancelResponsibility; label: string }>
+                    { id: 'net', label: 'Bersih' },
+                    { id: 'cancelled', label: 'Batal' },
+                  ] as Array<{ id: 'all' | 'net' | 'cancelled'; label: string }>
                 ).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => {
-                      setRespFilter(opt.id);
+                      setOutcomeFilter(opt.id);
                       setPage(1);
                     }}
                     className={`px-2 py-1 text-[11px] font-semibold rounded-md cursor-pointer ${
-                      respFilter === opt.id
+                      outcomeFilter === opt.id
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
                         : 'text-slate-600 dark:text-slate-400'
                     }`}
@@ -331,6 +374,35 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
                   </button>
                 ))}
               </div>
+            ) : (
+              mode !== 'return' && (
+                <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                  {(
+                    [
+                      { id: 'all', label: 'Semua' },
+                      { id: 'internal', label: 'Internal' },
+                      { id: 'buyer_payment', label: 'Pembeli/Bayar' },
+                      { id: 'courier_other', label: 'Kurir/Lain' },
+                    ] as Array<{ id: 'all' | CancelResponsibility; label: string }>
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setRespFilter(opt.id);
+                        setPage(1);
+                      }}
+                      className={`px-2 py-1 text-[11px] font-semibold rounded-md cursor-pointer ${
+                        respFilter === opt.id
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )
             )}
           </div>
 
@@ -355,8 +427,8 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
                 <th className="py-2 px-2 font-semibold">Kanal &amp; Kurir</th>
                 <th className="py-2 px-2 font-semibold text-right">Qty</th>
                 <th className="py-2 px-2 font-semibold">Produk, Size &amp; SKU</th>
-                <th className="py-2 px-2 font-semibold">Kategori / Pihak</th>
-                <th className="py-2 pl-2 font-semibold">Alasan Lengkap</th>
+                <th className="py-2 px-2 font-semibold">{mode === 'orders' ? 'Status' : 'Kategori / Pihak'}</th>
+                <th className="py-2 pl-2 font-semibold">{mode === 'orders' ? 'Store / Keterangan' : 'Alasan Lengkap'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -410,15 +482,29 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
                       )}
                     </td>
                     <td className="py-2.5 px-2 whitespace-nowrap">
-                      <div className="font-medium text-slate-800 dark:text-slate-200">{cat}</div>
-                      {r.outcome === 'cancelled' && (
+                      <div
+                        className={`font-medium ${
+                          mode === 'orders' && r.outcome === 'cancelled'
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : mode === 'orders' && r.outcome === 'completed'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {cat}
+                      </div>
+                      {mode !== 'orders' && r.outcome === 'cancelled' && (
                         <div className={`text-[10.5px] font-semibold ${getResponsibilityTone(resp)}`}>
                           {getResponsibilityLabel(resp)}
                         </div>
                       )}
                     </td>
                     <td className="py-2.5 pl-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed max-w-[260px]">
-                      {r.cancelReasonRaw || (r.outcome === 'returned' ? 'Pengembalian / Retur' : '-')}
+                      {mode === 'orders'
+                        ? r.storeOrigin
+                          ? `${r.storeOrigin}${r.picStoreName ? ` · ${r.picStoreName}` : ''}${r.cancelReasonRaw ? ` — ${r.cancelReasonRaw}` : ''}`
+                          : r.cancelReasonRaw || '-'
+                        : r.cancelReasonRaw || (r.outcome === 'returned' ? 'Pengembalian / Retur' : '-')}
                     </td>
                   </tr>
                 ))

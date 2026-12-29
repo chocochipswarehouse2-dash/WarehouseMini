@@ -109,6 +109,12 @@ export interface AnalyticsOrderRecord {
   province: string;
   totalQty: number;
   items: AnalyticsOrderItem[];
+  /** Khusus Manual Shipment / Alter: nama store asal (`nama_pengirim`) */
+  storeOrigin?: string;
+  /** Khusus Manual Shipment / Alter: nama PIC Store ter-normalisasi */
+  picStoreName?: string;
+  /** Khusus Manual Shipment / Alter: kunci lower-case PIC Store untuk agregasi */
+  picStoreKey?: string;
 }
 
 export interface OrderAnalyticsFilter {
@@ -119,6 +125,8 @@ export interface OrderAnalyticsFilter {
   channels: AnalyticsChannel[];
   serviceTiers: ShippingServiceTierKey[];
   includeCancelledInTrend: boolean;
+  /** Opsional: filter asal store untuk Manual Shipment / Alter */
+  storeOrigins?: string[];
 }
 
 export interface AnalyticsDeltaMetric {
@@ -178,6 +186,8 @@ export interface TrendBucketPoint {
   instantSamedayOrders: number;
   movingAvg7Orders: number | null;
   isPartial: boolean;
+  /** Keterangan cakupan tanggal aktual saat bucket terpotong filter rentang atau masih berjalan */
+  partialNote?: string;
   prevYearTotalOrders?: number;
   prevYearNetOrders?: number;
   prevYearNetQty?: number;
@@ -233,6 +243,7 @@ export interface CancelReturnTrendPoint {
   cancelRatePct: number;
   returnRatePct: number;
   isPartial: boolean;
+  partialNote?: string;
 }
 
 export interface RegionMixRow {
@@ -536,6 +547,38 @@ function normalizeOnlineRowToAnalytics(row: any): AnalyticsOrderRecord | null {
   return normalizeOnlineRowToAnalyticsCore(row) as AnalyticsOrderRecord | null;
 }
 
+function toTitleCasePicName(raw: string): string {
+  return raw
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .map((word) => {
+      if (!word) return '';
+      if (word.length === 1) return word.toUpperCase();
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
+function resolveManualPicStore(
+  o: ManualShipmentOrder,
+  storeOrigin: string
+): { name: string; key: string } {
+  let raw = String(o.pic_store || '').trim();
+  if (!raw) {
+    raw = String(o.submitted_by || '')
+      .trim()
+      .replace(/\s*\([^)]*\)\s*$/, '')
+      .trim();
+  }
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned === '-') return { name: '', key: '' };
+  if (storeOrigin && cleaned.toLowerCase() === storeOrigin.trim().toLowerCase()) {
+    return { name: '', key: '' };
+  }
+  return { name: toTitleCasePicName(cleaned), key: cleaned.toLowerCase() };
+}
+
 function normalizeManualRowToAnalytics(o: ManualShipmentOrder): AnalyticsOrderRecord | null {
   const isAlter = isStandaloneArOrder(o);
   const channel: AnalyticsChannel = isAlter ? 'alter' : 'manual';
@@ -570,6 +613,8 @@ function normalizeManualRowToAnalytics(o: ManualShipmentOrder): AnalyticsOrderRe
     : normalizeCourierBrand(o.jasa_kirim || o.courier_group, '');
 
   const loc = normalizeCityLabel('', '', o.alamat_tujuan);
+  const storeOrigin = String(o.nama_pengirim || '').replace(/\s+/g, ' ').trim();
+  const pic = resolveManualPicStore(o, storeOrigin);
 
   return {
     uid: `manual:${o.id || o.no_pesanan}`,
@@ -594,6 +639,9 @@ function normalizeManualRowToAnalytics(o: ManualShipmentOrder): AnalyticsOrderRe
     province: loc.province,
     totalQty,
     items,
+    storeOrigin: storeOrigin || undefined,
+    picStoreName: pic.name || undefined,
+    picStoreKey: pic.key || undefined,
   };
 }
 
@@ -1434,6 +1482,104 @@ function formatMonthLabelId(monthKey: string): string {
   return `${MONTH_LABELS_ID[Number(m[2]) - 1] || m[2]} ${m[1]}`;
 }
 
+function getLastDayOfMonthDateKey(monthKey: string): string {
+  const m = monthKey.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return `${monthKey}-31`;
+  const year = Number(m[1]);
+  const month = Number(m[2]); // 1..12
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${monthKey}-${String(lastDay).padStart(2, '0')}`;
+}
+
+function diffDaysInclusive(startKey: string, endKey: string): number {
+  const sMs = dateKeyToWibStartMs(startKey);
+  const eMs = dateKeyToWibStartMs(endKey);
+  if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs < sMs) return 0;
+  return Math.round((eMs - sMs) / DAY_MS) + 1;
+}
+
+function computeBucketPartialMeta(
+  r: AnalyticsOrderRecord,
+  granularity: AnalyticsGranularity,
+  rangeStartKey: string,
+  rangeEndKey: string,
+  todayKey: string,
+  todayParts: { yearWib: number; monthIndexWib: number }
+): {
+  key: string;
+  label: string;
+  shortLabel: string;
+  startDate: string;
+  endDate: string;
+  isPartial: boolean;
+  partialNote?: string;
+} {
+  if (granularity === 'weekly') {
+    const ws = getWeekStartDateKey(r.dateKeyWib);
+    const we = shiftDateKey(ws, 6);
+    const maxEnd = rangeEndKey < todayKey ? rangeEndKey : todayKey;
+    const isPartial = (todayKey >= ws && todayKey <= we) || ws < rangeStartKey || we > rangeEndKey;
+    let partialNote: string | undefined;
+    if (isPartial) {
+      const effectiveStart = ws < rangeStartKey ? rangeStartKey : ws;
+      const effectiveEnd = we > maxEnd ? maxEnd : we;
+      const covered = Math.max(1, diffDaysInclusive(effectiveStart, effectiveEnd));
+      partialNote =
+        effectiveStart === effectiveEnd
+          ? `${formatShortDateId(effectiveStart)} (${covered}/7 hr)`
+          : `${formatShortDateId(effectiveStart)} – ${formatShortDateId(effectiveEnd)} (${covered}/7 hr)`;
+    }
+    return {
+      key: ws,
+      label: `${formatShortDateId(ws)} – ${formatShortDateId(we)}`,
+      shortLabel: formatShortDateId(ws),
+      startDate: ws,
+      endDate: we,
+      isPartial,
+      partialNote,
+    };
+  }
+
+  if (granularity === 'monthly') {
+    const ms = `${r.monthKeyWib}-01`;
+    const me = getLastDayOfMonthDateKey(r.monthKeyWib);
+    const maxEnd = rangeEndKey < todayKey ? rangeEndKey : todayKey;
+    const isCurrentMonth = r.yearWib === todayParts.yearWib && r.monthIndexWib === todayParts.monthIndexWib;
+    const isPartial = isCurrentMonth || ms < rangeStartKey || me > rangeEndKey;
+    let partialNote: string | undefined;
+    if (isPartial) {
+      const fullDays = Math.max(1, diffDaysInclusive(ms, me));
+      const effectiveStart = ms < rangeStartKey ? rangeStartKey : ms;
+      const effectiveEnd = me > maxEnd ? maxEnd : me;
+      const covered = Math.max(1, diffDaysInclusive(effectiveStart, effectiveEnd));
+      partialNote =
+        effectiveStart === effectiveEnd
+          ? `${formatShortDateId(effectiveStart)} (${covered}/${fullDays} hr)`
+          : `${formatShortDateId(effectiveStart)} – ${formatShortDateId(effectiveEnd)} (${covered}/${fullDays} hr)`;
+    }
+    return {
+      key: r.monthKeyWib,
+      label: formatMonthLabelId(r.monthKeyWib),
+      shortLabel: `${MONTH_LABELS_ID[r.monthIndexWib]} '${String(r.yearWib).slice(2)}`,
+      startDate: ms,
+      endDate: me,
+      isPartial,
+      partialNote,
+    };
+  }
+
+  const isPartial = r.dateKeyWib === todayKey;
+  return {
+    key: r.dateKeyWib,
+    label: formatShortDateId(r.dateKeyWib),
+    shortLabel: r.dateKeyWib.slice(8) + '/' + r.dateKeyWib.slice(5, 7),
+    startDate: r.dateKeyWib,
+    endDate: r.dateKeyWib,
+    isPartial,
+    partialNote: isPartial ? 'Hari berjalan' : undefined,
+  };
+}
+
 function attachPrevYearTrendComparison(
   trendSeries: TrendBucketPoint[],
   scopedRecords: AnalyticsOrderRecord[],
@@ -1527,14 +1673,16 @@ export function computeOrderAnalytics(
   const catalogMap = buildProductLookupMap(productCatalog);
   const channelSet = new Set<AnalyticsChannel>(filter.channels);
   const tierSet = new Set<ShippingServiceTierKey>(filter.serviceTiers);
+  const storeSet = new Set<string>(filter.storeOrigins || []);
   const todayKey = getTodayWibDateKey(nowMs);
   const todayParts = getWibParts(nowMs);
 
-  // Filter berdasarkan kanal & tier layanan (digunakan untuk YoY lintas tahun & range)
+  // Filter berdasarkan kanal, tier layanan, & store asal (digunakan untuk YoY lintas tahun & range)
   const scopedRecords = allRecords.filter(
     (r) =>
       (channelSet.size === 0 || channelSet.has(r.channel)) &&
-      (tierSet.size === 0 || tierSet.has(r.serviceTier))
+      (tierSet.size === 0 || tierSet.has(r.serviceTier)) &&
+      (storeSet.size === 0 || Boolean(r.storeOrigin && storeSet.has(r.storeOrigin)))
   );
 
   const range = resolveDateRange(filter, scopedRecords, nowMs);
@@ -1669,39 +1817,23 @@ export function computeOrderAnalytics(
   }
 
   for (const r of currentRecords) {
-    let key = r.dateKeyWib;
-    let label = formatShortDateId(r.dateKeyWib);
-    let shortLabel = r.dateKeyWib.slice(8) + '/' + r.dateKeyWib.slice(5, 7);
-    let startDate = r.dateKeyWib;
-    let endDate = r.dateKeyWib;
-    let isPartial = r.dateKeyWib === todayKey;
+    const meta = computeBucketPartialMeta(
+      r,
+      filter.granularity,
+      range.startKey,
+      range.endKey,
+      todayKey,
+      todayParts
+    );
 
-    if (filter.granularity === 'weekly') {
-      const ws = getWeekStartDateKey(r.dateKeyWib);
-      const we = shiftDateKey(ws, 6);
-      key = ws;
-      label = `${formatShortDateId(ws)} – ${formatShortDateId(we)}`;
-      shortLabel = formatShortDateId(ws);
-      startDate = ws;
-      endDate = we;
-      isPartial = todayKey >= ws && todayKey <= we;
-    } else if (filter.granularity === 'monthly') {
-      key = r.monthKeyWib;
-      label = formatMonthLabelId(r.monthKeyWib);
-      shortLabel = `${MONTH_LABELS_ID[r.monthIndexWib]} '${String(r.yearWib).slice(2)}`;
-      startDate = `${r.monthKeyWib}-01`;
-      endDate = `${r.monthKeyWib}-31`;
-      isPartial = r.yearWib === todayParts.yearWib && r.monthIndexWib === todayParts.monthIndexWib;
-    }
-
-    let b = bucketMap.get(key);
+    let b = bucketMap.get(meta.key);
     if (!b) {
       b = {
-        key,
-        label,
-        shortLabel,
-        startDate,
-        endDate,
+        key: meta.key,
+        label: meta.label,
+        shortLabel: meta.shortLabel,
+        startDate: meta.startDate,
+        endDate: meta.endDate,
         totalOrders: 0,
         netOrders: 0,
         cancelledOrders: 0,
@@ -1709,9 +1841,10 @@ export function computeOrderAnalytics(
         netQty: 0,
         instantSamedayOrders: 0,
         movingAvg7Orders: null,
-        isPartial,
+        isPartial: meta.isPartial,
+        partialNote: meta.partialNote,
       };
-      bucketMap.set(key, b);
+      bucketMap.set(meta.key, b);
     }
 
     b.totalOrders += 1;
@@ -2024,29 +2157,20 @@ export function computeOrderAnalytics(
         : 'courier_other';
 
     // Cancel/Return Trend Bucket (mengikuti filter.granularity: daily / weekly / monthly)
-    let crKey = r.dateKeyWib;
-    let crLabel = formatShortDateId(r.dateKeyWib);
-    let crShortLabel = r.dateKeyWib.slice(8) + '/' + r.dateKeyWib.slice(5, 7);
-    let crPartial = r.dateKeyWib === todayKey;
-    if (filter.granularity === 'weekly') {
-      const ws = getWeekStartDateKey(r.dateKeyWib);
-      const we = shiftDateKey(ws, 6);
-      crKey = ws;
-      crLabel = `${formatShortDateId(ws)} – ${formatShortDateId(we)}`;
-      crShortLabel = formatShortDateId(ws);
-      crPartial = todayKey >= ws && todayKey <= we;
-    } else if (filter.granularity === 'monthly') {
-      crKey = r.monthKeyWib;
-      crLabel = formatMonthLabelId(r.monthKeyWib);
-      crShortLabel = `${MONTH_LABELS_ID[r.monthIndexWib]} '${String(r.yearWib).slice(2)}`;
-      crPartial = r.yearWib === todayParts.yearWib && r.monthIndexWib === todayParts.monthIndexWib;
-    }
-    let crPt = cancelReturnTrendMap.get(crKey);
+    const crMeta = computeBucketPartialMeta(
+      r,
+      filter.granularity,
+      range.startKey,
+      range.endKey,
+      todayKey,
+      todayParts
+    );
+    let crPt = cancelReturnTrendMap.get(crMeta.key);
     if (!crPt) {
       crPt = {
-        key: crKey,
-        label: crLabel,
-        shortLabel: crShortLabel,
+        key: crMeta.key,
+        label: crMeta.label,
+        shortLabel: crMeta.shortLabel,
         totalOrders: 0,
         cancelledOrders: 0,
         cancelledInternalOrders: 0,
@@ -2057,9 +2181,10 @@ export function computeOrderAnalytics(
         returnedQty: 0,
         cancelRatePct: 0,
         returnRatePct: 0,
-        isPartial: crPartial,
+        isPartial: crMeta.isPartial,
+        partialNote: crMeta.partialNote,
       };
-      cancelReturnTrendMap.set(crKey, crPt);
+      cancelReturnTrendMap.set(crMeta.key, crPt);
     }
     crPt.totalOrders += 1;
     if (r.outcome === 'cancelled') {
@@ -2610,6 +2735,291 @@ export function computeOrderAnalytics(
   };
 }
 
+export type ManualPicSortBy = 'orders' | 'net_orders' | 'qty' | 'cancel_rate';
+
+export interface ManualPicRankingRow {
+  rank: number; // 0 untuk baris Tanpa Nama PIC
+  picKey: string;
+  picName: string;
+  store: string;
+  isUnnamedPic: boolean;
+  totalOrders: number;
+  netOrders: number;
+  completedOrders: number;
+  cancelledOrders: number;
+  totalQty: number;
+  netQty: number;
+  upt: number;
+  cancelRatePct: number;
+  sharePct: number;
+  lastInputDateWib: string;
+  manualOrders: number;
+  alterOrders: number;
+  records: AnalyticsOrderRecord[];
+}
+
+export interface ManualStoreSummaryRow {
+  store: string;
+  totalOrders: number;
+  netOrders: number;
+  cancelledOrders: number;
+  netQty: number;
+  activePicCount: number;
+  topPicName: string;
+  topPicOrders: number;
+  sharePct: number;
+}
+
+export interface ManualPicStoreAnalyticsResult {
+  totalOrders: number;
+  netOrders: number;
+  cancelledOrders: number;
+  netQty: number;
+  activePicCount: number;
+  activeStoreCount: number;
+  unnamedOrders: number;
+  topPic: ManualPicRankingRow | null;
+  stores: ManualStoreSummaryRow[];
+  picRankings: ManualPicRankingRow[];
+}
+
+/**
+ * Menghitung ranking PIC Store yang paling banyak menginput Manual Shipment (+ opsional Alter/Permak)
+ * dan ringkasan per Store asal — 100% in-memory, 0 byte egress, dikelompokkan ketat per (PIC, Store).
+ */
+export function computeManualPicStoreAnalytics(
+  records: AnalyticsOrderRecord[],
+  options: {
+    startKey: string;
+    endKey: string;
+    storeFilter?: string;
+    includeAlter?: boolean;
+    sortBy?: ManualPicSortBy;
+  }
+): ManualPicStoreAnalyticsResult {
+  const includeAlter = Boolean(options.includeAlter);
+  const sortBy: ManualPicSortBy = options.sortBy || 'orders';
+  const storeFilter = options.storeFilter && options.storeFilter !== 'ALL' ? options.storeFilter : '';
+
+  const periodManualRecords = records.filter(
+    (r) =>
+      r.dateKeyWib >= options.startKey &&
+      r.dateKeyWib <= options.endKey &&
+      (r.channel === 'manual' || (includeAlter && r.channel === 'alter'))
+  );
+
+  // Ringkasan per Store (lintas semua store pada periode agar sidebar Store selalu lengkap)
+  const storeAccMap = new Map<
+    string,
+    {
+      store: string;
+      totalOrders: number;
+      netOrders: number;
+      cancelledOrders: number;
+      netQty: number;
+      picCounts: Map<string, { name: string; count: number }>;
+    }
+  >();
+
+  for (const r of periodManualRecords) {
+    const storeName = r.storeOrigin || 'Lainnya';
+    let sAcc = storeAccMap.get(storeName);
+    if (!sAcc) {
+      sAcc = {
+        store: storeName,
+        totalOrders: 0,
+        netOrders: 0,
+        cancelledOrders: 0,
+        netQty: 0,
+        picCounts: new Map(),
+      };
+      storeAccMap.set(storeName, sAcc);
+    }
+    sAcc.totalOrders += 1;
+    if (r.outcome === 'cancelled') {
+      sAcc.cancelledOrders += 1;
+    } else if (r.outcome !== 'returned') {
+      sAcc.netOrders += 1;
+      sAcc.netQty += r.totalQty;
+    }
+    if (r.picStoreKey && r.picStoreName) {
+      const curP = sAcc.picCounts.get(r.picStoreKey) || { name: r.picStoreName, count: 0 };
+      curP.count += 1;
+      sAcc.picCounts.set(r.picStoreKey, curP);
+    }
+  }
+
+  const allStoresTotal = periodManualRecords.length;
+  const stores: ManualStoreSummaryRow[] = Array.from(storeAccMap.values())
+    .map((s) => {
+      let topPicName = '-';
+      let topPicOrders = 0;
+      for (const p of s.picCounts.values()) {
+        if (p.count > topPicOrders || (p.count === topPicOrders && p.name < topPicName)) {
+          topPicName = p.name;
+          topPicOrders = p.count;
+        }
+      }
+      return {
+        store: s.store,
+        totalOrders: s.totalOrders,
+        netOrders: s.netOrders,
+        cancelledOrders: s.cancelledOrders,
+        netQty: s.netQty,
+        activePicCount: s.picCounts.size,
+        topPicName,
+        topPicOrders,
+        sharePct: allStoresTotal > 0 ? (s.totalOrders / allStoresTotal) * 100 : 0,
+      };
+    })
+    .sort((a, b) => b.totalOrders - a.totalOrders || b.netQty - a.netQty || a.store.localeCompare(b.store));
+
+  const scopedRecords = storeFilter
+    ? periodManualRecords.filter((r) => (r.storeOrigin || 'Lainnya') === storeFilter)
+    : periodManualRecords;
+
+  const picMap = new Map<
+    string,
+    {
+      picKey: string;
+      picName: string;
+      store: string;
+      isUnnamedPic: boolean;
+      totalOrders: number;
+      netOrders: number;
+      completedOrders: number;
+      cancelledOrders: number;
+      totalQty: number;
+      netQty: number;
+      lastInputDateWib: string;
+      manualOrders: number;
+      alterOrders: number;
+      records: AnalyticsOrderRecord[];
+    }
+  >();
+
+  let totalOrders = 0;
+  let netOrders = 0;
+  let cancelledOrders = 0;
+  let netQty = 0;
+  let unnamedOrders = 0;
+  const activeStoreSet = new Set<string>();
+
+  for (const r of scopedRecords) {
+    const storeName = r.storeOrigin || 'Lainnya';
+    activeStoreSet.add(storeName);
+    const isUnnamed = !r.picStoreKey || !r.picStoreName;
+    const pKey = isUnnamed ? '__UNNAMED__' : r.picStoreKey!;
+    const pName = isUnnamed ? 'Tanpa Nama PIC' : r.picStoreName!;
+    const groupKey = `${pKey}||${storeName}`;
+
+    totalOrders += 1;
+    if (isUnnamed) unnamedOrders += 1;
+
+    let acc = picMap.get(groupKey);
+    if (!acc) {
+      acc = {
+        picKey: pKey,
+        picName: pName,
+        store: storeName,
+        isUnnamedPic: isUnnamed,
+        totalOrders: 0,
+        netOrders: 0,
+        completedOrders: 0,
+        cancelledOrders: 0,
+        totalQty: 0,
+        netQty: 0,
+        lastInputDateWib: r.dateKeyWib,
+        manualOrders: 0,
+        alterOrders: 0,
+        records: [],
+      };
+      picMap.set(groupKey, acc);
+    }
+
+    acc.totalOrders += 1;
+    acc.totalQty += r.totalQty;
+    if (r.channel === 'alter') acc.alterOrders += 1;
+    else acc.manualOrders += 1;
+    if (r.dateKeyWib > acc.lastInputDateWib) acc.lastInputDateWib = r.dateKeyWib;
+
+    if (r.outcome === 'cancelled') {
+      acc.cancelledOrders += 1;
+      cancelledOrders += 1;
+    } else if (r.outcome !== 'returned') {
+      acc.netOrders += 1;
+      acc.netQty += r.totalQty;
+      netOrders += 1;
+      netQty += r.totalQty;
+      if (r.outcome === 'completed') acc.completedOrders += 1;
+    }
+    acc.records.push(r);
+  }
+
+  const allEntries = Array.from(picMap.values()).map((acc) => ({
+    ...acc,
+    upt: acc.netOrders > 0 ? acc.netQty / acc.netOrders : 0,
+    cancelRatePct: acc.totalOrders > 0 ? (acc.cancelledOrders / acc.totalOrders) * 100 : 0,
+    sharePct: totalOrders > 0 ? (acc.totalOrders / totalOrders) * 100 : 0,
+    rank: 0,
+  }));
+
+  const compareEntries = (a: (typeof allEntries)[number], b: (typeof allEntries)[number]) => {
+    if (sortBy === 'net_orders') {
+      return (
+        b.netOrders - a.netOrders ||
+        b.totalOrders - a.totalOrders ||
+        b.netQty - a.netQty ||
+        a.picName.localeCompare(b.picName)
+      );
+    }
+    if (sortBy === 'qty') {
+      return (
+        b.netQty - a.netQty ||
+        b.totalOrders - a.totalOrders ||
+        a.picName.localeCompare(b.picName)
+      );
+    }
+    if (sortBy === 'cancel_rate') {
+      return (
+        b.cancelRatePct - a.cancelRatePct ||
+        b.cancelledOrders - a.cancelledOrders ||
+        b.totalOrders - a.totalOrders ||
+        a.picName.localeCompare(b.picName)
+      );
+    }
+    return (
+      b.totalOrders - a.totalOrders ||
+      b.netQty - a.netQty ||
+      b.netOrders - a.netOrders ||
+      a.picName.localeCompare(b.picName)
+    );
+  };
+
+  const namedRows = allEntries.filter((x) => !x.isUnnamedPic).sort(compareEntries);
+  namedRows.forEach((row, idx) => {
+    row.rank = idx + 1;
+  });
+
+  const unnamedRows = allEntries.filter((x) => x.isUnnamedPic).sort(compareEntries);
+  unnamedRows.forEach((row) => {
+    row.rank = 0;
+  });
+
+  return {
+    totalOrders,
+    netOrders,
+    cancelledOrders,
+    netQty,
+    activePicCount: namedRows.length,
+    activeStoreCount: activeStoreSet.size,
+    unnamedOrders,
+    topPic: namedRows[0] || null,
+    stores,
+    picRankings: [...namedRows, ...unnamedRows],
+  };
+}
+
 /**
  * Membentuk seri tren khusus untuk 1 platform (termasuk rata-rata bergerak 7 hari & YoY platform itu sendiri)
  * dari `baseTrendSeries` yang sudah dihitung (0 byte egress tambahan).
@@ -2618,7 +3028,7 @@ export function computeChannelTrendSeries(
   allRecords: AnalyticsOrderRecord[],
   baseTrendSeries: TrendBucketPoint[],
   channel: AnalyticsChannel,
-  filter: Pick<OrderAnalyticsFilter, 'granularity' | 'serviceTiers' | 'includeCancelledInTrend'>
+  filter: Pick<OrderAnalyticsFilter, 'granularity' | 'serviceTiers' | 'includeCancelledInTrend' | 'storeOrigins'>
 ): TrendBucketPoint[] {
   if (baseTrendSeries.length === 0) return [];
 
@@ -2638,6 +3048,7 @@ export function computeChannelTrendSeries(
       instantSamedayOrders: ch?.instantSamedayOrders || 0,
       movingAvg7Orders: null,
       isPartial: pt.isPartial,
+      partialNote: pt.partialNote,
     };
   });
 
@@ -2654,8 +3065,12 @@ export function computeChannelTrendSeries(
   }
 
   const tierSet = new Set<ShippingServiceTierKey>(filter.serviceTiers);
+  const storeSet = new Set<string>(filter.storeOrigins || []);
   const channelRecords = allRecords.filter(
-    (r) => r.channel === channel && (tierSet.size === 0 || tierSet.has(r.serviceTier))
+    (r) =>
+      r.channel === channel &&
+      (tierSet.size === 0 || tierSet.has(r.serviceTier)) &&
+      (storeSet.size === 0 || Boolean(r.storeOrigin && storeSet.has(r.storeOrigin)))
   );
   attachPrevYearTrendComparison(series, channelRecords, filter.granularity);
 
@@ -2747,7 +3162,11 @@ export async function exportOrderAnalyticsToExcel(
         returnedOrders: pt.returnedOrders,
         netQty: pt.netQty,
         instantSamedayOrders: pt.instantSamedayOrders,
-        status: pt.isPartial ? 'Berjalan (*)' : 'Penuh',
+        status: pt.isPartial
+          ? pt.partialNote
+            ? `Parsial: ${pt.partialNote}`
+            : 'Berjalan (*)'
+          : 'Penuh',
       };
       for (const ch of analytics.channels) {
         row[`ch_${ch.channel}`] = pt.byChannel?.[ch.channel]?.totalOrders || 0;
@@ -2892,6 +3311,43 @@ export async function exportOrderAnalyticsToExcel(
     }))
   );
   styleHeaderRow(wsCh, 9);
+
+  // Sheet 8: Ranking PIC Store (Manual Shipment)
+  const picAnalytics = computeManualPicStoreAnalytics(analytics.scopedPeriodRecords, {
+    startKey: kpi.periodStartKey,
+    endKey: kpi.periodEndKey,
+    includeAlter: filter.channels.includes('alter'),
+  });
+  if (picAnalytics.picRankings.length > 0) {
+    const wsPic = wb.addWorksheet('Ranking PIC Store');
+    wsPic.columns = [
+      { header: 'Rank', key: 'rank', width: 8 },
+      { header: 'Nama PIC Store', key: 'picName', width: 26 },
+      { header: 'Store', key: 'store', width: 28 },
+      { header: 'Total Input', key: 'totalOrders', width: 13 },
+      { header: 'Pesanan Bersih', key: 'netOrders', width: 15 },
+      { header: 'Batal', key: 'cancelledOrders', width: 10 },
+      { header: 'Qty Bersih (pcs)', key: 'netQty', width: 16 },
+      { header: 'UPT', key: 'upt', width: 10 },
+      { header: 'Porsi (%)', key: 'sharePct', width: 12 },
+      { header: 'Input Terakhir', key: 'lastInputDateWib', width: 16 },
+    ];
+    wsPic.addRows(
+      picAnalytics.picRankings.map((p) => ({
+        rank: p.rank > 0 ? p.rank : '-',
+        picName: p.picName,
+        store: p.store,
+        totalOrders: p.totalOrders,
+        netOrders: p.netOrders,
+        cancelledOrders: p.cancelledOrders,
+        netQty: p.netQty,
+        upt: Number(p.upt.toFixed(2)),
+        sharePct: Number(p.sharePct.toFixed(2)),
+        lastInputDateWib: p.lastInputDateWib,
+      }))
+    );
+    styleHeaderRow(wsPic, 10);
+  }
 
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
