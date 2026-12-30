@@ -4,6 +4,7 @@ import {
   Camera,
   CheckCircle2,
   ClipboardCheck,
+  CloudUpload,
   Copy,
   FileSpreadsheet,
   Loader2,
@@ -18,21 +19,30 @@ import {
   Search,
   Trash2,
   Upload,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { ProductItem, UserSession } from '../../../types';
 import {
   StoreSjCheckItem,
   StoreSjCheckRecord,
+  StoreSjLocalDraftEnvelope,
   buildStoreSjDiscrepancyMessage,
+  clearStoreSjLocalDraft,
   computeStoreSjTotals,
   deleteStoreSjCheck,
   doesRecordBelongToStoreSession,
-  fetchStoreSjChecks,
+  fetchStoreSjChecksWithOfflineOverlay,
+  getPendingStoreSjOfflineCount,
+  getPendingStoreSjOfflineMapAsync,
+  getStoreSjLocalDraftSync,
+  loadAllStoreSjLocalDraftsAsync,
   parseStoreSjFile,
   resolveStoreUsernameHint,
-  saveStoreSjCheck,
+  saveStoreSjCheckOfflineSafe,
+  saveStoreSjLocalDraft,
   sendDirectChatToWarehouse,
+  syncPendingStoreSjOfflineOutbox,
 } from '../../../services/storeServicesHubService';
 import { DEFAULT_OUTLETS, getFullStoreName } from '../../../services/gasManualShipment';
 import { getStoreCode } from '../../../utils/transactionGenerator';
@@ -50,8 +60,6 @@ import {
   yieldForPaint,
 } from '../../common/ImportProcessingOverlay';
 
-const DRAFT_STORAGE_PREFIX = 'wms_store_sj_draft_v1_';
-
 type ItemFilterMode = 'all' | 'kurang' | 'sesuai' | 'lebih_ekstra';
 
 interface LastScanFeedback {
@@ -62,11 +70,6 @@ interface LastScanFeedback {
   qty_fisik: number;
   status: 'match' | 'over' | 'extra';
   timestamp: string;
-}
-
-interface StoredDraftEnvelope {
-  record: StoreSjCheckRecord;
-  savedAt: string;
 }
 
 function sanitizeStoreSjScanCode(raw: string): string {
@@ -93,41 +96,6 @@ function formatTimeShort(): string {
   } catch {
     return '';
   }
-}
-
-function getDraftStorageKey(recordId: string): string {
-  return `${DRAFT_STORAGE_PREFIX}${recordId}`;
-}
-
-function readLocalDraft(recordId: string): StoredDraftEnvelope | null {
-  if (typeof window === 'undefined' || !recordId) return null;
-  try {
-    const raw = window.localStorage.getItem(getDraftStorageKey(recordId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredDraftEnvelope;
-    if (parsed && parsed.record && Array.isArray(parsed.record.items) && parsed.savedAt) {
-      return parsed;
-    }
-  } catch {}
-  return null;
-}
-
-function writeLocalDraft(record: StoreSjCheckRecord): void {
-  if (typeof window === 'undefined' || !record?.id) return;
-  try {
-    const payload: StoredDraftEnvelope = {
-      record,
-      savedAt: new Date().toISOString(),
-    };
-    window.localStorage.setItem(getDraftStorageKey(record.id), JSON.stringify(payload));
-  } catch {}
-}
-
-function clearLocalDraft(recordId: string): void {
-  if (typeof window === 'undefined' || !recordId) return;
-  try {
-    window.localStorage.removeItem(getDraftStorageKey(recordId));
-  } catch {}
 }
 
 function useIsDesktopMd(): boolean {
@@ -494,6 +462,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   const [importProgress, setImportProgress] = useState<ImportProcessingState | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [sendingChatId, setSendingChatId] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [isSyncingOffline, setIsSyncingOffline] = useState(false);
+  const [pendingOutboxIds, setPendingOutboxIds] = useState<Set<string>>(() => new Set());
+  const [localDraftMap, setLocalDraftMap] = useState<Record<string, StoreSjLocalDraftEnvelope>>({});
 
   const [activeRecord, setActiveRecord] = useState<StoreSjCheckRecord | null>(null);
   const activeRecordRef = useRef<StoreSjCheckRecord | null>(null);
@@ -519,12 +493,30 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   const photoInputRef = useRef<HTMLInputElement>(null);
   const catalogRef = useRef<ProductItem[]>(productCatalog);
   catalogRef.current = productCatalog;
+  const didAutoSyncOnMountRef = useRef(false);
+
+  const refreshLocalOfflineMetadata = useCallback(async () => {
+    const [drafts, outboxMap] = await Promise.all([
+      loadAllStoreSjLocalDraftsAsync().catch(() => ({} as Record<string, StoreSjLocalDraftEnvelope>)),
+      getPendingStoreSjOfflineMapAsync().catch(() => new Map<string, StoreSjCheckRecord>()),
+    ]);
+    setLocalDraftMap(drafts);
+    setPendingOutboxIds(new Set<string>(outboxMap.keys()));
+  }, []);
 
   const loadData = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const { items } = await fetchStoreSjChecks(force);
+      const [{ items, pendingOutboxIds: outboxIds }, drafts] = await Promise.all([
+        fetchStoreSjChecksWithOfflineOverlay(force),
+        loadAllStoreSjLocalDraftsAsync().catch(() => ({} as Record<string, StoreSjLocalDraftEnvelope>)),
+      ]);
       setRecords(items);
+      setPendingOutboxIds(outboxIds);
+      setLocalDraftMap(drafts);
+      if (force && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        onShowToast('Perangkat sedang offline — menampilkan data yang tersimpan di perangkat.', 'info');
+      }
     } catch {
       onShowToast('Gagal memuat daftar pengecekan surat jalan.', 'error');
     } finally {
@@ -532,9 +524,86 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     }
   }, [onShowToast]);
 
+  const handleSyncOfflineQueue = useCallback(async (silent = false) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (!silent) {
+        onShowToast('Perangkat masih offline. Sambungkan internet untuk menyinkronkan data.', 'warning');
+      }
+      return;
+    }
+    setIsSyncingOffline(true);
+    try {
+      const res = await syncPendingStoreSjOfflineOutbox();
+      await refreshLocalOfflineMetadata();
+      if (res.synced > 0) {
+        await loadData(false);
+        onShowToast(
+          `${res.synced} dokumen Cek SJ offline berhasil disinkronkan ke server.${
+            res.remaining > 0 ? ` (${res.remaining} menunggu dicoba ulang)` : ''
+          }`,
+          'success'
+        );
+      } else if (!silent && res.failed > 0) {
+        onShowToast('Sebagian dokumen belum dapat dikirim ke server. Coba beberapa saat lagi.', 'warning');
+      } else if (!silent && res.remaining === 0) {
+        onShowToast('Semua data Cek SJ sudah tersinkronisasi.', 'info');
+      }
+    } finally {
+      setIsSyncingOffline(false);
+    }
+  }, [onShowToast, loadData, refreshLocalOfflineMetadata]);
+
   useEffect(() => {
     void loadData(false);
   }, [loadData]);
+
+  // Listen status koneksi online/offline & event perubahan antrean offline
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      if (getPendingStoreSjOfflineCount() > 0) {
+        void handleSyncOfflineQueue(true);
+      }
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      void refreshLocalOfflineMetadata();
+    };
+    const onQueueUpdated = () => {
+      void refreshLocalOfflineMetadata();
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('wms_store_sj_offline_queue_updated', onQueueUpdated);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('wms_store_sj_offline_queue_updated', onQueueUpdated);
+    };
+  }, [handleSyncOfflineQueue, refreshLocalOfflineMetadata]);
+
+  // Sekali saat mount: jika sedang online & ada sisa antrean offline dari sesi sebelumnya, otomatis sinkronkan
+  useEffect(() => {
+    if (didAutoSyncOnMountRef.current) return;
+    didAutoSyncOnMountRef.current = true;
+    if (typeof navigator !== 'undefined' && navigator.onLine && getPendingStoreSjOfflineCount() > 0) {
+      void handleSyncOfflineQueue(true);
+    }
+  }, [handleSyncOfflineQueue]);
+
+  // Guard beforeunload saat ada perubahan scan yang belum diklik Simpan
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (activeRecordRef.current && hasUnsavedChanges) {
+        e.preventDefault();
+        e.returnValue = 'Perubahan scan belum disimpan ke server. Draft lokal tersimpan di perangkat, yakin ingin menutup?';
+        return e.returnValue;
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedChanges]);
 
   useEffect(() => {
     if (userAssignedStore) setSelectedImportStore(userAssignedStore);
@@ -593,22 +662,32 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     setActiveRecord(nextRecord);
     if (markUnsaved) {
       setHasUnsavedChanges(true);
-      writeLocalDraft(nextRecord);
+      const savedAt = new Date().toISOString();
+      setLocalDraftMap((prev) => ({
+        ...prev,
+        [nextRecord.id]: { record: nextRecord, savedAt },
+      }));
+      void saveStoreSjLocalDraft(nextRecord);
     }
   }, []);
 
   const handleOpenRecord = useCallback(
     (rec: StoreSjCheckRecord) => {
-      const localDraft = readLocalDraft(rec.id);
-      const serverTs = rec.updated_at ? new Date(rec.updated_at).getTime() : 0;
-      const draftTs = localDraft?.savedAt ? new Date(localDraft.savedAt).getTime() : 0;
+      const idbDraft = localDraftMap[rec.id];
+      const lsDraft = getStoreSjLocalDraftSync(rec.id);
+      const idbTs = idbDraft?.savedAt ? new Date(idbDraft.savedAt).getTime() : 0;
+      const lsTs = lsDraft?.savedAt ? new Date(lsDraft.savedAt).getTime() : 0;
+      const bestDraft = lsTs > idbTs ? lsDraft : idbDraft || lsDraft;
 
-      if (localDraft && draftTs > serverTs) {
-        activeRecordRef.current = localDraft.record;
-        setActiveRecord(localDraft.record);
+      const serverTs = rec.updated_at ? new Date(rec.updated_at).getTime() : 0;
+      const draftTs = bestDraft?.savedAt ? new Date(bestDraft.savedAt).getTime() : 0;
+
+      if (bestDraft && draftTs > serverTs) {
+        activeRecordRef.current = bestDraft.record;
+        setActiveRecord(bestDraft.record);
         setHasUnsavedChanges(true);
         onShowToast(
-          `Draft scan lokal SJ ${rec.no_sj} dipulihkan. Jangan lupa klik Simpan ke server.`,
+          `Draft scan lokal SJ ${rec.no_sj} dipulihkan. Jangan lupa klik Simpan.`,
           'info'
         );
       } else {
@@ -622,7 +701,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       setItemSearchQuery('');
       setConfirmResetOpen(false);
     },
-    [onShowToast]
+    [onShowToast, localDraftMap]
   );
 
   const handleBackToList = useCallback(() => {
@@ -657,6 +736,8 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     await yieldForPaint();
     try {
       const created: StoreSjCheckRecord[] = [];
+      let queuedCount = 0;
+      const queuedIds: string[] = [];
       for (let idx = 0; idx < files.length; idx++) {
         const file = files[idx];
         setImportProgress({
@@ -701,23 +782,41 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             created_at: nowIso,
             updated_at: nowIso,
           };
-          await saveStoreSjCheck(rec);
-          created.push(rec);
+          const saveRes = await saveStoreSjCheckOfflineSafe(rec);
+          if (saveRes.mode === 'queued_offline') {
+            queuedCount += 1;
+            queuedIds.push(saveRes.record.id);
+          }
+          created.push(saveRes.record);
         }
       }
 
       if (created.length > 0) {
         setRecords((prev) => [...created, ...prev]);
+        if (queuedIds.length > 0) {
+          setPendingOutboxIds((prev) => {
+            const next = new Set(prev);
+            queuedIds.forEach((id) => next.add(id));
+            return next;
+          });
+        }
         activeRecordRef.current = created[0];
         setActiveRecord(created[0]);
         setHasUnsavedChanges(false);
         setLastScanFeedback(null);
         setItemFilterMode('all');
         setItemSearchQuery('');
-        onShowToast(
-          `${created.length} dokumen Surat Jalan berhasil diimpor dan bersifat private untuk ${getFullStoreName(myStore) || myStore}.`,
-          'success'
-        );
+        if (queuedCount > 0) {
+          onShowToast(
+            `${created.length} dokumen SJ berhasil diimpor & tersimpan aman offline (${queuedCount} menunggu sinkronisasi saat internet pulih).`,
+            'warning'
+          );
+        } else {
+          onShowToast(
+            `${created.length} dokumen Surat Jalan berhasil diimpor dan bersifat private untuk ${getFullStoreName(myStore) || myStore}.`,
+            'success'
+          );
+        }
       } else {
         onShowToast('Tidak ada data Surat Jalan yang terbaca dari file.', 'warning');
       }
@@ -934,6 +1033,11 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   const handleUploadPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const current = activeRecordRef.current;
     if (!current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      onShowToast('Unggah foto ke Google Drive membutuhkan koneksi internet. Lanjutkan scan dulu, lalu unggah foto saat online.', 'warning');
+      if (photoInputRef.current) photoInputRef.current.value = '';
+      return;
+    }
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
@@ -962,13 +1066,27 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
           photo_urls: [...(latest.photo_urls || []), ...uploadedUrls],
           updated_at: new Date().toISOString(),
         };
-        activeRecordRef.current = updated;
-        setActiveRecord(updated);
-        await saveStoreSjCheck(updated);
-        setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-        clearLocalDraft(updated.id);
+        const saveRes = await saveStoreSjCheckOfflineSafe(updated);
+        activeRecordRef.current = saveRes.record;
+        setActiveRecord(saveRes.record);
+        setRecords((prev) => prev.map((r) => (r.id === saveRes.record.id ? saveRes.record : r)));
+        setLocalDraftMap((prev) => {
+          const next = { ...prev };
+          delete next[saveRes.record.id];
+          return next;
+        });
+        if (saveRes.mode === 'queued_offline') {
+          setPendingOutboxIds((prev) => new Set(prev).add(saveRes.record.id));
+          onShowToast(`${uploadedUrls.length} foto terunggah ke Drive; dokumen menunggu sinkronisasi saat koneksi stabil.`, 'warning');
+        } else {
+          setPendingOutboxIds((prev) => {
+            const next = new Set(prev);
+            next.delete(saveRes.record.id);
+            return next;
+          });
+          onShowToast(`${uploadedUrls.length} foto dokumentasi tersimpan ke Google Drive.`, 'success');
+        }
         setHasUnsavedChanges(false);
-        onShowToast(`${uploadedUrls.length} foto dokumentasi tersimpan ke Google Drive.`, 'success');
       }
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal memproses foto dokumentasi.', 'error');
@@ -989,9 +1107,24 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     activeRecordRef.current = updated;
     setActiveRecord(updated);
     try {
-      await saveStoreSjCheck(updated);
-      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      clearLocalDraft(updated.id);
+      const saveRes = await saveStoreSjCheckOfflineSafe(updated);
+      activeRecordRef.current = saveRes.record;
+      setActiveRecord(saveRes.record);
+      setRecords((prev) => prev.map((r) => (r.id === saveRes.record.id ? saveRes.record : r)));
+      setLocalDraftMap((prev) => {
+        const next = { ...prev };
+        delete next[saveRes.record.id];
+        return next;
+      });
+      if (saveRes.mode === 'queued_offline') {
+        setPendingOutboxIds((prev) => new Set(prev).add(saveRes.record.id));
+      } else {
+        setPendingOutboxIds((prev) => {
+          const next = new Set(prev);
+          next.delete(saveRes.record.id);
+          return next;
+        });
+      }
       setHasUnsavedChanges(false);
     } catch {
       activeRecordRef.current = prevRecord;
@@ -1012,16 +1145,34 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         status: markStatus || current.status,
         updated_at: new Date().toISOString(),
       };
-      await saveStoreSjCheck(updated);
-      activeRecordRef.current = updated;
-      setActiveRecord(updated);
+      const saveRes = await saveStoreSjCheckOfflineSafe(updated);
+      const finalRecord = saveRes.record;
+      activeRecordRef.current = finalRecord;
+      setActiveRecord(finalRecord);
       setRecords((prev) => {
-        const exists = prev.some((r) => r.id === updated.id);
-        return exists ? prev.map((r) => (r.id === updated.id ? updated : r)) : [updated, ...prev];
+        const exists = prev.some((r) => r.id === finalRecord.id);
+        return exists ? prev.map((r) => (r.id === finalRecord.id ? finalRecord : r)) : [finalRecord, ...prev];
       });
-      clearLocalDraft(updated.id);
+      setLocalDraftMap((prev) => {
+        const next = { ...prev };
+        delete next[finalRecord.id];
+        return next;
+      });
       setHasUnsavedChanges(false);
-      onShowToast(`Pengecekan SJ ${updated.no_sj} berhasil disimpan.`, 'success');
+      if (saveRes.mode === 'queued_offline') {
+        setPendingOutboxIds((prev) => new Set(prev).add(finalRecord.id));
+        onShowToast(
+          `SJ ${finalRecord.no_sj} tersimpan aman di perangkat (Mode Offline). Otomatis tersinkronisasi saat internet pulih.`,
+          'warning'
+        );
+      } else {
+        setPendingOutboxIds((prev) => {
+          const next = new Set(prev);
+          next.delete(finalRecord.id);
+          return next;
+        });
+        onShowToast(`Pengecekan SJ ${finalRecord.no_sj} berhasil disimpan.`, 'success');
+      }
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal menyimpan pengecekan SJ.', 'error');
     } finally {
@@ -1041,6 +1192,10 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
 
   const handleSendDirectLiveChat = async (rec: StoreSjCheckRecord) => {
     if (sendingChatId) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      onShowToast('Live Chat membutuhkan koneksi internet. Gunakan "Salin Selisih WA" untuk menyalin laporan secara offline.', 'warning');
+      return;
+    }
     setSendingChatId(rec.id);
     try {
       const msg = buildStoreSjDiscrepancyMessage(rec);
@@ -1073,13 +1228,26 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         shared_chat_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
-      await saveStoreSjCheck(updated);
-      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      if (activeRecordRef.current?.id === updated.id) {
-        activeRecordRef.current = updated;
-        setActiveRecord(updated);
-        clearLocalDraft(updated.id);
+      const saveRes = await saveStoreSjCheckOfflineSafe(updated);
+      setRecords((prev) => prev.map((r) => (r.id === saveRes.record.id ? saveRes.record : r)));
+      if (activeRecordRef.current?.id === saveRes.record.id) {
+        activeRecordRef.current = saveRes.record;
+        setActiveRecord(saveRes.record);
+        setLocalDraftMap((prev) => {
+          const next = { ...prev };
+          delete next[saveRes.record.id];
+          return next;
+        });
         setHasUnsavedChanges(false);
+      }
+      if (saveRes.mode === 'queued_offline') {
+        setPendingOutboxIds((prev) => new Set(prev).add(saveRes.record.id));
+      } else {
+        setPendingOutboxIds((prev) => {
+          const next = new Set(prev);
+          next.delete(saveRes.record.id);
+          return next;
+        });
       }
       onShowToast(`Laporan SJ ${rec.no_sj} terkirim ke Live Chat langsung ${targetDisplay}.`, 'success');
     } finally {
@@ -1088,9 +1256,24 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   };
 
   const handleDelete = async (rec: StoreSjCheckRecord) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setConfirmDeleteId(null);
+      onShowToast('Menghapus dokumen membutuhkan koneksi internet agar tetap sinkron dengan server.', 'warning');
+      return;
+    }
     try {
       await deleteStoreSjCheck(rec.id);
-      clearLocalDraft(rec.id);
+      await clearStoreSjLocalDraft(rec.id);
+      setLocalDraftMap((prev) => {
+        const next = { ...prev };
+        delete next[rec.id];
+        return next;
+      });
+      setPendingOutboxIds((prev) => {
+        const next = new Set(prev);
+        next.delete(rec.id);
+        return next;
+      });
       setRecords((prev) => prev.filter((r) => r.id !== rec.id));
       if (activeRecordRef.current?.id === rec.id) {
         activeRecordRef.current = null;
@@ -1230,6 +1413,47 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         </div>
       </div>
 
+      {/* Offline / Pending Outbox Sync Status Strip */}
+      {(!isOnline || pendingOutboxIds.size > 0) && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+            !isOnline
+              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/80 text-amber-900 dark:text-amber-200'
+              : 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {!isOnline ? (
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            ) : (
+              <CloudUpload className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            )}
+            <span className="leading-snug">
+              {!isOnline ? (
+                <>
+                  <strong>Mode Offline aktif</strong> — Scan, ubah qty, reset, impor CSV/Excel, dan Simpan tetap tersimpan aman di perangkat (IndexedDB). Unggah foto Drive &amp; Live Chat menunggu internet kembali.
+                </>
+              ) : (
+                <>
+                  <strong className="font-mono tabular-nums">{pendingOutboxIds.size}</strong> dokumen Cek SJ tersimpan offline dan menunggu sinkronisasi ke server.
+                </>
+              )}
+            </span>
+          </div>
+          {isOnline && pendingOutboxIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleSyncOfflineQueue(false)}
+              disabled={isSyncingOffline}
+              className="h-8 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+              <span>{isSyncingOffline ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Active Workspace Detail */}
       {activeRecord ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4 space-y-3.5">
@@ -1250,6 +1474,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                 {hasUnsavedChanges && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
                     Belum disimpan
+                  </span>
+                )}
+                {pendingOutboxIds.has(activeRecord.id) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800">
+                    <CloudUpload className="w-3 h-3" />
+                    Antre Sync (Offline)
                   </span>
                 )}
               </div>
@@ -1773,7 +2003,8 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             <div className="space-y-2">
               {scopedRecords.map((rec) => {
                 const hasDiff = rec.total_kurang > 0 || rec.total_lebih > 0;
-                const hasLocalDraft = Boolean(readLocalDraft(rec.id));
+                const isQueuedOffline = pendingOutboxIds.has(rec.id);
+                const hasLocalDraft = Boolean(localDraftMap[rec.id] || getStoreSjLocalDraftSync(rec.id));
                 return (
                   <div
                     key={rec.id}
@@ -1799,6 +2030,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                             ? `Selisih (-${rec.total_kurang} / +${rec.total_lebih})`
                             : 'Sesuai'}
                         </span>
+                        {isQueuedOffline && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800">
+                            <CloudUpload className="w-3 h-3" />
+                            Antre Sync (Offline)
+                          </span>
+                        )}
                         {hasLocalDraft && (
                           <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
                             Draft Lokal

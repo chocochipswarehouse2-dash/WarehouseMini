@@ -26,6 +26,7 @@ import {
   fetchSupabaseWatermark,
   getSystemDocs,
   saveSystemDoc,
+  supabaseFetch,
 } from './supabase';
 import {
   fulfilmentSupabaseFetch,
@@ -393,6 +394,19 @@ async function fetchCollectionRecords<T extends { id: string; created_at?: strin
       }
     } catch {}
 
+    // Short-circuit immediately when offline (0ms, 0 network errors)
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineItems = idbEnvelope?.items || [];
+      listCacheMap.set(key, {
+        items: offlineItems,
+        storageMode: idbEnvelope?.storageMode || 'system_docs',
+        watermark: idbEnvelope?.watermark || '',
+        count: offlineItems.length,
+        fetchedAt: Date.now(),
+      });
+      return offlineItems;
+    }
+
     // 2. Try Supabase B primary table (unless already known missing in this session)
     if (!missingTableSet.has(spec.table)) {
       try {
@@ -528,10 +542,30 @@ async function fetchCollectionRecords<T extends { id: string; created_at?: strin
   }
 }
 
+async function readSystemDocListStrict<T>(docKey: string): Promise<T[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('OFFLINE_NETWORK_UNAVAILABLE');
+  }
+  const rows = await supabaseFetch<Array<{ section_id?: string; content?: string }>>(
+    'wms_system_docs',
+    'GET',
+    null,
+    `select=section_id,content,updated_at&section_id=eq.${encodeURIComponent(docKey)}&limit=1`
+  );
+  if (!Array.isArray(rows)) {
+    throw new Error('OFFLINE_NETWORK_UNAVAILABLE');
+  }
+  return parseJsonArray<T>(rows[0]?.content);
+}
+
 async function upsertCollectionRecord<T extends { id: string; created_at?: string; updated_at?: string }>(
   key: StoreServiceCollectionKey,
   record: T
 ): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('OFFLINE_NETWORK_UNAVAILABLE');
+  }
+
   const spec = COLLECTIONS[key];
   const nowIso = new Date().toISOString();
   const payload: T = {
@@ -561,9 +595,9 @@ async function upsertCollectionRecord<T extends { id: string; created_at?: strin
   }
 
   if (!savedToSupabaseB) {
-    // Hemat egress: cek watermark (~150B) sebelum baca ulang payload penuh jika cache lokal sudah mutakhir
+    // Hemat egress + ANTI-DATA-LOSS: cek watermark (~150B), bila ragu/gagal WAJIB baca strict (throw jika gagal, jangan pernah fallback ke [])
     const cached = listCacheMap.get(key) as CachedListEnvelope<T> | undefined;
-    let existing: T[] = [];
+    let existing: T[];
     const wmDoc = await fetchSupabaseWatermark(
       'wms_system_docs',
       'updated_at',
@@ -581,8 +615,7 @@ async function upsertCollectionRecord<T extends { id: string; created_at?: strin
     ) {
       existing = cached.items;
     } else {
-      const docs = await getSystemDocs(spec.docKey, true).catch(() => []);
-      existing = parseJsonArray<T>(docs?.[0]?.content);
+      existing = await readSystemDocListStrict<T>(spec.docKey);
     }
 
     const filtered = existing.filter((r) => r.id !== payload.id);
@@ -642,6 +675,10 @@ async function deleteCollectionRecord<T extends { id: string }>(
   key: StoreServiceCollectionKey,
   id: string
 ): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('OFFLINE_NETWORK_UNAVAILABLE');
+  }
+
   const spec = COLLECTIONS[key];
   const nowIso = new Date().toISOString();
 
@@ -667,7 +704,7 @@ async function deleteCollectionRecord<T extends { id: string }>(
 
   if (!deletedFromSupabaseB) {
     const cached = listCacheMap.get(key) as CachedListEnvelope<T> | undefined;
-    let existing: T[] = [];
+    let existing: T[];
     const wmDoc = await fetchSupabaseWatermark(
       'wms_system_docs',
       'updated_at',
@@ -685,8 +722,7 @@ async function deleteCollectionRecord<T extends { id: string }>(
     ) {
       existing = cached.items;
     } else {
-      const docs = await getSystemDocs(spec.docKey, true).catch(() => []);
-      existing = parseJsonArray<T>(docs?.[0]?.content);
+      existing = await readSystemDocListStrict<T>(spec.docKey);
     }
 
     const nextList = existing.filter((r) => r.id !== id);
@@ -893,6 +929,375 @@ export async function saveStoreSjCheck(record: StoreSjCheckRecord) {
 
 export async function deleteStoreSjCheck(id: string) {
   return deleteCollectionRecord<StoreSjCheckRecord>('cek_sj', id);
+}
+
+// =============================================================================
+// 2B. STORE SJ CHECK — DURABLE INDEXEDDB DRAFT & OFFLINE SYNC OUTBOX
+// =============================================================================
+
+export const STORE_SJ_OFFLINE_EVENT = 'wms_store_sj_offline_queue_updated';
+const STORE_SJ_DRAFT_LS_PREFIX = 'wms_store_sj_draft_v1_';
+const STORE_SJ_DRAFTS_IDB_KEY = 'wms_idb_store_sj_drafts_v1';
+const STORE_SJ_OUTBOX_IDB_KEY = 'wms_idb_store_sj_outbox_v1';
+const STORE_SJ_OUTBOX_IDS_LS_KEY = 'wms_store_sj_outbox_ids_v1';
+
+export interface StoreSjLocalDraftEnvelope {
+  record: StoreSjCheckRecord;
+  savedAt: string;
+}
+
+let inflightStoreSjOutboxSync: Promise<{ synced: number; failed: number; remaining: number }> | null = null;
+
+function dispatchStoreSjOfflineEvent(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(STORE_SJ_OFFLINE_EVENT));
+  } catch {}
+}
+
+function isLikelyOfflineOrNetworkError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const name = String((err as any)?.name || '');
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  if (name === 'AbortError' || name === 'TypeError') return true;
+  return (
+    msg.includes('offline_network_unavailable') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('timeout') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504')
+  );
+}
+
+function writeOutboxIdsMirror(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const unique = Array.from(new Set(ids.filter(Boolean)));
+    if (unique.length === 0) {
+      window.localStorage.removeItem(STORE_SJ_OUTBOX_IDS_LS_KEY);
+    } else {
+      window.localStorage.setItem(STORE_SJ_OUTBOX_IDS_LS_KEY, JSON.stringify(unique));
+    }
+  } catch {}
+}
+
+export function getPendingStoreSjOfflineIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORE_SJ_OUTBOX_IDS_LS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && id.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getPendingStoreSjOfflineCount(): number {
+  return getPendingStoreSjOfflineIds().length;
+}
+
+export function getStoreSjLocalDraftSync(recordId: string): StoreSjLocalDraftEnvelope | null {
+  if (typeof window === 'undefined' || !recordId) return null;
+  try {
+    const raw = window.localStorage.getItem(`${STORE_SJ_DRAFT_LS_PREFIX}${recordId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoreSjLocalDraftEnvelope;
+    if (parsed && parsed.record && Array.isArray(parsed.record.items) && parsed.savedAt) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function readAllLsDrafts(): Record<string, StoreSjLocalDraftEnvelope> {
+  const result: Record<string, StoreSjLocalDraftEnvelope> = {};
+  if (typeof window === 'undefined') return result;
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith(STORE_SJ_DRAFT_LS_PREFIX)) continue;
+      const id = k.slice(STORE_SJ_DRAFT_LS_PREFIX.length);
+      const env = getStoreSjLocalDraftSync(id);
+      if (env) result[id] = env;
+    }
+  } catch {}
+  return result;
+}
+
+export async function loadAllStoreSjLocalDraftsAsync(): Promise<Record<string, StoreSjLocalDraftEnvelope>> {
+  const merged: Record<string, StoreSjLocalDraftEnvelope> = {};
+  try {
+    const idbRaw = await getLocalDbMeta<Record<string, StoreSjLocalDraftEnvelope>>(STORE_SJ_DRAFTS_IDB_KEY);
+    if (idbRaw && typeof idbRaw === 'object') {
+      for (const [id, env] of Object.entries(idbRaw)) {
+        if (env && env.record && Array.isArray(env.record.items) && env.savedAt) {
+          merged[id] = env;
+        }
+      }
+    }
+  } catch {}
+
+  const lsDrafts = readAllLsDrafts();
+  for (const [id, env] of Object.entries(lsDrafts)) {
+    const existing = merged[id];
+    const existingTs = existing?.savedAt ? new Date(existing.savedAt).getTime() : 0;
+    const lsTs = env?.savedAt ? new Date(env.savedAt).getTime() : 0;
+    if (!existing || lsTs > existingTs) {
+      merged[id] = env;
+    }
+  }
+  return merged;
+}
+
+export async function saveStoreSjLocalDraft(
+  record: StoreSjCheckRecord
+): Promise<{ persistedToIdb: boolean; persistedToLs: boolean }> {
+  if (!record?.id) return { persistedToIdb: false, persistedToLs: false };
+  const envelope: StoreSjLocalDraftEnvelope = {
+    record,
+    savedAt: new Date().toISOString(),
+  };
+
+  let persistedToLs = false;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(`${STORE_SJ_DRAFT_LS_PREFIX}${record.id}`, JSON.stringify(envelope));
+      persistedToLs = true;
+    } catch {
+      // localStorage penuh (QuotaExceededError) — andalkan IndexedDB durable di bawah
+    }
+  }
+
+  let persistedToIdb = false;
+  try {
+    const existing =
+      (await getLocalDbMeta<Record<string, StoreSjLocalDraftEnvelope>>(STORE_SJ_DRAFTS_IDB_KEY)) || {};
+    const nextMap = { ...existing, [record.id]: envelope };
+    await setLocalDbMeta(STORE_SJ_DRAFTS_IDB_KEY, nextMap);
+    persistedToIdb = true;
+  } catch {}
+
+  dispatchStoreSjOfflineEvent();
+  return { persistedToIdb, persistedToLs };
+}
+
+export async function clearStoreSjLocalDraft(recordId: string): Promise<void> {
+  if (!recordId) return;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(`${STORE_SJ_DRAFT_LS_PREFIX}${recordId}`);
+    } catch {}
+  }
+  try {
+    const existing =
+      (await getLocalDbMeta<Record<string, StoreSjLocalDraftEnvelope>>(STORE_SJ_DRAFTS_IDB_KEY)) || {};
+    if (existing && recordId in existing) {
+      const nextMap = { ...existing };
+      delete nextMap[recordId];
+      await setLocalDbMeta(STORE_SJ_DRAFTS_IDB_KEY, nextMap);
+    }
+  } catch {}
+  dispatchStoreSjOfflineEvent();
+}
+
+export async function getPendingStoreSjOfflineMapAsync(): Promise<Map<string, StoreSjCheckRecord>> {
+  const map = new Map<string, StoreSjCheckRecord>();
+  try {
+    const rows = await getLocalDbMeta<StoreSjCheckRecord[]>(STORE_SJ_OUTBOX_IDB_KEY);
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        if (r && r.id) map.set(r.id, r);
+      }
+    }
+  } catch {}
+  writeOutboxIdsMirror(Array.from(map.keys()));
+  return map;
+}
+
+export async function enqueueStoreSjOfflineSync(
+  record: StoreSjCheckRecord
+): Promise<StoreSjCheckRecord> {
+  const nowIso = new Date().toISOString();
+  const payload: StoreSjCheckRecord = {
+    ...record,
+    created_at: record.created_at || nowIso,
+    updated_at: nowIso,
+  };
+
+  // 1. Simpan ke IndexedDB Outbox
+  const existingMap = await getPendingStoreSjOfflineMapAsync();
+  existingMap.set(payload.id, payload);
+  const nextOutbox = sortByCreatedDesc(Array.from(existingMap.values()));
+  await setLocalDbMeta(STORE_SJ_OUTBOX_IDB_KEY, nextOutbox);
+  writeOutboxIdsMirror(nextOutbox.map((r) => r.id));
+
+  // 2. Optimistically merge ke list cache & IndexedDB cache cek_sj (agar tetap tampil setelah refresh offline)
+  const spec = COLLECTIONS.cek_sj;
+  const cachedMem = listCacheMap.get('cek_sj') as CachedListEnvelope<StoreSjCheckRecord> | undefined;
+  let baseList: StoreSjCheckRecord[] = cachedMem?.items || [];
+  let storageMode: 'supabase_b' | 'system_docs' = cachedMem?.storageMode || 'system_docs';
+  let watermark = cachedMem?.watermark || '';
+  if (baseList.length === 0) {
+    try {
+      const rawIdb = await getLocalDbMeta<any>(spec.idbKey);
+      if (rawIdb && Array.isArray(rawIdb.items)) {
+        baseList = rawIdb.items;
+        storageMode = rawIdb.storageMode === 'supabase_b' ? 'supabase_b' : 'system_docs';
+        watermark = String(rawIdb.watermark || '');
+      }
+    } catch {}
+  }
+  const mergedList = sortByCreatedDesc([
+    payload,
+    ...baseList.filter((r) => r.id !== payload.id),
+  ]);
+  listCacheMap.set('cek_sj', {
+    items: mergedList,
+    storageMode,
+    watermark,
+    count: mergedList.length,
+    fetchedAt: Date.now(),
+  });
+  await setLocalDbMeta(spec.idbKey, {
+    items: mergedList,
+    watermark,
+    count: mergedList.length,
+    storageMode,
+  }).catch(() => {});
+
+  // 3. Hapus draft sementara karena sudah resmi masuk antrean outbox
+  await clearStoreSjLocalDraft(payload.id);
+  dispatchStoreSjOfflineEvent();
+  return payload;
+}
+
+export async function removeStoreSjFromOfflineOutbox(recordId: string): Promise<void> {
+  if (!recordId) return;
+  const existingMap = await getPendingStoreSjOfflineMapAsync();
+  if (!existingMap.has(recordId)) return;
+  existingMap.delete(recordId);
+  const nextOutbox = sortByCreatedDesc(Array.from(existingMap.values()));
+  await setLocalDbMeta(STORE_SJ_OUTBOX_IDB_KEY, nextOutbox);
+  writeOutboxIdsMirror(nextOutbox.map((r) => r.id));
+  dispatchStoreSjOfflineEvent();
+}
+
+export async function saveStoreSjCheckOfflineSafe(
+  record: StoreSjCheckRecord
+): Promise<{ record: StoreSjCheckRecord; mode: 'synced' | 'queued_offline'; error?: string }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const queued = await enqueueStoreSjOfflineSync(record);
+    return { record: queued, mode: 'queued_offline' };
+  }
+
+  try {
+    const saved = await saveStoreSjCheck(record);
+    await removeStoreSjFromOfflineOutbox(saved.id);
+    await clearStoreSjLocalDraft(saved.id);
+    return { record: saved, mode: 'synced' };
+  } catch (err: any) {
+    if (isLikelyOfflineOrNetworkError(err)) {
+      const queued = await enqueueStoreSjOfflineSync(record);
+      return {
+        record: queued,
+        mode: 'queued_offline',
+        error: err?.message || 'Koneksi jaringan tidak tersedia',
+      };
+    }
+    throw err;
+  }
+}
+
+export async function syncPendingStoreSjOfflineOutbox(): Promise<{
+  synced: number;
+  failed: number;
+  remaining: number;
+}> {
+  if (inflightStoreSjOutboxSync) {
+    return inflightStoreSjOutboxSync;
+  }
+
+  inflightStoreSjOutboxSync = (async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { synced: 0, failed: 0, remaining: getPendingStoreSjOfflineCount() };
+    }
+
+    const outboxMap = await getPendingStoreSjOfflineMapAsync();
+    if (outboxMap.size === 0) {
+      return { synced: 0, failed: 0, remaining: 0 };
+    }
+
+    let synced = 0;
+    let failed = 0;
+    const records = Array.from(outboxMap.values());
+
+    for (const rec of records) {
+      try {
+        await saveStoreSjCheck(rec);
+        outboxMap.delete(rec.id);
+        await clearStoreSjLocalDraft(rec.id);
+        synced += 1;
+      } catch (err) {
+        failed += 1;
+        console.warn(`[StoreServices] Gagal sync offline SJ ${rec.no_sj}:`, err);
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          break;
+        }
+      }
+    }
+
+    const remainingList = sortByCreatedDesc(Array.from(outboxMap.values()));
+    await setLocalDbMeta(STORE_SJ_OUTBOX_IDB_KEY, remainingList);
+    writeOutboxIdsMirror(remainingList.map((r) => r.id));
+    dispatchStoreSjOfflineEvent();
+
+    return { synced, failed, remaining: remainingList.length };
+  })();
+
+  try {
+    return await inflightStoreSjOutboxSync;
+  } finally {
+    inflightStoreSjOutboxSync = null;
+  }
+}
+
+export async function fetchStoreSjChecksWithOfflineOverlay(forceRefresh = false): Promise<{
+  items: StoreSjCheckRecord[];
+  storageMode: 'supabase_b' | 'system_docs';
+  pendingOutboxIds: Set<string>;
+}> {
+  const [{ items: serverItems, storageMode }, outboxMap] = await Promise.all([
+    fetchStoreSjChecks(forceRefresh),
+    getPendingStoreSjOfflineMapAsync(),
+  ]);
+
+  if (outboxMap.size === 0) {
+    return { items: serverItems, storageMode, pendingOutboxIds: new Set<string>() };
+  }
+
+  const mergedMap = new Map<string, StoreSjCheckRecord>();
+  for (const s of serverItems) {
+    if (s && s.id) mergedMap.set(s.id, s);
+  }
+  for (const [id, queued] of outboxMap.entries()) {
+    const existing = mergedMap.get(id);
+    const serverTs = existing?.updated_at ? new Date(existing.updated_at).getTime() : 0;
+    const queuedTs = queued?.updated_at ? new Date(queued.updated_at).getTime() : 0;
+    if (!existing || queuedTs >= serverTs) {
+      mergedMap.set(id, queued);
+    }
+  }
+
+  return {
+    items: sortByCreatedDesc(Array.from(mergedMap.values())),
+    storageMode,
+    pendingOutboxIds: new Set<string>(outboxMap.keys()),
+  };
 }
 
 export interface ParsedStoreSjImportGroup {

@@ -652,7 +652,7 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
       { label: 'Reset Scan', color: 'slate', icon: 'RotateCcw' },
       { label: 'Simpan', color: 'indigo', icon: 'Save' }
     ],
-    admin_notes: 'ℹ️ Progres scan otomatis tersimpan sementara di draft lokal browser (0 egress) agar tidak hilang saat kembali ke daftar atau refresh sebelum menekan Simpan.',
+    admin_notes: 'ℹ️ Progres scan tersimpan otomatis di IndexedDB & draft lokal (0 egress), termasuk saat offline. Impor CSV/Excel dan tombol Simpan tetap jalan offline via antrean outbox + auto-sync saat online (terhubung ke bar proteksi offline global). Unggah foto Google Drive & Live Chat membutuhkan internet; Salin Selisih WA tetap jalan offline.',
 
     answer_store: 'Tim Store dapat memeriksa barang masuk dari Surat Jalan secara mandiri dan privat di menu Layanan Store ➔ Cek Surat Jalan. Pindai barcode produk menggunakan alat scanner (Enter/Tab) atau Kamera HP. Jika ada barang tidak terdaftar di SJ atau jumlahnya lebih, sistem akan membunyikan alarm peringatan dan menampilkannya di bagian atas agar mudah dicek ulang.',
     action_steps_store: [
@@ -666,9 +666,9 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
       { label: 'Reset Scan', color: 'slate', icon: 'RotateCcw' },
       { label: 'Simpan', color: 'indigo', icon: 'Save' }
     ],
-    store_notes: '💡 Jangan lupa klik tombol "Simpan" setelah selesai mengecek atau mereset scan agar hasil terbaru tersimpan ke server dan dapat dilihat Warehouse saat dilaporkan.',
+    store_notes: '💡 Mode Offline didukung penuh untuk scan, ubah qty, Reset Scan, impor CSV/Excel, dan tombol Simpan (disimpan di IndexedDB dan otomatis disinkronkan saat internet kembali). Khusus unggah foto Google Drive & Live Chat memerlukan internet — gunakan "Salin Selisih WA" jika sedang offline.',
 
-    keywords: ['cek surat jalan store', 'scan tidak masuk', 'barcode sj store', 'barang ekstra', 'di luar sj', 'lebih dari sj', 'over scan', 'reset scan', 'draft lokal', 'kamera hp'],
+    keywords: ['cek surat jalan store', 'scan tidak masuk', 'barcode sj store', 'barang ekstra', 'di luar sj', 'lebih dari sj', 'over scan', 'reset scan', 'draft lokal', 'mode offline', 'indexeddb', 'kamera hp'],
     view_count: 1
   }
 ];

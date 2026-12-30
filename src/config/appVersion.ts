@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.23.1",
-  "versionCode": 42301,
+  "version": "v4.23.2",
+  "versionCode": 42302,
   "buildDate": "30 Desember 2026",
-  "buildHash": "wms-261230-v42301-1317",
-  "releaseTitle": "WMS v4.23.1 — Perbaikan Scan, Panel Anomali Ekstra/Lebih & Reset Scan Cek SJ Store",
+  "buildHash": "wms-261230-v42302-1325",
+  "releaseTitle": "WMS v4.23.2 — Proteksi Offline Mode Penuh (IndexedDB Outbox, Auto-Sync & Anti-Data-Loss) Cek SJ Store",
   "releaseNotes": [
-    "Perbaikan scanner Cek Surat Jalan Store agar anti-freeze pada SJ besar (590+ SKU), mendukung suffix Enter & Tab, kamera HP, auto-save draft lokal, dan banner scan terakhir",
-    "Penambahan Panel Anomali Atas (Di Luar SJ / Ekstra & Lebih dari SJ) lengkap dengan bunyi peringatan buzzer, hapus item ekstra, dan reset cepat qty lebih",
-    "Penambahan tombol Reset Scan dengan konfirmasi aman serta filter status item (Semua/Kurang/Sesuai/Lebih & Ekstra) dan pencarian SKU"
+    "Perbaikan bug fatal kehilangan data wms_system_docs saat jaringan flaky pada storeServicesHubService",
+    "Penambahan IndexedDB Draft & Offline Sync Outbox untuk Cek Surat Jalan Store: scan, ubah qty, reset, impor CSV/Excel, dan Simpan tetap berjalan 100% offline dengan auto-sync saat online",
+    "Integrasi antrean offline Cek SJ Store ke OfflineProtectionBar global, proteksi beforeunload, serta guard jujur untuk fitur berbasis internet (foto Google Drive & Live Chat)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.23.1",
+    "versionCode": 42301,
+    "buildDate": "30 Desember 2026",
+    "buildHash": "wms-261230-v42301-1317",
+    "releaseTitle": "WMS v4.23.1 — Perbaikan Scan, Panel Anomali Ekstra/Lebih & Reset Scan Cek SJ Store",
+    "releaseNotes": [
+      "Perbaikan scanner Cek Surat Jalan Store agar anti-freeze pada SJ besar (590+ SKU), mendukung suffix Enter & Tab, kamera HP, auto-save draft lokal, dan banner scan terakhir",
+      "Penambahan Panel Anomali Atas (Di Luar SJ / Ekstra & Lebih dari SJ) lengkap dengan bunyi peringatan buzzer, hapus item ekstra, dan reset cepat qty lebih",
+      "Penambahan tombol Reset Scan dengan konfirmasi aman serta filter status item (Semua/Kurang/Sesuai/Lebih & Ekstra) dan pencarian SKU"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.23.0",
     "versionCode": 42300,
@@ -105,18 +118,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Menyelaraskan jendela reservasi fetchActivePickingReservationsForSkus dari hardcode 14 hari ke rackConfig.reservationTtlHours (default 24 jam) agar sinkron 100% dengan Dipesan/Tersedia Inventory dan mencegah batch lama (>24 jam) membuat WA Picking salah menandai TIDAK ADA DI RAK",
       "Menambahkan normalisasi lokasi rak, filter status BATAL/SELESAI/KOSONG, serta auto-invalidate cache reservasi saat kunci dilepas"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.19.4",
-    "versionCode": 41904,
-    "buildDate": "28 Desember 2026",
-    "buildHash": "wms-261228-v41904-1248",
-    "releaseTitle": "WMS v4.19.4 — Tampilkan Blok DealPOS Minus di Tabel Inventory",
-    "releaseNotes": [
-      "Perbaikan composeAreaRows & filter DP_ONLY agar blok komparasi DealPOS bernilai minus (mis. MAP -2 / WH -1 / QC -1) tetap tampil di tabel Inventory dan tidak saling meniadakan saat penjumlahan nol",
-      "Penandaan visual angka DP minus di Desktop, Mobile Tabel, & Kartu Inventory"
     ],
     "minSupportedVersion": "v2.0.0"
   }
