@@ -630,6 +630,46 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
 
     keywords: ['label paket store', 'layanan store', 'id paket manual', 'cetak label a6', 'template csv', 'import csv', 'auto fill', 'nama pengirim store', 'no telp pengirim'],
     view_count: 1
+  },
+
+  {
+    id: 'faq-store-cek-sj',
+    category: 'manual_shipment',
+    is_pinned: false,
+    question: 'Bagaimana cara scan, menangani barang lebih/ekstra, dan reset scan di Cek Surat Jalan Store?',
+    answer: 'Buka menu Pesanan Saya ➔ Manual Shipment ➔ tab "Layanan Store" ➔ sub-tab "Cek Surat Jalan". Gunakan scanner USB/Bluetooth (mendukung akhiran Enter maupun Tab) atau tombol "Kamera HP". Barang di luar SJ otomatis masuk kartu "Di Luar SJ / Ekstra", sedangkan barang melebihi Qty SJ masuk kartu "Lebih dari SJ" lengkap dengan bunyi peringatan. Untuk mengulang hitungan dari nol, klik "Reset Scan" lalu "Simpan".',
+    target_audience: 'all',
+
+    answer_admin: 'Admin dan tim Warehouse dapat memfilter atau mengimpor Surat Jalan untuk cabang tertentu di sub-tab "Cek Surat Jalan" pada Layanan Store. Setiap dokumen bersifat privat per Store. Input scan terisolasi agar tetap ringan pada SJ berisi ratusan SKU, mendukung suffix Enter & Tab serta Kamera HP, dan otomatis menampilkan Panel Anomali Atas (Di Luar SJ / Ekstra & Lebih dari SJ). Perubahan tersimpan sebagai draft lokal di browser hingga tombol "Simpan" ditekan.',
+    action_steps_admin: [
+      { step: 1, title: 'Buka Layanan Store ➔ Cek Surat Jalan', desc: 'Masuk ke Pesanan Saya ➔ Manual Shipment ➔ tab "Layanan Store" ➔ pilih "Cek Surat Jalan", lalu pilih dokumen atau klik "Import SJ (CSV / Excel)".' },
+      { step: 2, title: 'Scan dengan USB Scanner atau Kamera HP', desc: 'Arahkan kursor ke kolom scan dan pindai barcode (otomatis terbaca dengan akhiran Enter atau Tab). Di HP/tablet, klik "Kamera HP". Tiap scan otomatis +1 fisik.' },
+      { step: 3, title: 'Pantau Panel Anomali Atas', desc: 'SKU di luar SJ otomatis tercatat di kartu "Di Luar SJ / Ekstra" (bisa dikurangi ke 0 atau klik "Hapus"). SKU melebihi Qty SJ tercatat di kartu "Lebih dari SJ" dengan tombol cepat "= Qty SJ".' },
+      { step: 4, title: 'Reset Scan atau Simpan Hasil', desc: 'Untuk mengulang dari awal, klik "Reset Scan" ➔ "Ya, Reset ke 0". Setelah selesai memeriksa, klik "Simpan" agar hasil tersimpan ke server dan hapus draft lokal.' }
+    ],
+    button_badges_admin: [
+      { label: 'Kamera HP', color: 'indigo', icon: 'Camera' },
+      { label: 'Reset Scan', color: 'slate', icon: 'RotateCcw' },
+      { label: 'Simpan', color: 'indigo', icon: 'Save' }
+    ],
+    admin_notes: 'ℹ️ Progres scan otomatis tersimpan sementara di draft lokal browser (0 egress) agar tidak hilang saat kembali ke daftar atau refresh sebelum menekan Simpan.',
+
+    answer_store: 'Tim Store dapat memeriksa barang masuk dari Surat Jalan secara mandiri dan privat di menu Layanan Store ➔ Cek Surat Jalan. Pindai barcode produk menggunakan alat scanner (Enter/Tab) atau Kamera HP. Jika ada barang tidak terdaftar di SJ atau jumlahnya lebih, sistem akan membunyikan alarm peringatan dan menampilkannya di bagian atas agar mudah dicek ulang.',
+    action_steps_store: [
+      { step: 1, title: 'Buka Cek Surat Jalan', desc: 'Masuk ke Pesanan Saya ➔ Manual Shipment ➔ tab "Layanan Store" ➔ pilih "Cek Surat Jalan", lalu klik "Buka Cek" pada nomor SJ Anda.' },
+      { step: 2, title: 'Pindai Barcode Produk', desc: 'Scan dengan barcode scanner (Enter/Tab) atau klik tombol "Kamera HP". Banner "Scan Terakhir" menampilkan produk, size, dan perbandingan SJ vs Fisik.' },
+      { step: 3, title: 'Cek Barang Tidak Ada di SJ / Lebih', desc: 'Item di luar SJ masuk kartu merah "Di Luar SJ / Ekstra" (klik "Hapus" jika salah scan). Item melebihi SJ masuk kartu kuning "Lebih dari SJ" (klik tombol "= X" untuk menyamakan ke Qty SJ).' },
+      { step: 4, title: 'Reset Scan jika Perlu & Klik Simpan', desc: 'Bila ingin mengulang hitungan dari awal, klik "Reset Scan" ➔ "Ya, Reset ke 0". Setelah selesai, klik "Simpan" lalu kirim laporan lewat "Salin Selisih WA" atau "Chat Langsung Warehouse".' }
+    ],
+    button_badges_store: [
+      { label: 'Kamera HP', color: 'indigo', icon: 'Camera' },
+      { label: 'Reset Scan', color: 'slate', icon: 'RotateCcw' },
+      { label: 'Simpan', color: 'indigo', icon: 'Save' }
+    ],
+    store_notes: '💡 Jangan lupa klik tombol "Simpan" setelah selesai mengecek atau mereset scan agar hasil terbaru tersimpan ke server dan dapat dilihat Warehouse saat dilaporkan.',
+
+    keywords: ['cek surat jalan store', 'scan tidak masuk', 'barcode sj store', 'barang ekstra', 'di luar sj', 'lebih dari sj', 'over scan', 'reset scan', 'draft lokal', 'kamera hp'],
+    view_count: 1
   }
 ];
 

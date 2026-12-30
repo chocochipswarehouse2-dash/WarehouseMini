@@ -15,18 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.23.0",
-  "versionCode": 42300,
-  "buildDate": "29 Desember 2026",
-  "buildHash": "wms-261229-v42300-0921",
-  "releaseTitle": "WMS v4.23.0 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v4.23.1",
+  "versionCode": 42301,
+  "buildDate": "30 Desember 2026",
+  "buildHash": "wms-261230-v42301-1317",
+  "releaseTitle": "WMS v4.23.1 — Perbaikan Scan, Panel Anomali Ekstra/Lebih & Reset Scan Cek SJ Store",
   "releaseNotes": [
-    "Perbaikan kalkulasi periode berjalan HR (batasi evaluasi s/d hari ini, proteksi Sedang Bekerja tanpa false-bolos, mode Akrual Berjalan vs Proyeksi Akhir Periode pada gaji, serta perbaikan edge case KPI & guard Publish/BBK)."
+    "Perbaikan scanner Cek Surat Jalan Store agar anti-freeze pada SJ besar (590+ SKU), mendukung suffix Enter & Tab, kamera HP, auto-save draft lokal, dan banner scan terakhir",
+    "Penambahan Panel Anomali Atas (Di Luar SJ / Ekstra & Lebih dari SJ) lengkap dengan bunyi peringatan buzzer, hapus item ekstra, dan reset cepat qty lebih",
+    "Penambahan tombol Reset Scan dengan konfirmasi aman serta filter status item (Semua/Kurang/Sesuai/Lebih & Ekstra) dan pencarian SKU"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.23.0",
+    "versionCode": 42300,
+    "buildDate": "29 Desember 2026",
+    "buildHash": "wms-261229-v42300-0921",
+    "releaseTitle": "WMS v4.23.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Perbaikan kalkulasi periode berjalan HR (batasi evaluasi s/d hari ini, proteksi Sedang Bekerja tanpa false-bolos, mode Akrual Berjalan vs Proyeksi Akhir Periode pada gaji, serta perbaikan edge case KPI & guard Publish/BBK)."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.22.0",
     "versionCode": 42200,
@@ -104,17 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Perbaikan composeAreaRows & filter DP_ONLY agar blok komparasi DealPOS bernilai minus (mis. MAP -2 / WH -1 / QC -1) tetap tampil di tabel Inventory dan tidak saling meniadakan saat penjumlahan nol",
       "Penandaan visual angka DP minus di Desktop, Mobile Tabel, & Kartu Inventory"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.19.3",
-    "versionCode": 41903,
-    "buildDate": "28 Desember 2026",
-    "buildHash": "wms-261228-v41903-1126",
-    "releaseTitle": "WMS v4.19.3 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Perbaikan tampilan header tabel (sticky/freeze) pada modul Internal Request agar tidak bergeser menutupi baris pertama saat dibuka maupun di-scroll."
     ],
     "minSupportedVersion": "v2.0.0"
   }

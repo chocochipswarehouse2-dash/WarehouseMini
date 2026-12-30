@@ -1,10 +1,10 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
   ClipboardCheck,
   Copy,
-  Eye,
   FileSpreadsheet,
   Loader2,
   Lock,
@@ -12,6 +12,7 @@ import {
   Minus,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   ScanLine,
   Search,
@@ -40,12 +41,429 @@ import { uploadImageToGdrive } from '../../../services/gdriveUpload';
 import { lookupProductBySku } from '../../../utils/productLookup';
 import { playErrorBeep, playSuccessBeep } from '../../../services/audio';
 import { getUserPersonName } from '../../../utils/userResolver';
+import { CameraScanner } from '../../CameraScanner';
+import { ResponsiveSelect, ResponsiveSelectOption } from '../../common/ResponsiveSelect';
 import { PhotoLightboxModal } from '../PhotoLightboxModal';
 import {
   ImportProcessingOverlay,
   ImportProcessingState,
   yieldForPaint,
 } from '../../common/ImportProcessingOverlay';
+
+const DRAFT_STORAGE_PREFIX = 'wms_store_sj_draft_v1_';
+
+type ItemFilterMode = 'all' | 'kurang' | 'sesuai' | 'lebih_ekstra';
+
+interface LastScanFeedback {
+  sku: string;
+  nama_produk: string;
+  size: string;
+  qty_sj: number;
+  qty_fisik: number;
+  status: 'match' | 'over' | 'extra';
+  timestamp: string;
+}
+
+interface StoredDraftEnvelope {
+  record: StoreSjCheckRecord;
+  savedAt: string;
+}
+
+function sanitizeStoreSjScanCode(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u0000-\u001F\u007F\u200B-\u200D\uFEFF]/g, '')
+    .replace(/^#OUT\s+/i, '')
+    .trim()
+    .toUpperCase();
+}
+
+function formatDisplaySize(size?: string): string {
+  const clean = String(size || '').trim();
+  if (!clean || clean === '-' || clean.toLowerCase() === 'default') return '-';
+  return clean;
+}
+
+function formatTimeShort(): string {
+  try {
+    return new Date().toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function getDraftStorageKey(recordId: string): string {
+  return `${DRAFT_STORAGE_PREFIX}${recordId}`;
+}
+
+function readLocalDraft(recordId: string): StoredDraftEnvelope | null {
+  if (typeof window === 'undefined' || !recordId) return null;
+  try {
+    const raw = window.localStorage.getItem(getDraftStorageKey(recordId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredDraftEnvelope;
+    if (parsed && parsed.record && Array.isArray(parsed.record.items) && parsed.savedAt) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function writeLocalDraft(record: StoreSjCheckRecord): void {
+  if (typeof window === 'undefined' || !record?.id) return;
+  try {
+    const payload: StoredDraftEnvelope = {
+      record,
+      savedAt: new Date().toISOString(),
+    };
+    window.localStorage.setItem(getDraftStorageKey(record.id), JSON.stringify(payload));
+  } catch {}
+}
+
+function clearLocalDraft(recordId: string): void {
+  if (typeof window === 'undefined' || !recordId) return;
+  try {
+    window.localStorage.removeItem(getDraftStorageKey(recordId));
+  } catch {}
+}
+
+function useIsDesktopMd(): boolean {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.matchMedia('(min-width: 768px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    if (mq.addEventListener) {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
+  return isDesktop;
+}
+
+interface StoreSjScanBarProps {
+  recordId: string;
+  onScan: (rawCode: string) => void;
+}
+
+const StoreSjScanBar = memo<StoreSjScanBarProps>(({ recordId, onScan }) => {
+  const [localInput, setLocalInput] = useState('');
+  const [showCamera, setShowCamera] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const refocusDesktopInput = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+      requestAnimationFrame(() => {
+        inputRef.current?.focus();
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    setLocalInput('');
+    setShowCamera(false);
+    refocusDesktopInput();
+  }, [recordId, refocusDesktopInput]);
+
+  const submitLiveValue = useCallback(
+    (explicitValue?: string) => {
+      const liveVal = explicitValue !== undefined ? explicitValue : (inputRef.current?.value ?? localInput);
+      const cleaned = sanitizeStoreSjScanCode(liveVal);
+      if (!cleaned) return;
+      onScan(cleaned);
+      if (inputRef.current) inputRef.current.value = '';
+      setLocalInput('');
+      refocusDesktopInput();
+    },
+    [localInput, onScan, refocusDesktopInput]
+  );
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitLiveValue();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      const liveVal = inputRef.current?.value ?? localInput;
+      if (sanitizeStoreSjScanCode(liveVal)) {
+        e.preventDefault();
+        submitLiveValue(liveVal);
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <form onSubmit={handleFormSubmit} className="flex items-center gap-1.5">
+        <div className="relative flex-1 min-w-0">
+          <ScanLine className="w-3.5 h-3.5 text-indigo-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={localInput}
+            onChange={(e) => setLocalInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Scan barcode atau ketik SKU lalu Enter/Tab (+1 fisik)"
+            autoComplete="off"
+            spellCheck={false}
+            className="w-full h-10 pl-8 pr-3 text-xs font-mono font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => submitLiveValue()}
+          className="h-10 px-3 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 dark:bg-slate-100 dark:hover:bg-white text-white dark:text-slate-900 cursor-pointer whitespace-nowrap shrink-0"
+        >
+          +1 Scan
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowCamera((prev) => !prev)}
+          className={`h-10 px-2.5 sm:px-3 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+            showCamera
+              ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
+              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+          }`}
+          title={showCamera ? 'Tutup kamera scanner' : 'Buka kamera HP untuk scan barcode'}
+        >
+          <Camera className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden sm:inline">{showCamera ? 'Tutup Kamera' : 'Kamera HP'}</span>
+        </button>
+      </form>
+
+      {showCamera && (
+        <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/80 bg-slate-950/95 p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-white px-1">
+            <span className="text-[11px] font-semibold">
+              Arahkan kamera ke barcode produk (tiap terbaca otomatis +1 fisik)
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowCamera(false)}
+              className="h-7 px-2.5 rounded-md text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
+          <div className="rounded-lg overflow-hidden bg-black max-h-[280px] flex items-center justify-center">
+            <CameraScanner
+              id="store-sj-check-camera-scanner"
+              autoStart={true}
+              onScan={onScan}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+StoreSjScanBar.displayName = 'StoreSjScanBar';
+
+interface StoreSjRowProps {
+  item: StoreSjCheckItem;
+  isHighlighted: boolean;
+  onUpdateQty: (sku: string, nextQty: number) => void;
+  onRemoveExtra: (sku: string) => void;
+}
+
+const StoreSjDesktopRow = memo<StoreSjRowProps>(({
+  item,
+  isHighlighted,
+  onUpdateQty,
+  onRemoveExtra,
+}) => {
+  const qtySj = Number(item.qty_sj) || 0;
+  const qtyFisik = Number(item.qty_fisik) || 0;
+  const diff = qtyFisik - qtySj;
+  const displaySize = formatDisplaySize(item.size);
+  const diffClass =
+    diff === 0
+      ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+      : diff < 0
+      ? 'text-rose-700 dark:text-rose-400 font-extrabold'
+      : 'text-amber-700 dark:text-amber-400 font-extrabold';
+
+  return (
+    <tr
+      className={
+        isHighlighted
+          ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
+          : item.is_extra
+          ? 'bg-rose-50/35 dark:bg-rose-950/20 hover:bg-rose-50/60 dark:hover:bg-rose-950/35'
+          : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+      }
+    >
+      <td className="py-2 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+        <span>{item.sku}</span>
+        {item.is_extra && (
+          <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-sans font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+            Ekstra
+          </span>
+        )}
+      </td>
+      <td className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-100">
+        {item.nama_produk}
+      </td>
+      <td className="py-2 pr-3 text-center text-slate-600 dark:text-slate-300">
+        {displaySize}
+      </td>
+      <td className="py-2 pr-3 text-right font-mono font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+        {qtySj}
+      </td>
+      <td className="py-2 pr-3">
+        <div className="flex items-center justify-center gap-1">
+          <button
+            type="button"
+            onClick={() => onUpdateQty(item.sku, qtyFisik - 1)}
+            className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            aria-label={`Kurangi qty ${item.sku}`}
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <input
+            type="number"
+            min={0}
+            value={qtyFisik}
+            onChange={(e) => onUpdateQty(item.sku, Number(e.target.value))}
+            className="w-14 h-7 text-center font-mono font-bold text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+          />
+          <button
+            type="button"
+            onClick={() => onUpdateQty(item.sku, qtyFisik + 1)}
+            className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            aria-label={`Tambah qty ${item.sku}`}
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+      </td>
+      <td className={`py-2 text-right font-mono tabular-nums whitespace-nowrap ${diffClass}`}>
+        <div className="inline-flex items-center justify-end gap-1.5">
+          <span>{diff === 0 ? 'Sesuai' : diff > 0 ? `+${diff}` : String(diff)}</span>
+          {item.is_extra && (
+            <button
+              type="button"
+              onClick={() => onRemoveExtra(item.sku)}
+              className="w-6 h-6 rounded border border-rose-200 dark:border-rose-800 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/60 inline-flex items-center justify-center cursor-pointer"
+              title="Hapus item ekstra dari daftar"
+              aria-label={`Hapus item ekstra ${item.sku}`}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+});
+StoreSjDesktopRow.displayName = 'StoreSjDesktopRow';
+
+const StoreSjMobileCard = memo<StoreSjRowProps>(({
+  item,
+  isHighlighted,
+  onUpdateQty,
+  onRemoveExtra,
+}) => {
+  const qtySj = Number(item.qty_sj) || 0;
+  const qtyFisik = Number(item.qty_fisik) || 0;
+  const diff = qtyFisik - qtySj;
+  const displaySize = formatDisplaySize(item.size);
+  const diffClass =
+    diff === 0
+      ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+      : diff < 0
+      ? 'text-rose-700 dark:text-rose-400 font-extrabold'
+      : 'text-amber-700 dark:text-amber-400 font-extrabold';
+
+  return (
+    <div
+      className={`p-3 space-y-2 ${
+        isHighlighted
+          ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
+          : item.is_extra
+          ? 'bg-rose-50/35 dark:bg-rose-950/20'
+          : 'bg-white dark:bg-slate-900'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
+            {item.nama_produk}
+            {displaySize !== '-' ? (
+              <span className="ml-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                [{displaySize}]
+              </span>
+            ) : null}
+          </div>
+          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+            <span>{item.sku}</span>
+            {item.is_extra && (
+              <span className="font-sans font-bold text-rose-700 dark:text-rose-400">· Ekstra (Di Luar SJ)</span>
+            )}
+          </div>
+        </div>
+        <span className={`shrink-0 font-mono text-xs tabular-nums ${diffClass}`}>
+          {diff === 0 ? 'Sesuai' : diff > 0 ? `+${diff}` : String(diff)}
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            Qty SJ: <strong className="font-mono text-slate-800 dark:text-slate-100">{qtySj}</strong>
+          </span>
+          {item.is_extra && (
+            <button
+              type="button"
+              onClick={() => onRemoveExtra(item.sku)}
+              className="h-7 px-2 rounded-md border border-rose-200 dark:border-rose-800 text-[10px] font-semibold text-rose-600 dark:text-rose-300 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Hapus</span>
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onUpdateQty(item.sku, qtyFisik - 1)}
+            className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95 cursor-pointer"
+            aria-label="Kurangi qty fisik"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <input
+            type="number"
+            min={0}
+            value={qtyFisik}
+            onChange={(e) => onUpdateQty(item.sku, Number(e.target.value))}
+            className="w-14 h-9 text-center font-mono font-bold text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
+          />
+          <button
+            type="button"
+            onClick={() => onUpdateQty(item.sku, qtyFisik + 1)}
+            className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95 cursor-pointer"
+            aria-label="Tambah qty fisik"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
+StoreSjMobileCard.displayName = 'StoreSjMobileCard';
 
 interface StoreSjCheckSectionProps {
   session: UserSession | null;
@@ -69,6 +487,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   onShowToast,
 }) => {
   const isWarehouseSide = !isStoreUser || userIsAdmin;
+  const isDesktop = useIsDesktopMd();
   const [records, setRecords] = useState<StoreSjCheckRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -77,18 +496,29 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   const [sendingChatId, setSendingChatId] = useState<string | null>(null);
 
   const [activeRecord, setActiveRecord] = useState<StoreSjCheckRecord | null>(null);
-  const [scanInput, setScanInput] = useState('');
+  const activeRecordRef = useRef<StoreSjCheckRecord | null>(null);
+  activeRecordRef.current = activeRecord;
+
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [lastScanFeedback, setLastScanFeedback] = useState<LastScanFeedback | null>(null);
+  const [itemFilterMode, setItemFilterMode] = useState<ItemFilterMode>('all');
+  const [itemSearchQuery, setItemSearchQuery] = useState('');
+  const deferredItemSearch = useDeferredValue(itemSearchQuery);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
   const [searchList, setSearchList] = useState('');
   const deferredSearchList = useDeferredValue(searchList);
   const [storeFilter, setStoreFilter] = useState('ALL');
   const [selectedImportStore, setSelectedImportStore] = useState<string>(
-    userAssignedStore || getFullStoreName(session?.store_name || session?.store_code || '') || DEFAULT_OUTLETS[0]?.nama || ''
+    () => userAssignedStore || getFullStoreName(session?.store_name || session?.store_code || '') || DEFAULT_OUTLETS[0]?.nama || ''
   );
   const [lightboxPhotos, setLightboxPhotos] = useState<{ urls: string[]; index: number } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const catalogRef = useRef<ProductItem[]>(productCatalog);
+  catalogRef.current = productCatalog;
 
   const loadData = useCallback(async (force = false) => {
     setLoading(true);
@@ -113,10 +543,16 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   useEffect(() => {
     if (focusedQuery && focusedQuery.trim()) {
       setActiveRecord(null);
+      activeRecordRef.current = null;
       setStoreFilter('ALL');
       setSearchList(focusedQuery.trim());
     }
   }, [focusedQuery, focusToken]);
+
+  const outletSelectOptions = useMemo<ResponsiveSelectOption[]>(
+    () => DEFAULT_OUTLETS.map((o) => ({ value: o.nama, label: o.nama })),
+    []
+  );
 
   // STRICT PRIVATE ISOLATION: Store A tidak pernah bisa melihat file pengecekan Store B
   const scopedRecords = useMemo(() => {
@@ -143,6 +579,62 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     });
     return Array.from(set).sort();
   }, [records]);
+
+  const storeFilterOptions = useMemo<ResponsiveSelectOption[]>(
+    () => [
+      { value: 'ALL', label: 'Semua Store' },
+      ...availableStores.map((st) => ({ value: st, label: st })),
+    ],
+    [availableStores]
+  );
+
+  const commitActiveRecord = useCallback((nextRecord: StoreSjCheckRecord, markUnsaved = true) => {
+    activeRecordRef.current = nextRecord;
+    setActiveRecord(nextRecord);
+    if (markUnsaved) {
+      setHasUnsavedChanges(true);
+      writeLocalDraft(nextRecord);
+    }
+  }, []);
+
+  const handleOpenRecord = useCallback(
+    (rec: StoreSjCheckRecord) => {
+      const localDraft = readLocalDraft(rec.id);
+      const serverTs = rec.updated_at ? new Date(rec.updated_at).getTime() : 0;
+      const draftTs = localDraft?.savedAt ? new Date(localDraft.savedAt).getTime() : 0;
+
+      if (localDraft && draftTs > serverTs) {
+        activeRecordRef.current = localDraft.record;
+        setActiveRecord(localDraft.record);
+        setHasUnsavedChanges(true);
+        onShowToast(
+          `Draft scan lokal SJ ${rec.no_sj} dipulihkan. Jangan lupa klik Simpan ke server.`,
+          'info'
+        );
+      } else {
+        activeRecordRef.current = rec;
+        setActiveRecord(rec);
+        setHasUnsavedChanges(false);
+      }
+
+      setLastScanFeedback(null);
+      setItemFilterMode('all');
+      setItemSearchQuery('');
+      setConfirmResetOpen(false);
+    },
+    [onShowToast]
+  );
+
+  const handleBackToList = useCallback(() => {
+    const current = activeRecordRef.current;
+    if (current) {
+      setRecords((prev) => prev.map((r) => (r.id === current.id ? current : r)));
+    }
+    activeRecordRef.current = null;
+    setActiveRecord(null);
+    setLastScanFeedback(null);
+    setConfirmResetOpen(false);
+  }, []);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -216,7 +708,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
 
       if (created.length > 0) {
         setRecords((prev) => [...created, ...prev]);
+        activeRecordRef.current = created[0];
         setActiveRecord(created[0]);
+        setHasUnsavedChanges(false);
+        setLastScanFeedback(null);
+        setItemFilterMode('all');
+        setItemSearchQuery('');
         onShowToast(
           `${created.length} dokumen Surat Jalan berhasil diimpor dan bersifat private untuk ${getFullStoreName(myStore) || myStore}.`,
           'success'
@@ -233,62 +730,210 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     }
   };
 
-  const handleScanSku = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeRecord) return;
-    const raw = scanInput.trim().toUpperCase();
-    if (!raw) return;
+  const handleScanSkuCode = useCallback(
+    (rawCode: string) => {
+      const current = activeRecordRef.current;
+      if (!current) return;
+      const cleanSku = sanitizeStoreSjScanCode(rawCode);
+      if (!cleanSku) return;
 
-    const existingIdx = activeRecord.items.findIndex((it) => it.sku.toUpperCase() === raw);
-    let nextItems: StoreSjCheckItem[];
-    if (existingIdx >= 0) {
-      nextItems = activeRecord.items.map((it, idx) =>
-        idx === existingIdx ? { ...it, qty_fisik: (Number(it.qty_fisik) || 0) + 1 } : it
+      const existingIdx = current.items.findIndex(
+        (it) => it.sku.trim().toUpperCase() === cleanSku
       );
-      playSuccessBeep();
-    } else {
-      const cat = lookupProductBySku(raw, productCatalog);
-      nextItems = [
-        {
-          sku: raw,
-          nama_produk: String((cat?.found && cat.nama_produk) || raw),
-          size: String((cat?.found && cat.size) || '').trim() || undefined,
+      const nowTime = formatTimeShort();
+      let nextItems: StoreSjCheckItem[];
+      let feedback: LastScanFeedback;
+
+      if (existingIdx >= 0) {
+        const target = current.items[existingIdx];
+        const nextQty = (Number(target.qty_fisik) || 0) + 1;
+        const qtySj = Number(target.qty_sj) || 0;
+        const displaySize = formatDisplaySize(target.size);
+
+        nextItems = current.items.map((it, idx) =>
+          idx === existingIdx ? { ...it, qty_fisik: nextQty } : it
+        );
+
+        if (target.is_extra) {
+          playErrorBeep();
+          onShowToast(
+            `SKU ${target.sku} (${target.nama_produk}) tidak ada di SJ — tercatat sebagai Ekstra (Fisik: ${nextQty}).`,
+            'warning'
+          );
+          feedback = {
+            sku: target.sku,
+            nama_produk: target.nama_produk,
+            size: displaySize,
+            qty_sj: 0,
+            qty_fisik: nextQty,
+            status: 'extra',
+            timestamp: nowTime,
+          };
+        } else if (nextQty > qtySj) {
+          const diff = nextQty - qtySj;
+          playErrorBeep();
+          onShowToast(
+            `SKU ${target.sku} (${target.nama_produk}) melebihi Qty SJ (SJ: ${qtySj}, Fisik: ${nextQty}, Lebih +${diff}).`,
+            'warning'
+          );
+          feedback = {
+            sku: target.sku,
+            nama_produk: target.nama_produk,
+            size: displaySize,
+            qty_sj: qtySj,
+            qty_fisik: nextQty,
+            status: 'over',
+            timestamp: nowTime,
+          };
+        } else {
+          playSuccessBeep();
+          feedback = {
+            sku: target.sku,
+            nama_produk: target.nama_produk,
+            size: displaySize,
+            qty_sj: qtySj,
+            qty_fisik: nextQty,
+            status: 'match',
+            timestamp: nowTime,
+          };
+        }
+      } else {
+        const cat = lookupProductBySku(cleanSku, catalogRef.current);
+        const resolvedName = String((cat?.found && cat.nama_produk) || cleanSku);
+        const rawSize = String((cat?.found && cat.size) || '').trim();
+        const displaySize = formatDisplaySize(rawSize);
+
+        nextItems = [
+          {
+            sku: cleanSku,
+            nama_produk: resolvedName,
+            size: displaySize !== '-' ? displaySize : undefined,
+            qty_sj: 0,
+            qty_fisik: 1,
+            is_extra: true,
+          },
+          ...current.items,
+        ];
+        playErrorBeep();
+        onShowToast(
+          `SKU ${cleanSku} (${resolvedName}) tidak ada di SJ — dicatat sebagai item Ekstra (+1).`,
+          'warning'
+        );
+        feedback = {
+          sku: cleanSku,
+          nama_produk: resolvedName,
+          size: displaySize,
           qty_sj: 0,
           qty_fisik: 1,
-          is_extra: true,
-        },
-        ...activeRecord.items,
-      ];
-      playErrorBeep();
-      onShowToast(`SKU ${raw} tidak ada di SJ, dicatat sebagai item Ekstra (+1).`, 'warning');
-    }
+          status: 'extra',
+          timestamp: nowTime,
+        };
+      }
 
-    const totals = computeStoreSjTotals(nextItems);
-    setActiveRecord({ ...activeRecord, items: nextItems, ...totals });
-    setScanInput('');
-  };
+      const totals = computeStoreSjTotals(nextItems);
+      const nextRecord: StoreSjCheckRecord = {
+        ...current,
+        items: nextItems,
+        ...totals,
+      };
+      commitActiveRecord(nextRecord, true);
+      setLastScanFeedback(feedback);
+    },
+    [onShowToast, commitActiveRecord]
+  );
 
-  const handleUpdateQtyFisik = (sku: string, nextQty: number) => {
-    if (!activeRecord) return;
-    const clean = Math.max(0, Math.round(nextQty) || 0);
-    const nextItems = activeRecord.items.map((it) =>
-      it.sku === sku ? { ...it, qty_fisik: clean } : it
-    );
-    const totals = computeStoreSjTotals(nextItems);
-    setActiveRecord({ ...activeRecord, items: nextItems, ...totals });
-  };
+  const handleUpdateQtyFisik = useCallback(
+    (sku: string, nextQty: number) => {
+      const current = activeRecordRef.current;
+      if (!current) return;
+      const target = current.items.find((it) => it.sku === sku);
+      if (!target) return;
 
-  const handleSetAllMatch = () => {
-    if (!activeRecord) return;
-    const nextItems = activeRecord.items.map((it) =>
+      const clean = Math.max(0, Math.round(nextQty) || 0);
+      const prevQty = Number(target.qty_fisik) || 0;
+      const qtySj = Number(target.qty_sj) || 0;
+
+      let nextItems: StoreSjCheckItem[];
+      if (target.is_extra && clean <= 0) {
+        nextItems = current.items.filter((it) => it.sku !== sku);
+        onShowToast(`Item ekstra ${sku} dihapus dari daftar.`, 'info');
+      } else {
+        nextItems = current.items.map((it) =>
+          it.sku === sku ? { ...it, qty_fisik: clean } : it
+        );
+        if (clean > prevQty) {
+          if (target.is_extra) {
+            playErrorBeep();
+            onShowToast(
+              `SKU ${target.sku} tidak ada di SJ — tercatat sebagai Ekstra (Fisik: ${clean}).`,
+              'warning'
+            );
+          } else if (clean > qtySj) {
+            playErrorBeep();
+            onShowToast(
+              `SKU ${target.sku} melebihi Qty SJ (SJ: ${qtySj}, Fisik: ${clean}, Lebih +${clean - qtySj}).`,
+              'warning'
+            );
+          }
+        }
+      }
+
+      const totals = computeStoreSjTotals(nextItems);
+      commitActiveRecord({ ...current, items: nextItems, ...totals }, true);
+    },
+    [onShowToast, commitActiveRecord]
+  );
+
+  const handleRemoveExtraItem = useCallback(
+    (sku: string) => {
+      const current = activeRecordRef.current;
+      if (!current) return;
+      const nextItems = current.items.filter((it) => it.sku !== sku);
+      const totals = computeStoreSjTotals(nextItems);
+      commitActiveRecord({ ...current, items: nextItems, ...totals }, true);
+      onShowToast(`Item ekstra ${sku} dihapus.`, 'info');
+    },
+    [onShowToast, commitActiveRecord]
+  );
+
+  const handleSetAllMatch = useCallback(() => {
+    const current = activeRecordRef.current;
+    if (!current) return;
+    const nextItems = current.items.map((it) =>
       it.is_extra ? it : { ...it, qty_fisik: it.qty_sj }
     );
     const totals = computeStoreSjTotals(nextItems);
-    setActiveRecord({ ...activeRecord, items: nextItems, ...totals });
-  };
+    commitActiveRecord({ ...current, items: nextItems, ...totals }, true);
+  }, [commitActiveRecord]);
+
+  const handleResetAllScans = useCallback(() => {
+    const current = activeRecordRef.current;
+    if (!current) return;
+    const nextItems = current.items
+      .filter((it) => !it.is_extra)
+      .map((it) => ({ ...it, qty_fisik: 0 }));
+    const totals = computeStoreSjTotals(nextItems);
+    commitActiveRecord({ ...current, items: nextItems, ...totals }, true);
+    setLastScanFeedback(null);
+    setConfirmResetOpen(false);
+    onShowToast(
+      `Data scan SJ ${current.no_sj} berhasil direset ke 0. Klik Simpan untuk memperbarui data di server.`,
+      'info'
+    );
+  }, [onShowToast, commitActiveRecord]);
+
+  const handleNotesChange = useCallback(
+    (notes: string) => {
+      const current = activeRecordRef.current;
+      if (!current) return;
+      commitActiveRecord({ ...current, notes }, true);
+    },
+    [commitActiveRecord]
+  );
 
   const handleUploadPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!activeRecord) return;
+    const current = activeRecordRef.current;
+    if (!current) return;
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
@@ -299,9 +944,9 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         const f = files[i];
         // Kompresi kualitas sedang (1440px, quality 0.78) agar teks pada foto SJ / hangtag tetap tajam & mudah dibaca
         const compressed = await compressImage(f, 1440, 0.78);
-        const safeNoSj = activeRecord.no_sj.replace(/[^a-zA-Z0-9_-]/g, '_');
+        const safeNoSj = current.no_sj.replace(/[^a-zA-Z0-9_-]/g, '_');
         const ext = compressed.format === 'image/webp' ? 'webp' : 'jpg';
-        const fname = `StoreSJ_${activeRecord.store_code || 'STR'}_${safeNoSj}_${Date.now()}_${i + 1}.${ext}`;
+        const fname = `StoreSJ_${current.store_code || 'STR'}_${safeNoSj}_${Date.now()}_${i + 1}.${ext}`;
         const res = await uploadImageToGdrive(compressed.dataUrl, fname, 'Store_Cek_SJ');
         if (res.success && res.url) {
           uploadedUrls.push(res.url);
@@ -311,14 +956,18 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       }
 
       if (uploadedUrls.length > 0) {
+        const latest = activeRecordRef.current || current;
         const updated: StoreSjCheckRecord = {
-          ...activeRecord,
-          photo_urls: [...(activeRecord.photo_urls || []), ...uploadedUrls],
+          ...latest,
+          photo_urls: [...(latest.photo_urls || []), ...uploadedUrls],
           updated_at: new Date().toISOString(),
         };
+        activeRecordRef.current = updated;
         setActiveRecord(updated);
         await saveStoreSjCheck(updated);
         setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+        clearLocalDraft(updated.id);
+        setHasUnsavedChanges(false);
         onShowToast(`${uploadedUrls.length} foto dokumentasi tersimpan ke Google Drive.`, 'success');
       }
     } catch (err: any) {
@@ -330,40 +979,48 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   };
 
   const handleRemovePhoto = async (urlToRemove: string) => {
-    if (!activeRecord) return;
-    const prevRecord = activeRecord;
+    const prevRecord = activeRecordRef.current;
+    if (!prevRecord) return;
     const updated: StoreSjCheckRecord = {
-      ...activeRecord,
-      photo_urls: (activeRecord.photo_urls || []).filter((u) => u !== urlToRemove),
+      ...prevRecord,
+      photo_urls: (prevRecord.photo_urls || []).filter((u) => u !== urlToRemove),
       updated_at: new Date().toISOString(),
     };
+    activeRecordRef.current = updated;
     setActiveRecord(updated);
     try {
       await saveStoreSjCheck(updated);
       setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      clearLocalDraft(updated.id);
+      setHasUnsavedChanges(false);
     } catch {
+      activeRecordRef.current = prevRecord;
       setActiveRecord(prevRecord);
       onShowToast('Gagal menghapus foto dari dokumen SJ.', 'error');
     }
   };
 
   const handleSaveActiveRecord = async (markStatus?: StoreSjCheckRecord['status']) => {
-    if (!activeRecord) return;
+    const current = activeRecordRef.current;
+    if (!current) return;
     setSaving(true);
     try {
-      const totals = computeStoreSjTotals(activeRecord.items);
+      const totals = computeStoreSjTotals(current.items);
       const updated: StoreSjCheckRecord = {
-        ...activeRecord,
+        ...current,
         ...totals,
-        status: markStatus || activeRecord.status,
+        status: markStatus || current.status,
         updated_at: new Date().toISOString(),
       };
       await saveStoreSjCheck(updated);
+      activeRecordRef.current = updated;
       setActiveRecord(updated);
       setRecords((prev) => {
         const exists = prev.some((r) => r.id === updated.id);
         return exists ? prev.map((r) => (r.id === updated.id ? updated : r)) : [updated, ...prev];
       });
+      clearLocalDraft(updated.id);
+      setHasUnsavedChanges(false);
       onShowToast(`Pengecekan SJ ${updated.no_sj} berhasil disimpan.`, 'success');
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal menyimpan pengecekan SJ.', 'error');
@@ -418,7 +1075,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       };
       await saveStoreSjCheck(updated);
       setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      if (activeRecord?.id === updated.id) setActiveRecord(updated);
+      if (activeRecordRef.current?.id === updated.id) {
+        activeRecordRef.current = updated;
+        setActiveRecord(updated);
+        clearLocalDraft(updated.id);
+        setHasUnsavedChanges(false);
+      }
       onShowToast(`Laporan SJ ${rec.no_sj} terkirim ke Live Chat langsung ${targetDisplay}.`, 'success');
     } finally {
       setSendingChatId(null);
@@ -428,8 +1090,13 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   const handleDelete = async (rec: StoreSjCheckRecord) => {
     try {
       await deleteStoreSjCheck(rec.id);
+      clearLocalDraft(rec.id);
       setRecords((prev) => prev.filter((r) => r.id !== rec.id));
-      if (activeRecord?.id === rec.id) setActiveRecord(null);
+      if (activeRecordRef.current?.id === rec.id) {
+        activeRecordRef.current = null;
+        setActiveRecord(null);
+        setHasUnsavedChanges(false);
+      }
       setConfirmDeleteId(null);
       onShowToast(`Pengecekan SJ ${rec.no_sj} dihapus.`, 'info');
     } catch {
@@ -437,12 +1104,71 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     }
   };
 
+  // Derived anomaly lists & status counts for active record
+  const { extraItems, overScannedItems, itemCounts } = useMemo(() => {
+    const items = activeRecord?.items || [];
+    const extras: StoreSjCheckItem[] = [];
+    const overs: StoreSjCheckItem[] = [];
+    let kurang = 0;
+    let sesuai = 0;
+    let lebihEkstra = 0;
+
+    for (const it of items) {
+      const sj = Number(it.qty_sj) || 0;
+      const fisik = Number(it.qty_fisik) || 0;
+      if (it.is_extra) {
+        extras.push(it);
+        lebihEkstra += 1;
+      } else if (fisik > sj) {
+        overs.push(it);
+        lebihEkstra += 1;
+      } else if (fisik < sj) {
+        kurang += 1;
+      } else {
+        sesuai += 1;
+      }
+    }
+
+    return {
+      extraItems: extras,
+      overScannedItems: overs,
+      itemCounts: {
+        all: items.length,
+        kurang,
+        sesuai,
+        lebih_ekstra: lebihEkstra,
+      },
+    };
+  }, [activeRecord?.items]);
+
+  const filteredActiveItems = useMemo(() => {
+    const items = activeRecord?.items || [];
+    const q = deferredItemSearch.trim().toLowerCase();
+
+    return items.filter((it) => {
+      const sj = Number(it.qty_sj) || 0;
+      const fisik = Number(it.qty_fisik) || 0;
+      if (itemFilterMode === 'kurang' && (it.is_extra || fisik >= sj)) return false;
+      if (itemFilterMode === 'sesuai' && (it.is_extra || fisik !== sj)) return false;
+      if (itemFilterMode === 'lebih_ekstra' && !it.is_extra && fisik <= sj) return false;
+
+      if (q) {
+        const skuMatch = it.sku.toLowerCase().includes(q);
+        const nameMatch = it.nama_produk.toLowerCase().includes(q);
+        if (!skuMatch && !nameMatch) return false;
+      }
+      return true;
+    });
+  }, [activeRecord?.items, itemFilterMode, deferredItemSearch]);
+
+  const lastScannedSku = lastScanFeedback?.sku || '';
+
   return (
     <div className="space-y-3">
       {/* Header Toolbar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0">
-          <div className="min-w-[220px] flex-1">
+          <div className="min-w-[200px] flex-1">
             <div className="flex items-center gap-2">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
                 Pengecekan Surat Jalan Store
@@ -457,29 +1183,30 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             {isWarehouseSide && (
-              <select
-                value={selectedImportStore}
-                onChange={(e) => setSelectedImportStore(e.target.value)}
-                className="h-9 px-2.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-                title="Store pemilik file SJ yang diimpor"
-              >
-                {DEFAULT_OUTLETS.map((o) => (
-                  <option key={o.nama} value={o.nama}>
-                    {o.nama}
-                  </option>
-                ))}
-              </select>
+              <div className="w-[155px] sm:w-[195px] min-w-0">
+                <ResponsiveSelect
+                  options={outletSelectOptions}
+                  value={selectedImportStore}
+                  onChange={setSelectedImportStore}
+                  ariaLabel="Store pemilik file SJ yang diimpor"
+                  title="Pilih Store Pemilik SJ"
+                  size="sm"
+                  desktopWidth={260}
+                  desktopAlign="right"
+                />
+              </div>
             )}
             <button
               type="button"
               onClick={() => void loadData(true)}
               disabled={loading}
-              className="h-9 px-3 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="h-9 px-2.5 sm:px-3 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              title="Segarkan daftar SJ"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Segarkan</span>
+              <span className="hidden sm:inline">Segarkan</span>
             </button>
             <input
               ref={fileInputRef}
@@ -493,10 +1220,11 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={saving}
-              className="h-9 px-3.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+              className="h-9 px-3 sm:px-3.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs shrink-0"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              <span>{saving ? 'Mengimpor...' : 'Import SJ (CSV / Excel)'}</span>
+              <span className="hidden sm:inline">{saving ? 'Mengimpor...' : 'Import SJ (CSV / Excel)'}</span>
+              <span className="sm:hidden">{saving ? 'Proses...' : 'Import SJ'}</span>
             </button>
           </div>
         </div>
@@ -510,7 +1238,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setActiveRecord(null)}
+                  onClick={handleBackToList}
                   className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                 >
                   ← Kembali ke Daftar
@@ -519,6 +1247,11 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                 <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white">
                   {activeRecord.no_sj}
                 </span>
+                {hasUnsavedChanges && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+                    Belum disimpan
+                  </span>
+                )}
               </div>
               <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 tabular-nums">
                 <span className="font-semibold text-slate-700 dark:text-slate-200">{activeRecord.store_name}</span>
@@ -530,15 +1263,25 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                onClick={() => setConfirmResetOpen(true)}
+                disabled={saving}
+                className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title="Reset seluruh Qty Fisik ke 0 dan hapus semua item Ekstra"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Scan</span>
+              </button>
+              <button
+                type="button"
                 onClick={handleSetAllMatch}
-                className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 cursor-pointer whitespace-nowrap"
               >
                 Sesuaikan Semua
               </button>
               <button
                 type="button"
                 onClick={() => void handleCopyWaSelisih(activeRecord)}
-                className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>Salin Selisih WA</span>
@@ -597,35 +1340,219 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             </div>
           </div>
 
-          {/* Scan Bar + Notes */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            <form onSubmit={handleScanSku} className="flex items-center gap-1.5">
-              <div className="relative flex-1">
-                <ScanLine className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={scanInput}
-                  onChange={(e) => setScanInput(e.target.value)}
-                  placeholder="Scan barcode atau ketik SKU lalu Enter (+1 fisik)"
-                  className="w-full h-9 pl-8 pr-3 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-900 dark:text-white"
-                />
-              </div>
-              <button
-                type="submit"
-                className="h-9 px-3 rounded-lg text-xs font-bold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 cursor-pointer whitespace-nowrap"
-              >
-                +1 Scan
-              </button>
-            </form>
-
+          {/* Isolated Scan Bar + Notes */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-start">
+            <StoreSjScanBar recordId={activeRecord.id} onScan={handleScanSkuCode} />
             <input
               type="text"
               value={activeRecord.notes}
-              onChange={(e) => setActiveRecord({ ...activeRecord, notes: e.target.value })}
+              onChange={(e) => handleNotesChange(e.target.value)}
               placeholder="Catatan pengecekan SJ / keterangan selisih..."
-              className="w-full h-9 px-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+              className="w-full h-10 px-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
             />
           </div>
+
+          {/* Last Scan Feedback Strip */}
+          {lastScanFeedback && (
+            <div
+              className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-2 text-xs ${
+                lastScanFeedback.status === 'match'
+                  ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                  : lastScanFeedback.status === 'over'
+                  ? 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                  : 'bg-rose-50/80 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
+                {lastScanFeedback.status === 'match' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 ${
+                      lastScanFeedback.status === 'over'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  />
+                )}
+                <span className="font-bold whitespace-nowrap">
+                  {lastScanFeedback.status === 'match'
+                    ? 'Scan Terakhir:'
+                    : lastScanFeedback.status === 'over'
+                    ? 'Lebih dari SJ:'
+                    : 'Di Luar SJ (Ekstra):'}
+                </span>
+                <span className="font-mono font-bold">{lastScanFeedback.sku}</span>
+                <span className="truncate font-medium">
+                  {lastScanFeedback.nama_produk}
+                  {lastScanFeedback.size !== '-' ? ` [${lastScanFeedback.size}]` : ''}
+                </span>
+                <span className="font-mono text-[11px] font-bold tabular-nums whitespace-nowrap">
+                  {lastScanFeedback.status === 'extra'
+                    ? `(Fisik: ${lastScanFeedback.qty_fisik})`
+                    : `(SJ: ${lastScanFeedback.qty_sj} · Fisik: ${lastScanFeedback.qty_fisik})`}
+                </span>
+                {lastScanFeedback.timestamp && (
+                  <span className="text-[10px] opacity-75 font-mono whitespace-nowrap">
+                    {lastScanFeedback.timestamp}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLastScanFeedback(null)}
+                className="w-6 h-6 rounded hover:bg-black/5 dark:hover:bg-white/10 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                aria-label="Tutup banner scan terakhir"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Panel Anomali Atas: Di Luar SJ (Ekstra) & Lebih dari SJ (Over-Scan) */}
+          {(extraItems.length > 0 || overScannedItems.length > 0) && (
+            <div
+              className={`grid gap-2.5 ${
+                extraItems.length > 0 && overScannedItems.length > 0
+                  ? 'grid-cols-1 lg:grid-cols-2'
+                  : 'grid-cols-1'
+              }`}
+            >
+              {extraItems.length > 0 && (
+                <div className="rounded-xl border border-rose-200 dark:border-rose-800/80 bg-rose-50/60 dark:bg-rose-950/25 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-800 dark:text-rose-200">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                      <span>Di Luar SJ / Ekstra ({extraItems.length} SKU)</span>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {extraItems.map((it) => {
+                      const sz = formatDisplaySize(it.size);
+                      return (
+                        <div
+                          key={it.sku}
+                          className="bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-800/60 rounded-lg px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-slate-900 dark:text-white leading-snug truncate">
+                              {it.nama_produk}
+                              {sz !== '-' ? (
+                                <span className="ml-1 text-[11px] font-semibold text-slate-500">[{sz}]</span>
+                              ) : null}
+                            </div>
+                            <div className="font-mono text-[11px] text-rose-700 dark:text-rose-300">
+                              {it.sku} · Fisik: {it.qty_fisik}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQtyFisik(it.sku, (Number(it.qty_fisik) || 0) - 1)}
+                              className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                              aria-label={`Kurangi ekstra ${it.sku}`}
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="w-7 text-center font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                              {it.qty_fisik}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQtyFisik(it.sku, (Number(it.qty_fisik) || 0) + 1)}
+                              className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                              aria-label={`Tambah ekstra ${it.sku}`}
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExtraItem(it.sku)}
+                              className="h-7 px-2 rounded-md border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ml-1"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Hapus</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {overScannedItems.length > 0 && (
+                <div className="rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/60 dark:bg-amber-950/25 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>Lebih dari SJ ({overScannedItems.length} SKU)</span>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {overScannedItems.map((it) => {
+                      const sj = Number(it.qty_sj) || 0;
+                      const fisik = Number(it.qty_fisik) || 0;
+                      const diff = fisik - sj;
+                      const sz = formatDisplaySize(it.size);
+                      return (
+                        <div
+                          key={it.sku}
+                          className="bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-800/60 rounded-lg px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-slate-900 dark:text-white leading-snug truncate">
+                              {it.nama_produk}
+                              {sz !== '-' ? (
+                                <span className="ml-1 text-[11px] font-semibold text-slate-500">[{sz}]</span>
+                              ) : null}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                {it.sku}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 font-mono text-[10px] font-bold tabular-nums">
+                                SJ: {sj} · Fisik: {fisik} (+{diff})
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQtyFisik(it.sku, fisik - 1)}
+                              className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                              aria-label={`Kurangi qty lebih ${it.sku}`}
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="w-7 text-center font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                              {fisik}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQtyFisik(it.sku, fisik + 1)}
+                              className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                              aria-label={`Tambah qty lebih ${it.sku}`}
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQtyFisik(it.sku, sj)}
+                              className="h-7 px-2 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 font-mono text-[11px] font-bold cursor-pointer ml-1"
+                              title={`Samakan qty fisik ke qty SJ (${sj})`}
+                            >
+                              = {sj}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Photo Documentation (Google Drive, Medium Readable Quality) */}
           <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-2">
@@ -691,144 +1618,110 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             )}
           </div>
 
-          {/* Items: Native Mobile Touch List (< md) + Desktop Table (>= md) */}
-          <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            {activeRecord.items.map((it) => {
-              const diff = (Number(it.qty_fisik) || 0) - (Number(it.qty_sj) || 0);
-              const diffClass =
-                diff === 0
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : diff < 0
-                  ? 'text-rose-700 dark:text-rose-400 font-extrabold'
-                  : 'text-amber-700 dark:text-amber-400 font-extrabold';
-              return (
-                <div key={it.sku} className="p-3 bg-white dark:bg-slate-900 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
-                        {it.nama_produk}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
-                        <span>{it.sku}</span>
-                        <span>· Size {it.size || '-'}</span>
-                        {it.is_extra && (
-                          <span className="font-sans font-bold text-amber-700 dark:text-amber-400">· Ekstra</span>
-                        )}
-                      </div>
-                    </div>
-                    <span className={`shrink-0 font-mono text-xs tabular-nums ${diffClass}`}>
-                      {diff === 0 ? 'Sesuai' : diff > 0 ? `+${diff}` : String(diff)}
+          {/* Filter Status & Pencarian Item */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+              {(
+                [
+                  { id: 'all', label: 'Semua', count: itemCounts.all },
+                  { id: 'kurang', label: 'Kurang', count: itemCounts.kurang },
+                  { id: 'sesuai', label: 'Sesuai', count: itemCounts.sesuai },
+                  { id: 'lebih_ekstra', label: 'Lebih / Ekstra', count: itemCounts.lebih_ekstra },
+                ] as { id: ItemFilterMode; label: string; count: number }[]
+              ).map((pill) => {
+                const isActive = itemFilterMode === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setItemFilterMode(pill.id)}
+                    className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span
+                      className={`font-mono text-[10px] tabular-nums px-1.5 py-0.2 rounded ${
+                        isActive
+                          ? 'bg-white/20 dark:bg-slate-900/15'
+                          : 'bg-slate-100 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300'
+                      }`}
+                    >
+                      {pill.count}
                     </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      Qty SJ: <strong className="font-mono text-slate-800 dark:text-slate-100">{it.qty_sj}</strong>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateQtyFisik(it.sku, (it.qty_fisik || 0) - 1)}
-                        className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95 cursor-pointer"
-                        aria-label="Kurangi qty fisik"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <input
-                        type="number"
-                        min={0}
-                        value={it.qty_fisik}
-                        onChange={(e) => handleUpdateQtyFisik(it.sku, Number(e.target.value))}
-                        className="w-14 h-9 text-center font-mono font-bold text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleUpdateQtyFisik(it.sku, (it.qty_fisik || 0) + 1)}
-                        className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95 cursor-pointer"
-                        aria-label="Tambah qty fisik"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={itemSearchQuery}
+                onChange={(e) => setItemSearchQuery(e.target.value)}
+                placeholder="Cari SKU atau nama produk..."
+                className="w-full h-8 pl-8 pr-7 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-900 dark:text-white"
+              />
+              {itemSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setItemSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  aria-label="Hapus pencarian SKU"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                  <th className="py-2 pr-3">SKU</th>
-                  <th className="py-2 pr-3">Nama Produk</th>
-                  <th className="py-2 pr-3 text-center">Size</th>
-                  <th className="py-2 pr-3 text-right">Qty SJ</th>
-                  <th className="py-2 pr-3 text-center">Qty Fisik</th>
-                  <th className="py-2 text-right">Selisih</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {activeRecord.items.map((it) => {
-                  const diff = (Number(it.qty_fisik) || 0) - (Number(it.qty_sj) || 0);
-                  const diffClass =
-                    diff === 0
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : diff < 0
-                      ? 'text-rose-700 dark:text-rose-400 font-extrabold'
-                      : 'text-amber-700 dark:text-amber-400 font-extrabold';
-                  return (
-                    <tr key={it.sku} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-2 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                        {it.sku}
-                        {it.is_extra && (
-                          <span className="ml-1.5 text-[10px] font-bold text-amber-700 dark:text-amber-400">
-                            Ekstra
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-100">
-                        {it.nama_produk}
-                      </td>
-                      <td className="py-2 pr-3 text-center text-slate-600 dark:text-slate-300">
-                        {it.size || '-'}
-                      </td>
-                      <td className="py-2 pr-3 text-right font-mono font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                        {it.qty_sj}
-                      </td>
-                      <td className="py-2 pr-3">
-                        <div className="flex items-center justify-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateQtyFisik(it.sku, (it.qty_fisik || 0) - 1)}
-                            className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <input
-                            type="number"
-                            min={0}
-                            value={it.qty_fisik}
-                            onChange={(e) => handleUpdateQtyFisik(it.sku, Number(e.target.value))}
-                            className="w-14 h-7 text-center font-mono font-bold text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateQtyFisik(it.sku, (it.qty_fisik || 0) + 1)}
-                            className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </td>
-                      <td className={`py-2 text-right font-mono tabular-nums whitespace-nowrap ${diffClass}`}>
-                        {diff === 0 ? 'Sesuai' : diff > 0 ? `+${diff}` : String(diff)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {/* Items: Exclusive viewport mount (only Mobile cards OR Desktop table in DOM) */}
+          {filteredActiveItems.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
+              Tidak ada produk yang cocok dengan filter atau pencarian saat ini.
+            </div>
+          ) : isDesktop ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                    <th className="py-2 pr-3">SKU</th>
+                    <th className="py-2 pr-3">Nama Produk</th>
+                    <th className="py-2 pr-3 text-center">Size</th>
+                    <th className="py-2 pr-3 text-right">Qty SJ</th>
+                    <th className="py-2 pr-3 text-center">Qty Fisik</th>
+                    <th className="py-2 text-right">Selisih</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {filteredActiveItems.map((it) => (
+                    <StoreSjDesktopRow
+                      key={it.sku}
+                      item={it}
+                      isHighlighted={lastScannedSku === it.sku}
+                      onUpdateQty={handleUpdateQtyFisik}
+                      onRemoveExtra={handleRemoveExtraItem}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              {filteredActiveItems.map((it) => (
+                <StoreSjMobileCard
+                  key={it.sku}
+                  item={it}
+                  isHighlighted={lastScannedSku === it.sku}
+                  onUpdateQty={handleUpdateQtyFisik}
+                  onRemoveExtra={handleRemoveExtraItem}
+                />
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         /* List of Private SJ Check Documents */
@@ -845,18 +1738,19 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
               />
             </div>
             {isWarehouseSide && availableStores.length > 0 && (
-              <select
-                value={storeFilter}
-                onChange={(e) => setStoreFilter(e.target.value)}
-                className="h-9 px-2.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-              >
-                <option value="ALL">Semua Store</option>
-                {availableStores.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
+              <div className="w-full sm:w-[200px]">
+                <ResponsiveSelect
+                  options={storeFilterOptions}
+                  value={storeFilter}
+                  onChange={setStoreFilter}
+                  ariaLabel="Filter berdasarkan Store"
+                  title="Filter Store"
+                  size="sm"
+                  defaultValue="ALL"
+                  desktopWidth={240}
+                  desktopAlign="right"
+                />
+              </div>
             )}
           </div>
 
@@ -879,6 +1773,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             <div className="space-y-2">
               {scopedRecords.map((rec) => {
                 const hasDiff = rec.total_kurang > 0 || rec.total_lebih > 0;
+                const hasLocalDraft = Boolean(readLocalDraft(rec.id));
                 return (
                   <div
                     key={rec.id}
@@ -904,6 +1799,11 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                             ? `Selisih (-${rec.total_kurang} / +${rec.total_lebih})`
                             : 'Sesuai'}
                         </span>
+                        {hasLocalDraft && (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+                            Draft Lokal
+                          </span>
+                        )}
                       </div>
                       <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                         <span className="font-semibold text-slate-700 dark:text-slate-200">{rec.store_name}</span> ·{' '}
@@ -915,7 +1815,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setActiveRecord(rec)}
+                        onClick={() => handleOpenRecord(rec)}
                         className="h-8 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
                         <ClipboardCheck className="w-3.5 h-3.5" />
@@ -977,6 +1877,54 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Reset Scan (Non-Blocking) */}
+      {confirmResetOpen && activeRecord && (
+        <div
+          className="fixed inset-0 z-[110] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setConfirmResetOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 flex items-center justify-center shrink-0">
+                <RotateCcw className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  Reset Data Scan Surat Jalan?
+                </h4>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Reset semua Qty Fisik SJ{' '}
+                  <strong className="font-mono text-slate-900 dark:text-white">{activeRecord.no_sj}</strong>{' '}
+                  ke <strong>0</strong> dan hapus seluruh item Ekstra (di luar SJ)?
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Perubahan baru tersimpan permanen di server setelah Anda klik <strong>Simpan</strong>.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmResetOpen(false)}
+                className="h-9 px-3.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleResetAllScans}
+                className="h-9 px-4 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+              >
+                Ya, Reset ke 0
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
