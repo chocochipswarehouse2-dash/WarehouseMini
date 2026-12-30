@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.23.2",
-  "versionCode": 42302,
+  "version": "v4.23.3",
+  "versionCode": 42303,
   "buildDate": "30 Desember 2026",
-  "buildHash": "wms-261230-v42302-1325",
-  "releaseTitle": "WMS v4.23.2 — Proteksi Offline Mode Penuh (IndexedDB Outbox, Auto-Sync & Anti-Data-Loss) Cek SJ Store",
+  "buildHash": "wms-261230-v42303-1621",
+  "releaseTitle": "WMS v4.23.3 — Filter KPI Interaktif & Fix Chat Langsung Store/Warehouse Cek SJ",
   "releaseNotes": [
-    "Perbaikan bug fatal kehilangan data wms_system_docs saat jaringan flaky pada storeServicesHubService",
-    "Penambahan IndexedDB Draft & Offline Sync Outbox untuk Cek Surat Jalan Store: scan, ubah qty, reset, impor CSV/Excel, dan Simpan tetap berjalan 100% offline dengan auto-sync saat online",
-    "Integrasi antrean offline Cek SJ Store ke OfflineProtectionBar global, proteksi beforeunload, serta guard jujur untuk fitur berbasis internet (foto Google Drive & Live Chat)"
+    "Menjadikan 4 kartu ringkasan KPI Cek Surat Jalan Store (Total Qty SJ, Qty Fisik Dicek, Selisih Kurang, Selisih Lebih/Ekstra) interaktif sebagai filter daftar produk termasuk mode Sudah Dicek",
+    "Perbaikan bug self-DM tombol Chat Langsung saat login @warehouse pada SJ yang diimpor sendiri dan label dinamis Chat Langsung Store / Chat Store",
+    "Perbaikan mapping username store di resolveStoreUsernameHint sesuai data live wms_users (chocolvt, chocolwt, chocoblws, chocobpms, chocopnk, chocoepm, chocopim)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.23.2",
+    "versionCode": 42302,
+    "buildDate": "30 Desember 2026",
+    "buildHash": "wms-261230-v42302-1325",
+    "releaseTitle": "WMS v4.23.2 — Proteksi Offline Mode Penuh (IndexedDB Outbox, Auto-Sync & Anti-Data-Loss) Cek SJ Store",
+    "releaseNotes": [
+      "Perbaikan bug fatal kehilangan data wms_system_docs saat jaringan flaky pada storeServicesHubService",
+      "Penambahan IndexedDB Draft & Offline Sync Outbox untuk Cek Surat Jalan Store: scan, ubah qty, reset, impor CSV/Excel, dan Simpan tetap berjalan 100% offline dengan auto-sync saat online",
+      "Integrasi antrean offline Cek SJ Store ke OfflineProtectionBar global, proteksi beforeunload, serta guard jujur untuk fitur berbasis internet (foto Google Drive & Live Chat)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.23.1",
     "versionCode": 42301,
@@ -95,29 +108,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.19.7 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Perbaikan layout cetak Label Thermal A6 (100x150mm): kunci tinggi 1 halaman & bingkai luar, cegah tabrakan No. Telp Pengirim & kolom tabel produk, serta hilangkan margin kanan kosong"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.19.6",
-    "versionCode": 41906,
-    "buildDate": "28 Desember 2026",
-    "buildHash": "wms-261228-v41906-1341",
-    "releaseTitle": "WMS v4.19.6 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Manual Shipment: pesanan Sold Out semua tetap di Sedang Diproses (batal hanya via konfirmasi eksplisit) + tombol Pulihkan Pesanan Batal untuk Admin"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.19.5",
-    "versionCode": 41905,
-    "buildDate": "28 Desember 2026",
-    "buildHash": "wms-261228-v41905-1329",
-    "releaseTitle": "WMS v4.19.5 — Sinkronkan TTL Reservasi WA Picking (24 Jam) dengan Inventory",
-    "releaseNotes": [
-      "Menyelaraskan jendela reservasi fetchActivePickingReservationsForSkus dari hardcode 14 hari ke rackConfig.reservationTtlHours (default 24 jam) agar sinkron 100% dengan Dipesan/Tersedia Inventory dan mencegah batch lama (>24 jam) membuat WA Picking salah menandai TIDAK ADA DI RAK",
-      "Menambahkan normalisasi lokasi rak, filter status BATAL/SELESAI/KOSONG, serta auto-invalidate cache reservasi saat kunci dilepas"
     ],
     "minSupportedVersion": "v2.0.0"
   }

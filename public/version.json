@@ -1,13 +1,13 @@
 {
-  "version": "v4.23.2",
-  "versionCode": 42302,
+  "version": "v4.23.3",
+  "versionCode": 42303,
   "buildDate": "30 Desember 2026",
-  "buildHash": "wms-261230-v42302-1325",
-  "releaseTitle": "WMS v4.23.2 — Proteksi Offline Mode Penuh (IndexedDB Outbox, Auto-Sync & Anti-Data-Loss) Cek SJ Store",
+  "buildHash": "wms-261230-v42303-1621",
+  "releaseTitle": "WMS v4.23.3 — Filter KPI Interaktif & Fix Chat Langsung Store/Warehouse Cek SJ",
   "releaseNotes": [
-    "Perbaikan bug fatal kehilangan data wms_system_docs saat jaringan flaky pada storeServicesHubService",
-    "Penambahan IndexedDB Draft & Offline Sync Outbox untuk Cek Surat Jalan Store: scan, ubah qty, reset, impor CSV/Excel, dan Simpan tetap berjalan 100% offline dengan auto-sync saat online",
-    "Integrasi antrean offline Cek SJ Store ke OfflineProtectionBar global, proteksi beforeunload, serta guard jujur untuk fitur berbasis internet (foto Google Drive & Live Chat)"
+    "Menjadikan 4 kartu ringkasan KPI Cek Surat Jalan Store (Total Qty SJ, Qty Fisik Dicek, Selisih Kurang, Selisih Lebih/Ekstra) interaktif sebagai filter daftar produk termasuk mode Sudah Dicek",
+    "Perbaikan bug self-DM tombol Chat Langsung saat login @warehouse pada SJ yang diimpor sendiri dan label dinamis Chat Langsung Store / Chat Store",
+    "Perbaikan mapping username store di resolveStoreUsernameHint sesuai data live wms_users (chocolvt, chocolwt, chocoblws, chocobpms, chocopnk, chocoepm, chocopim)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

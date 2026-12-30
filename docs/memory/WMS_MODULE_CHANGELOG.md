@@ -4,6 +4,13 @@
 
 ---
 
+## v4.23.3 — 30 Desember 2026
+- **Kartu Ringkasan KPI Interaktif sebagai Filter & Fix Bug Tombol Chat Langsung Sisi `@warehouse` (`src/components/PesananSaya/StoreServices/StoreSjCheckSection.tsx`, `src/services/storeServicesHubService.ts`, `.agents/skills/wms-pengecekan-sj-pengiriman-guardrails/SKILL.md`)**:
+  - Mengubah 4 kartu ringkasan atas (`Total Qty SJ`, `Qty Fisik Dicek`, `Selisih Kurang`, `Selisih Lebih / Ekstra`) dari `<div>` statis menjadi `<button>` filter interaktif dengan toggle, jumlah SKU, indikator `Filter aktif`, `aria-pressed`, dan auto-scroll halus ke daftar item bila di luar layar.
+  - Menambahkan mode filter **`Sudah Dicek`** (`terscan`: `qty_fisik > 0`) dan menyinkronkannya 1:1 dengan bar filter item di atas tabel/kartu (`Semua`, `Sudah Dicek`, `Kurang`, `Sesuai`, `Lebih / Ekstra`).
+  - Memperbaiki bug **`self-DM`** di tombol **`Chat Langsung Warehouse`** saat login `@warehouse` pada SJ yang diimpor oleh `@warehouse` sendiri (otomatis melewati `created_by_username === 'warehouse'`, menampilkan label **`Chat Langsung Store` / `Chat Store`** untuk `@warehouse`, dan menyertakan `computeStoreSjTotals` saat menandai `dilaporkan`).
+  - Memperbaiki mapping `resolveStoreUsernameHint` sesuai data live `wms_users` (`chocolvt` La Vela, `chocolwt` Living World, `chocoblws` Bazaar Living World, `chocobpms` Bazaar Pakuwon, `chocopnk` Panakkukang, `chocoepm` Emporium Pluit, `chocopim` Puri Indah).
+
 ## v4.23.2 — 30 Desember 2026
 - **Hardening Proteksi Offline Mode Penuh & Fix Data-Loss `wms_system_docs` pada Cek Surat Jalan Store (`src/services/storeServicesHubService.ts`, `src/components/PesananSaya/StoreServices/StoreSjCheckSection.tsx`, `src/components/OfflineProtectionBar.tsx`, `src/data/initialStoreFaq.ts`, `.agents/skills/wms-pengecekan-sj-pengiriman-guardrails/SKILL.md`)**:
   - **Fix Bug Kritis Data-Loss (`storeServicesHubService.ts`)**: `getSystemDocs` di `supabase.ts` menelan error jaringan dan mengembalikan `[]`, sehingga `upsertCollectionRecord`/`deleteCollectionRecord` sebelumnya berisiko menimpa & menghapus seluruh data `wms_store_sj_checks_v1` saat jaringan flaky. Diganti dengan `readSystemDocListStrict` (`supabaseFetch` langsung yang wajib throw saat gagal) + guard `navigator.onLine === false`, serta short-circuit offline 0ms di `fetchCollectionRecords`.

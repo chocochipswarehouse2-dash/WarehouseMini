@@ -60,7 +60,7 @@ import {
   yieldForPaint,
 } from '../../common/ImportProcessingOverlay';
 
-type ItemFilterMode = 'all' | 'kurang' | 'sesuai' | 'lebih_ekstra';
+type ItemFilterMode = 'all' | 'terscan' | 'kurang' | 'sesuai' | 'lebih_ekstra';
 
 interface LastScanFeedback {
   sku: string;
@@ -491,6 +491,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const itemsListAnchorRef = useRef<HTMLDivElement>(null);
   const catalogRef = useRef<ProductItem[]>(productCatalog);
   catalogRef.current = productCatalog;
   const didAutoSyncOnMountRef = useRef(false);
@@ -1196,16 +1197,25 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       onShowToast('Live Chat membutuhkan koneksi internet. Gunakan "Salin Selisih WA" untuk menyalin laporan secara offline.', 'warning');
       return;
     }
+    const me = (session?.username || '').trim().toLowerCase();
+    const isSelfWarehouse = me === 'warehouse';
+    const creatorLower = (rec.created_by_username || '').trim().toLowerCase();
+    const targetUser = isSelfWarehouse
+      ? creatorLower && creatorLower !== 'warehouse' && creatorLower !== me
+        ? creatorLower
+        : resolveStoreUsernameHint(rec.store_name || rec.store_code)
+      : 'warehouse';
+    const targetDisplay = isSelfWarehouse ? rec.store_name : 'Warehouse Pusat';
+
+    if (!targetUser || targetUser === me) {
+      onShowToast(`Akun Live Chat tujuan untuk ${targetDisplay} tidak ditemukan.`, 'error');
+      return;
+    }
+
     setSendingChatId(rec.id);
     try {
       const msg = buildStoreSjDiscrepancyMessage(rec);
       const firstPhoto = (rec.photo_urls || []).find((u) => u && !u.startsWith('data:'));
-
-      const isSelfWarehouse = (session?.username || '').trim().toLowerCase() === 'warehouse';
-      const targetUser = isSelfWarehouse
-        ? rec.created_by_username || resolveStoreUsernameHint(rec.store_code || rec.store_name)
-        : 'warehouse';
-      const targetDisplay = isSelfWarehouse ? rec.store_name : 'Warehouse Pusat';
 
       const res = await sendDirectChatToWarehouse({
         session,
@@ -1222,8 +1232,10 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         return;
       }
 
+      const totals = computeStoreSjTotals(rec.items);
       const updated: StoreSjCheckRecord = {
         ...rec,
+        ...totals,
         status: 'dilaporkan',
         shared_chat_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -1292,6 +1304,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     const items = activeRecord?.items || [];
     const extras: StoreSjCheckItem[] = [];
     const overs: StoreSjCheckItem[] = [];
+    let terscan = 0;
     let kurang = 0;
     let sesuai = 0;
     let lebihEkstra = 0;
@@ -1299,6 +1312,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     for (const it of items) {
       const sj = Number(it.qty_sj) || 0;
       const fisik = Number(it.qty_fisik) || 0;
+      if (fisik > 0) terscan += 1;
       if (it.is_extra) {
         extras.push(it);
         lebihEkstra += 1;
@@ -1317,12 +1331,25 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       overScannedItems: overs,
       itemCounts: {
         all: items.length,
+        terscan,
         kurang,
         sesuai,
         lebih_ekstra: lebihEkstra,
       },
     };
   }, [activeRecord?.items]);
+
+  const handleSelectMetricFilter = useCallback((mode: ItemFilterMode) => {
+    setItemFilterMode((prev) => (mode === 'all' ? 'all' : prev === mode ? 'all' : mode));
+    requestAnimationFrame(() => {
+      const el = itemsListAnchorRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.top > window.innerHeight - 80 || rect.top < 0) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  }, []);
 
   const filteredActiveItems = useMemo(() => {
     const items = activeRecord?.items || [];
@@ -1331,6 +1358,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     return items.filter((it) => {
       const sj = Number(it.qty_sj) || 0;
       const fisik = Number(it.qty_fisik) || 0;
+      if (itemFilterMode === 'terscan' && fisik <= 0) return false;
       if (itemFilterMode === 'kurang' && (it.is_extra || fisik >= sj)) return false;
       if (itemFilterMode === 'sesuai' && (it.is_extra || fisik !== sj)) return false;
       if (itemFilterMode === 'lebih_ekstra' && !it.is_extra && fisik <= sj) return false;
@@ -1521,14 +1549,22 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                 onClick={() => void handleSendDirectLiveChat(activeRecord)}
                 disabled={sendingChatId === activeRecord.id}
                 className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                title="Kirim langsung via Direct Live Chat 1-on-1 ke akun Warehouse (tanpa grup)"
+                title={
+                  (session?.username || '').trim().toLowerCase() === 'warehouse'
+                    ? 'Kirim langsung via Direct Live Chat 1-on-1 ke akun Store terkait'
+                    : 'Kirim langsung via Direct Live Chat 1-on-1 ke akun Warehouse (tanpa grup)'
+                }
               >
                 {sendingChatId === activeRecord.id ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <MessageSquare className="w-3.5 h-3.5" />
                 )}
-                <span>Chat Langsung Warehouse</span>
+                <span>
+                  {(session?.username || '').trim().toLowerCase() === 'warehouse'
+                    ? 'Chat Langsung Store'
+                    : 'Chat Langsung Warehouse'}
+                </span>
               </button>
               <button
                 type="button"
@@ -1542,32 +1578,102 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             </div>
           </div>
 
-          {/* Summary Metrics Strip */}
+          {/* Summary Metrics Strip (Interactive Filters) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
-            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70">
-              <div className="text-[10px] text-slate-500 dark:text-slate-400">Total Qty SJ</div>
-              <div className="text-base font-extrabold font-mono text-slate-900 dark:text-white">
+            <button
+              type="button"
+              onClick={() => handleSelectMetricFilter('all')}
+              aria-pressed={itemFilterMode === 'all'}
+              title="Tampilkan semua produk SJ"
+              className={`p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border text-left cursor-pointer transition-all hover:shadow-xs ${
+                itemFilterMode === 'all'
+                  ? 'border-slate-400 dark:border-slate-500 ring-2 ring-slate-300/70 dark:ring-slate-600/70'
+                  : 'border-slate-200/80 dark:border-slate-700/70 hover:border-slate-300 dark:hover:border-slate-600'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">Total Qty SJ</span>
+                <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">{itemCounts.all} SKU</span>
+              </div>
+              <div className="text-base font-extrabold font-mono text-slate-900 dark:text-white mt-0.5">
                 {activeRecord.total_qty_sj}
               </div>
-            </div>
-            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70">
-              <div className="text-[10px] text-slate-500 dark:text-slate-400">Qty Fisik Dicek</div>
-              <div className="text-base font-extrabold font-mono text-slate-900 dark:text-white">
-                {activeRecord.total_qty_fisik}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectMetricFilter('terscan')}
+              aria-pressed={itemFilterMode === 'terscan'}
+              title="Filter produk yang sudah dicek fisik (Qty Fisik > 0)"
+              className={`p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border text-left cursor-pointer transition-all hover:shadow-xs ${
+                itemFilterMode === 'terscan'
+                  ? 'border-indigo-400 dark:border-indigo-500 ring-2 ring-indigo-300/70 dark:ring-indigo-700/70'
+                  : 'border-slate-200/80 dark:border-slate-700/70 hover:border-indigo-300 dark:hover:border-indigo-700'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">Qty Fisik Dicek</span>
+                <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">{itemCounts.terscan} SKU</span>
               </div>
-            </div>
-            <div className="p-2.5 rounded-lg bg-rose-50/60 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-800/60">
-              <div className="text-[10px] text-rose-700 dark:text-rose-300">Selisih Kurang</div>
-              <div className="text-base font-extrabold font-mono text-rose-700 dark:text-rose-300">
-                -{activeRecord.total_kurang}
+              <div className="flex items-center justify-between gap-1 mt-0.5">
+                <span className="text-base font-extrabold font-mono text-slate-900 dark:text-white">
+                  {activeRecord.total_qty_fisik}
+                </span>
+                {itemFilterMode === 'terscan' && (
+                  <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400">Filter aktif</span>
+                )}
               </div>
-            </div>
-            <div className="p-2.5 rounded-lg bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60">
-              <div className="text-[10px] text-amber-800 dark:text-amber-300">Selisih Lebih / Ekstra</div>
-              <div className="text-base font-extrabold font-mono text-amber-800 dark:text-amber-300">
-                +{activeRecord.total_lebih}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectMetricFilter('kurang')}
+              aria-pressed={itemFilterMode === 'kurang'}
+              title="Filter produk selisih kurang (Qty Fisik < Qty SJ)"
+              className={`p-2.5 rounded-lg bg-rose-50/60 dark:bg-rose-950/30 border text-left cursor-pointer transition-all hover:shadow-xs ${
+                itemFilterMode === 'kurang'
+                  ? 'border-rose-400 dark:border-rose-500 ring-2 ring-rose-300/80 dark:ring-rose-700/70'
+                  : 'border-rose-200/80 dark:border-rose-800/60 hover:border-rose-300 dark:hover:border-rose-700'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] text-rose-700 dark:text-rose-300">Selisih Kurang</span>
+                <span className="text-[10px] font-mono text-rose-600/80 dark:text-rose-300/80">{itemCounts.kurang} SKU</span>
               </div>
-            </div>
+              <div className="flex items-center justify-between gap-1 mt-0.5">
+                <span className="text-base font-extrabold font-mono text-rose-700 dark:text-rose-300">
+                  -{activeRecord.total_kurang}
+                </span>
+                {itemFilterMode === 'kurang' && (
+                  <span className="text-[9px] font-bold text-rose-700 dark:text-rose-300">Filter aktif</span>
+                )}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectMetricFilter('lebih_ekstra')}
+              aria-pressed={itemFilterMode === 'lebih_ekstra'}
+              title="Filter produk lebih dari SJ atau item ekstra"
+              className={`p-2.5 rounded-lg bg-amber-50/60 dark:bg-amber-950/30 border text-left cursor-pointer transition-all hover:shadow-xs ${
+                itemFilterMode === 'lebih_ekstra'
+                  ? 'border-amber-400 dark:border-amber-500 ring-2 ring-amber-300/80 dark:ring-amber-700/70'
+                  : 'border-amber-200/80 dark:border-amber-800/60 hover:border-amber-300 dark:hover:border-amber-700'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] text-amber-800 dark:text-amber-300">Selisih Lebih / Ekstra</span>
+                <span className="text-[10px] font-mono text-amber-700/80 dark:text-amber-300/80">{itemCounts.lebih_ekstra} SKU</span>
+              </div>
+              <div className="flex items-center justify-between gap-1 mt-0.5">
+                <span className="text-base font-extrabold font-mono text-amber-800 dark:text-amber-300">
+                  +{activeRecord.total_lebih}
+                </span>
+                {itemFilterMode === 'lebih_ekstra' && (
+                  <span className="text-[9px] font-bold text-amber-800 dark:text-amber-300">Filter aktif</span>
+                )}
+              </div>
+            </button>
           </div>
 
           {/* Isolated Scan Bar + Notes */}
@@ -1849,11 +1955,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
           </div>
 
           {/* Filter Status & Pencarian Item */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div ref={itemsListAnchorRef} className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
               {(
                 [
                   { id: 'all', label: 'Semua', count: itemCounts.all },
+                  { id: 'terscan', label: 'Sudah Dicek', count: itemCounts.terscan },
                   { id: 'kurang', label: 'Kurang', count: itemCounts.kurang },
                   { id: 'sesuai', label: 'Sesuai', count: itemCounts.sesuai },
                   { id: 'lebih_ekstra', label: 'Lebih / Ekstra', count: itemCounts.lebih_ekstra },
@@ -2072,14 +2179,22 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                         onClick={() => void handleSendDirectLiveChat(rec)}
                         disabled={sendingChatId === rec.id}
                         className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                        title="Kirim langsung via Live Chat ke akun Warehouse"
+                        title={
+                          (session?.username || '').trim().toLowerCase() === 'warehouse'
+                            ? 'Kirim langsung via Live Chat ke akun Store terkait'
+                            : 'Kirim langsung via Live Chat ke akun Warehouse'
+                        }
                       >
                         {sendingChatId === rec.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
                           <MessageSquare className="w-3.5 h-3.5" />
                         )}
-                        <span>Chat WH</span>
+                        <span>
+                          {(session?.username || '').trim().toLowerCase() === 'warehouse'
+                            ? 'Chat Store'
+                            : 'Chat WH'}
+                        </span>
                       </button>
                       {confirmDeleteId === rec.id ? (
                         <div className="inline-flex items-center gap-1">

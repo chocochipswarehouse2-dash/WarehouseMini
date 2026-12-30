@@ -873,9 +873,24 @@ export async function sendDirectChatToWarehouse(params: {
 }
 
 export function resolveStoreUsernameHint(storeNameOrCode?: string): string {
-  const code = getStoreCode(storeNameOrCode || '').trim().toLowerCase();
+  const raw = String(storeNameOrCode || '').trim();
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  if (lower.includes('bazaar living world')) return 'chocoblws';
+  if (lower.includes('bazaar pakuwon')) return 'chocobpms';
+  if (lower.includes('la vela')) return 'chocolvt';
+  if (lower.includes('living world')) return 'chocolwt';
+  if (lower.includes('panakkukang')) return 'chocopnk';
+  if (lower.includes('emporium pluit')) return 'chocoepm';
+  if (lower.includes('puri indah')) return 'chocopim';
+
+  const code = getStoreCode(raw).trim().toLowerCase();
   if (!code) return '';
-  if (code === 'lvt' || code === 'lvl') return 'chocolvl';
+  if (code === 'lvt' || code === 'lvl') return 'chocolvt';
+  if (code === 'lws' || code === 'lwt') return 'chocolwt';
+  if (code === 'blws') return 'chocoblws';
+  if (code === 'bpms') return 'chocobpms';
+  if (code === 'pnk') return 'chocopnk';
   return `choco${code}`;
 }
 
