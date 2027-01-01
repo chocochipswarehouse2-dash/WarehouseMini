@@ -170,6 +170,7 @@ Seluruh navigasi tab halaman utama, sub-halaman, mode switcher, dan segmen filte
    - **Sub-filter / Chip Status Inline** (mis. Filter Role atau Status di dalam toolbar): Wajib memakai track kapsul `rounded-full p-1 bg-slate-100/90 dark:bg-slate-800/80 border` + tombol aktif `bg-slate-900 dark:bg-white text-white dark:text-slate-950 rounded-full` agar senada dengan Tab Kapsul utama.
 3. **DILARANG (Legacy Tab Patterns)**:
    - **DILARANG** membuat tab baru bergaya underline (`border-b-2`), tab kotak (`rounded-lg` / `rounded-xl` di dalam kotak abu-abu), atau tombol tab berwarna-warni solid pelangi di halaman/sub-halaman utama.
+   - **Batas Penggunaan `MobileExpandingTabs`**: `MobileExpandingTabs` khusus untuk **navigasi tab halaman, sub-halaman, dan modal**. Untuk pilihan segmen 2–3 opsi **di dalam form/field** (mis. `Kirim via Ekspedisi | Drop ke Store`), wajib menggunakan `<FormSegmentedControl>` sesuai **§8B** (jangan pakai kapsul putih solid `dark:bg-white` di dalam kartu form).
 
 ---
 
@@ -209,6 +210,25 @@ Setiap form grid multi-kolom (`grid-cols-1 md:grid-cols-3`, `sm:grid-cols-2`, dl
 3. **Tinggi Input & Ikon Konsisten**:
    - Seluruh `<input>` & `<select>` dalam satu grid WAJIB memakai tinggi seragam (`h-10` atau `h-9`).
    - Ikon di dalam wrapper `relative` WAJIB memakai `top-1/2 -translate-y-1/2 pointer-events-none` (DILARANG memakai `top-2` / `top-3` statis).
+
+---
+
+## 8B. In-Form Segmented Control, Read-Only Field & Clean Placeholder Standard (`v4.27.3`)
+
+Standar ini mencegah bentrok bentuk sudut (*pill* vs *kotak*), blok putih menyilaukan di Dark Mode, dead space grid form, dan placeholder gaya HTML lama di seluruh modul WMS (diaudit via `UI-009` di `tools/wms_ui_audit.cjs`):
+
+1. **In-Form Segmented Control (`src/components/common/FormSegmentedControl.tsx`)**:
+   - Pilihan segmen 2–3 opsi di dalam form/modal/panel field **WAJIB** menggunakan `<FormSegmentedControl>` (`rounded-lg`, item `rounded-md`, tinggi `h-9` atau `h-10` sejajar dengan `<input>` / `<ResponsiveSelect>` sebelahnya).
+   - **Dark Mode Adem & Ikut Tema**: item aktif memakai `bg-white text-slate-900 border-slate-200/90` di Light Mode dan **`dark:bg-slate-800 dark:text-slate-50 dark:border-slate-600/80`** di Dark Mode dengan ikon aksen tema (`text-indigo-600 dark:text-indigo-400`). **DILARANG** menaruh `MobileExpandingTabs` (`fullWidth`, kapsul `rounded-full` + `dark:bg-white` solid) di dalam `<form>` agar fokus mata tetap pada tombol aksi utama.
+2. **Field Read-Only Otomatis (`Otomatis` / Sistem)**:
+   - ID atau kode yang dibuat otomatis oleh sistem (mis. `Order ID Manual Shipment`) **DILARANG** disamarkan seperti kotak input aktif penuh.
+   - Tampilkan sebagai strip read-only lembut (`border border-dashed border-slate-300/90 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-900/60`), beri chip ringkas `Otomatis` di kanan label, sediakan tombol salin 1-klik (`<Copy />`) jika bernilai operasional, dan seimbangkan grid agar tidak menyisakan ruang kosong (*dead space*).
+3. **Tombol `Muat Ulang` Kontekstual**:
+   - **DILARANG** menaruh tombol `Sync` ambigu di pojok label induk (mis. di atas `Metode Penyerahan`).
+   - Tempelkan tombol refresh tepat di baris label field yang daftarnya di-refresh (mis. di samping `Jasa Kirim / Ekspedisi *`) dengan label bahasa Indonesia jelas **`Muat Ulang`**.
+4. **Placeholder Bersih Tanpa Strip Ganda (`UI-009`)**:
+   - **DILARANG** memakai format HTML lama `-- Pilih ... --` pada `<option>` maupun prop `placeholder`. Gunakan bahasa natural ringkas (`Pilih jasa kirim / ekspedisi`, `Pilih store pengirim`).
+   - Pada `<ResponsiveSelect>`, opsi kosong (`!selectedOption`) otomatis dirender redup (`text-slate-400 dark:text-slate-500 font-normal`) sehingga langsung terbedakan dari nilai yang sudah dipilih.
 
 ---
 

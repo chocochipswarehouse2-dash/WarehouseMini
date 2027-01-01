@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredVa
 import { NumberInput } from '../common/NumberInput';
 import { PageInfoButton } from '../common/PageInfoButton';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import { FormSegmentedControl } from '../common/FormSegmentedControl';
+import { ResponsiveSelect, type ResponsiveSelectOption } from '../common/ResponsiveSelect';
 import {
   Package, PackageCheck, Search, Plus, Trash2, Send, RefreshCw, Printer, AlertTriangle, AlertCircle, Check, CheckCircle2, FileText, ChevronDown, QrCode, ShoppingBag, X, MapPin, Truck, History, Calendar, User, ArrowLeft, Copy, Clock, MessageCircle, MessageSquare, ExternalLink, Store, FileCheck, Layers, AlertOctagon, RotateCcw, Ban, SendHorizonal, Scissors, Sparkles, Camera, Image as ImageIcon, Upload, Eye, Loader2, Mail, Filter, Cog, Play, CheckSquare, Building2, LayoutGrid, Table, GitFork, ShieldAlert, HelpCircle, ArrowUpDown, MoreHorizontal
 } from 'lucide-react';
@@ -327,6 +329,38 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
     return (uname.startsWith('choco') && uname !== 'chocoadm') || div === 'store' || div === 'outlet' || role === 'store' || role === 'outlet';
   }, [userIsAdmin, userAssignedStore, session]);
   const [jasaKirimList, setJasaKirimList] = useState<string[]>([]);
+  const jasaKirimSelectOptions = useMemo<ResponsiveSelectOption[]>(() => {
+    const base = jasaKirimList
+      .filter((jk) => !jk.toLowerCase().includes('drop ke store'))
+      .map((jk) => ({ value: jk, label: jk }));
+    return [
+      ...base,
+      {
+        value: '__custom__',
+        label: '+ Ketik Jasa Kirim Lainnya (Manual)',
+        description: 'Gunakan jika ekspedisi belum ada di daftar',
+      },
+    ];
+  }, [jasaKirimList]);
+  const outletsSelectOptions = useMemo<ResponsiveSelectOption[]>(
+    () => outlets.map((o) => ({ value: o.nama, label: o.nama })),
+    [outlets]
+  );
+  const fulfillmentSelectOptions = useMemo<ResponsiveSelectOption[]>(
+    () => [
+      { value: 'Marketplace', label: 'Marketplace', description: 'Dikirim dari gudang pusat' },
+      ...outlets.map((o) => ({ value: o.nama, label: o.nama, group: 'Outlet Store' })),
+    ],
+    [outlets]
+  );
+  const alterLayananOptions = useMemo<ResponsiveSelectOption[]>(
+    () => [
+      { value: 'alteration', label: 'Alteration Only', description: 'Potong atau kecilkan ukuran' },
+      { value: 'repair', label: 'Repair Only', description: 'Permak, resleting, atau kancing' },
+      { value: 'both', label: 'Alter & Repair', description: 'Gabungan potong dan perbaikan' },
+    ],
+    []
+  );
   const [orders, setOrders] = useState<ManualShipmentOrder[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const deferredSearchTerm = useDeferredValue(searchTerm);
@@ -1933,6 +1967,22 @@ _WMS Warehouse System_`;
       onShowToast('No. Transaksi DealPOS wajib diisi', 'warning');
       return;
     }
+    if (deliveryMethod === 'expedition') {
+      const finalCourierCheck = (isCustomJasaKirim ? customJasaKirim : jasaKirim).trim();
+      if (!finalCourierCheck) {
+        onShowToast('Jasa kirim / ekspedisi wajib dipilih', 'warning');
+        return;
+      }
+    } else {
+      const effectiveDropStore =
+        userAssignedStore ||
+        (pengirim && !pengirim.toLowerCase().includes('gudang') ? pengirim : '') ||
+        dropStoreTarget;
+      if (!effectiveDropStore || !effectiveDropStore.trim()) {
+        onShowToast('Outlet / Store tujuan Drop Off wajib dipilih', 'warning');
+        return;
+      }
+    }
     if (!tujuan || !tujuan.trim() || !telpTujuan || !telpTujuan.trim() || !alamatTujuan || !alamatTujuan.trim()) {
       onShowToast('Harap lengkapi Data Customer (Nama Tujuan, No. Telp, Alamat)', 'warning');
       return;
@@ -2119,51 +2169,62 @@ _WMS Warehouse System_`;
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Top Row: Order ID & Pilihan Jasa Kirim (Compact & Aesthetic) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-3.5 sm:p-4 bg-slate-50/80 dark:bg-slate-800/50 rounded-xl border border-slate-200/80 dark:border-slate-700/60">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Order ID Manual Shipment
-              </label>
-              <input
-                type="text"
-                value={transCustomer}
-                readOnly
-                tabIndex={-1}
-                placeholder="Pilih store pengirim..."
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono font-bold text-xs sm:text-sm cursor-not-allowed select-all shadow-xs py-2 px-3 tracking-wide"
-              />
-              <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">Dibuat otomatis oleh sistem</p>
+          {/* Top Row: Order ID, Metode Penyerahan & Jasa Kirim (Balanced 3-Column Layout) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3.5 items-start p-3.5 sm:p-4 bg-slate-50/70 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-700/70">
+            {/* Kolom 1: Order ID Otomatis (Read-Only Chip + Salin 1-Klik) */}
+            <div className="md:col-span-2 lg:col-span-4 min-w-0">
+              <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
+                  Order ID Manual Shipment
+                </span>
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/70 text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
+                  Otomatis
+                </span>
+              </div>
+              <div className="h-10 px-3 rounded-lg border border-dashed border-slate-300/90 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-900/60 flex items-center justify-between gap-2">
+                <span
+                  className={`font-mono font-bold text-xs sm:text-sm tracking-wide truncate select-all ${
+                    transCustomer
+                      ? 'text-slate-700 dark:text-slate-200'
+                      : 'text-slate-400 dark:text-slate-500 font-normal'
+                  }`}
+                  title={transCustomer || 'Pilih store pengirim terlebih dahulu'}
+                >
+                  {transCustomer || 'Pilih store pengirim...'}
+                </span>
+                <button
+                  type="button"
+                  disabled={!transCustomer}
+                  onClick={async () => {
+                    if (!transCustomer) return;
+                    try {
+                      await navigator.clipboard.writeText(transCustomer);
+                      onShowToast(`Order ID ${transCustomer} disalin`, 'success');
+                    } catch {
+                      onShowToast('Gagal menyalin Order ID', 'warning');
+                    }
+                  }}
+                  title="Salin Order ID"
+                  aria-label="Salin Order ID"
+                  className="p-1.5 -mr-1 rounded-md text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors shrink-0 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
-            {/* Metode Penyerahan & Jasa Kirim (Terpadu — Anti Pilihan Ganda) */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+            {/* Kolom 2: Metode Penyerahan (In-Form Segmented Control) */}
+            <div className="lg:col-span-4 min-w-0">
+              <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
                   Metode Penyerahan <span className="text-red-500">*</span>
-                </label>
-                {deliveryMethod === 'expedition' && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await loadJasaKirim();
-                      onShowToast('Daftar jasa kirim disinkronkan dari Database', 'info');
-                    }}
-                    disabled={loadingJasaKirim}
-                    className="p-1 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors disabled:opacity-50 flex items-center gap-1 text-[10px] cursor-pointer"
-                    title="Sinkronkan data jasa kirim"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${loadingJasaKirim ? 'animate-spin' : ''}`} />
-                    <span>Sync</span>
-                  </button>
-                )}
+                </span>
               </div>
-
-              <MobileExpandingTabs<'expedition' | 'drop_store'>
+              <FormSegmentedControl<'expedition' | 'drop_store'>
                 ariaLabel="Metode Penyerahan Pesanan"
-                activeId={deliveryMethod}
-                expandOnMobile={false}
+                size="md"
                 fullWidth
+                value={deliveryMethod}
                 onChange={(nextMethod) => {
                   setDeliveryMethod(nextMethod);
                   if (nextMethod === 'expedition') {
@@ -2193,100 +2254,120 @@ _WMS Warehouse System_`;
                     }
                   }
                 }}
-                items={[
+                options={[
                   { id: 'expedition', label: 'Kirim via Ekspedisi', shortLabel: 'Ekspedisi', icon: Truck },
                   { id: 'drop_store', label: 'Drop ke Store', shortLabel: 'Drop Store', icon: Building2 },
                 ]}
               />
+            </div>
 
+            {/* Kolom 3: Jasa Kirim / Ekspedisi atau Outlet Tujuan Drop Off */}
+            <div className="lg:col-span-4 min-w-0">
               {deliveryMethod === 'expedition' ? (
-                <div className="space-y-1.5">
-                  <select
-                    value={isCustomJasaKirim ? '__custom__' : jasaKirim}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === '__custom__') {
-                        setIsCustomJasaKirim(true);
-                        setJasaKirim(customJasaKirim);
-                      } else {
-                        setIsCustomJasaKirim(false);
-                        setJasaKirim(val);
-                      }
-                    }}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white py-2 px-3"
-                    required={!isCustomJasaKirim}
-                  >
-                    <option value="">-- Pilih Jasa Kirim / Ekspedisi --</option>
-                    {jasaKirimList
-                      .filter((jk) => !jk.toLowerCase().includes('drop ke store'))
-                      .map((jk, idx) => (
-                        <option key={idx} value={jk}>
-                          {jk}
-                        </option>
-                      ))}
-                    <option value="__custom__">+ Ketik Jasa Kirim Lainnya (Manual)</option>
-                  </select>
-
-                  {isCustomJasaKirim && (
-                    <input
-                      type="text"
-                      value={customJasaKirim}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setCustomJasaKirim(val);
-                        setJasaKirim(val);
+                <>
+                  <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
+                      Jasa Kirim / Ekspedisi <span className="text-red-500">*</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await loadJasaKirim();
+                        onShowToast('Daftar jasa kirim berhasil dimuat ulang', 'info');
                       }}
-                      placeholder="Ketik nama ekspedisi manual..."
-                      className="w-full rounded-lg border border-indigo-300 dark:border-indigo-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs px-3 py-1.5 bg-indigo-50/40 dark:bg-indigo-950/40 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
-                      autoFocus
-                      required
+                      disabled={loadingJasaKirim}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                      title="Muat ulang daftar jasa kirim dari database"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${loadingJasaKirim ? 'animate-spin' : ''}`} />
+                      <span>Muat Ulang</span>
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    <ResponsiveSelect
+                      options={jasaKirimSelectOptions}
+                      value={isCustomJasaKirim ? '__custom__' : jasaKirim}
+                      onChange={(val) => {
+                        if (val === '__custom__') {
+                          setIsCustomJasaKirim(true);
+                          setJasaKirim(customJasaKirim);
+                        } else {
+                          setIsCustomJasaKirim(false);
+                          setJasaKirim(val);
+                        }
+                      }}
+                      ariaLabel="Pilih Jasa Kirim / Ekspedisi"
+                      title="Pilih Jasa Kirim / Ekspedisi"
+                      placeholder="Pilih jasa kirim / ekspedisi"
+                      size="md"
+                      className="w-full !rounded-lg text-xs sm:text-sm"
                     />
-                  )}
-                </div>
+                    {isCustomJasaKirim && (
+                      <input
+                        type="text"
+                        value={customJasaKirim}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomJasaKirim(val);
+                          setJasaKirim(val);
+                        }}
+                        placeholder="Ketik nama ekspedisi manual..."
+                        className="w-full h-9 rounded-lg border border-indigo-300 dark:border-indigo-700 shadow-2xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs px-3 bg-indigo-50/40 dark:bg-indigo-950/40 text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500"
+                        autoFocus
+                        required
+                      />
+                    )}
+                  </div>
+                </>
               ) : (
                 (() => {
                   const effectiveStore =
                     userAssignedStore ||
                     (pengirim && !pengirim.toLowerCase().includes('gudang') ? pengirim : '');
-                  return effectiveStore ? (
-                    <div className="flex items-center gap-2.5 p-2.5 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg">
-                      <Building2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-amber-950 dark:text-amber-100 truncate">
-                          Drop Off: {effectiveStore}
-                        </div>
-                        <p className="text-[10.5px] text-amber-800/80 dark:text-amber-300/80">
-                          Diambil customer di outlet ini · Alamat toko terisi otomatis
-                        </p>
+                  return (
+                    <>
+                      <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
+                          Outlet Tujuan Drop Off <span className="text-red-500">*</span>
+                        </span>
                       </div>
-                    </div>
-                  ) : (
-                    <select
-                      value={dropStoreTarget}
-                      onChange={(e) => {
-                        const targetStore = e.target.value;
-                        setDropStoreTarget(targetStore);
-                        if (targetStore) {
-                          const contact = getStoreContact(targetStore);
-                          setAlamatTujuan(
-                            `[DROP OFF STORE]: ${targetStore} - ${contact.alamat_store || 'Outlet Store Chocochips'}`
-                          );
-                          if (contact.no_wa && !telpTujuan) {
-                            setTelpTujuan(contact.no_wa);
-                          }
-                          setJasaKirim('Drop ke Store');
-                        }
-                      }}
-                      className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg text-slate-900 dark:text-white font-semibold text-xs sm:text-sm shadow-2xs"
-                      required={deliveryMethod === 'drop_store'}
-                    >
-                      <option value="">-- Pilih Outlet / Store Tujuan Drop Off --</option>
-                      {outlets.map((o, idx) => (
-                        <option key={idx} value={o.nama}>
-                          {o.nama}
-                        </option>
-                      ))}
-                    </select>
+                      {effectiveStore ? (
+                        <div>
+                          <div className="min-h-10 px-3 py-1.5 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg flex items-center gap-2">
+                            <Building2 className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                            <span className="text-xs font-bold text-amber-950 dark:text-amber-100 truncate" title={effectiveStore}>
+                              Drop Off: {effectiveStore}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
+                            Alamat toko terisi otomatis
+                          </p>
+                        </div>
+                      ) : (
+                        <ResponsiveSelect
+                          options={outletsSelectOptions}
+                          value={dropStoreTarget}
+                          onChange={(targetStore) => {
+                            setDropStoreTarget(targetStore);
+                            if (targetStore) {
+                              const contact = getStoreContact(targetStore);
+                              setAlamatTujuan(
+                                `[DROP OFF STORE]: ${targetStore} - ${contact.alamat_store || 'Outlet Store Chocochips'}`
+                              );
+                              if (contact.no_wa && !telpTujuan) {
+                                setTelpTujuan(contact.no_wa);
+                              }
+                              setJasaKirim('Drop ke Store');
+                            }
+                          }}
+                          ariaLabel="Pilih Outlet Tujuan Drop Off"
+                          title="Pilih Outlet Tujuan Drop Off"
+                          placeholder="Pilih outlet tujuan drop off"
+                          size="md"
+                          className="w-full !rounded-lg text-xs sm:text-sm border-amber-300 dark:border-amber-700/80"
+                        />
+                      )}
+                    </>
                   );
                 })()
               )}
@@ -2306,16 +2387,18 @@ _WMS Warehouse System_`;
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-start">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Store / Cabang Pengirim <span className="text-red-500">*</span>
-                </label>
-                <select
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                    Store / Cabang Pengirim <span className="text-red-500">*</span>
+                  </span>
+                </div>
+                <ResponsiveSelect
+                  options={outletsSelectOptions}
                   value={pengirim}
                   disabled={!userIsAdmin && !!userAssignedStore}
-                  onChange={(e) => {
-                    const newStore = e.target.value;
+                  onChange={(newStore) => {
                     setPengirim(newStore);
                     setTransCustomer(generateManualShipmentOrderId(orders, newStore));
                     const contact = getStoreContact(newStore);
@@ -2323,18 +2406,16 @@ _WMS Warehouse System_`;
                       setTelpPengirim(contact.no_wa);
                     }
                   }}
-                  className={`w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm py-2 px-3 font-semibold ${
+                  ariaLabel="Store / Cabang Pengirim"
+                  title="Pilih Store / Cabang Pengirim"
+                  placeholder="Pilih store pengirim"
+                  size="md"
+                  className={`w-full !rounded-lg text-xs sm:text-sm ${
                     !userIsAdmin && !!userAssignedStore
-                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-                      : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white'
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                      : ''
                   }`}
-                  required
-                >
-                  <option value="">Pilih Store...</option>
-                  {outlets.map((o, idx) => (
-                    <option key={idx} value={o.nama}>{o.nama}</option>
-                  ))}
-                </select>
+                />
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
                   {!userIsAdmin && !!userAssignedStore
                     ? 'Nama cabang toko terkunci otomatis sesuai login Store'
@@ -2342,14 +2423,17 @@ _WMS Warehouse System_`;
                 </p>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  PIC Store <span className="text-red-500 font-bold">* (Wajib Isi Manual)</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                    PIC Store <span className="text-red-500 font-bold">*</span>
+                  </label>
+                  <span className="text-[10px] text-slate-400 dark:text-slate-500 shrink-0 whitespace-nowrap">Wajib manual</span>
+                </div>
                 <input
                   type="text"
                   value={picStore}
                   onChange={(e) => setPicStore(e.target.value)}
-                  className={`w-full rounded-lg border shadow-xs focus:ring-1 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 py-2 px-3 font-semibold ${
+                  className={`w-full h-10 rounded-lg border shadow-xs focus:ring-1 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 px-3 font-semibold ${
                     picStore.trim() && isStoreOrOutletName(picStore, pengirim, outlets)
                       ? 'border-red-500 focus:border-red-500 focus:ring-red-500'
                       : 'border-slate-300 dark:border-slate-700 focus:border-indigo-500 focus:ring-indigo-500'
@@ -2359,7 +2443,7 @@ _WMS Warehouse System_`;
                 />
                 {picStore.trim() && isStoreOrOutletName(picStore, pengirim, outlets) ? (
                   <p className="text-[10px] text-red-600 dark:text-red-400 font-bold mt-1">
-                    ⚠️ Jangan diisi nama toko! Ketik nama PIC yang menginput pesanan.
+                    Jangan diisi nama toko — ketik nama PIC yang menginput pesanan.
                   </p>
                 ) : (
                   <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
@@ -2368,43 +2452,49 @@ _WMS Warehouse System_`;
                 )}
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  No. Telp Store (WhatsApp) <span className="text-red-500 font-bold">* (Wajib Diisi)</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                    No. Telp Store (WhatsApp) <span className="text-red-500 font-bold">*</span>
+                  </label>
+                </div>
                 <input
                   type="text"
                   value={telpPengirim}
                   onChange={(e) => setTelpPengirim(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 py-2 px-3 font-mono font-semibold"
-                  placeholder="08... (Wajib diisi)"
+                  className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 px-3 font-mono font-semibold"
+                  placeholder="08..."
                   required
                 />
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">Notifikasi konfirmasi & resi dikirim ke nomor ini</p>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
-                  <span>Email Store / PIC (Opsional)</span>
-                  <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">Notif Submit & WH</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                    Email Store / PIC (Opsional)
+                  </label>
+                  <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold shrink-0 whitespace-nowrap">Notif Submit & WH</span>
+                </div>
                 <input
                   type="email"
                   value={emailStore}
                   onChange={(e) => setEmailStore(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 py-2 px-3 font-sans"
+                  className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 px-3 font-sans"
                   placeholder="store@chocochips.co.id (opsional)"
                 />
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">Notifikasi update progress & resi dikirim ke email ini jika diisi</p>
               </div>
               <div className="md:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  No. Transaksi DealPOS <span className="text-red-500 font-bold">* (Wajib Diisi)</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                    No. Transaksi DealPOS <span className="text-red-500 font-bold">*</span>
+                  </label>
+                </div>
                 <input
                   type="text"
                   value={transPengirim}
                   onChange={(e) => setTransPengirim(e.target.value)}
                   placeholder="Contoh: 26.09.00023 (bisa lebih dari 1, pisahkan koma)"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 py-2 px-3 font-mono"
+                  className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 px-3 font-mono"
                   required
                 />
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">
@@ -2429,44 +2519,50 @@ _WMS Warehouse System_`;
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-start">
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  Nama Tujuan / Customer <span className="text-red-500">*</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                    Nama Tujuan / Customer <span className="text-red-500">*</span>
+                  </label>
+                </div>
                 <input
                   type="text"
                   value={tujuan}
                   onChange={(e) => setTujuan(e.target.value)}
                   placeholder="Nama lengkap customer"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 py-2 px-3"
+                  className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 px-3"
                   required
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  No. Telp Tujuan (WhatsApp) <span className="text-red-500">*</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                    No. Telp Tujuan (WhatsApp) <span className="text-red-500">*</span>
+                  </label>
+                </div>
                 <input
                   type="text"
                   value={telpTujuan}
                   onChange={(e) => setTelpTujuan(e.target.value)}
                   placeholder="08..."
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 py-2 px-3 font-mono"
+                  className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 px-3 font-mono"
                   required
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
-                  <span>Email Customer (Opsional)</span>
-                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">KOP Chocochips</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                    Email Customer (Opsional)
+                  </label>
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold shrink-0 whitespace-nowrap">KOP Chocochips</span>
+                </div>
                 <input
                   type="email"
                   value={emailCustomer}
                   onChange={(e) => setEmailCustomer(e.target.value)}
                   placeholder="customer@email.com (opsional)"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 py-2 px-3 font-sans"
+                  className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 shadow-xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 px-3 font-sans"
                 />
                 <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1">Email formal &amp; tabel rincian ber-kop Chocochips</p>
               </div>
@@ -2580,18 +2676,16 @@ _WMS Warehouse System_`;
                       {/* Fulfillment */}
                       <div className="md:col-span-4">
                         <label className="block text-[10px] font-semibold uppercase text-slate-400 dark:text-slate-500 mb-0.5">Fulfillment</label>
-                        <select
+                        <ResponsiveSelect
+                          options={fulfillmentSelectOptions}
                           value={item.fulfillment}
-                          onChange={(e) => handleItemChange(item.id, 'fulfillment', e.target.value)}
-                          className="w-full rounded-md border border-slate-300 dark:border-slate-700 text-xs focus:ring-indigo-500 focus:border-indigo-500 bg-white dark:bg-slate-900 text-slate-900 dark:text-white py-1 px-2"
-                          required
-                        >
-                          <option value="">Pilih Fulfillment...</option>
-                          <option value="Marketplace">Marketplace</option>
-                          {outlets.map((o, idx) => (
-                            <option key={idx} value={o.nama}>{o.nama}</option>
-                          ))}
-                        </select>
+                          onChange={(val) => handleItemChange(item.id, 'fulfillment', val)}
+                          ariaLabel="Pilih Sumber Fulfillment"
+                          title="Pilih Sumber Fulfillment"
+                          placeholder="Pilih fulfillment"
+                          size="sm"
+                          className="w-full !rounded-lg"
+                        />
 
                         {/* Input No SJ DealPOS (MKT -> Store) khusus Admin WH saat Edit, Store/Form Baru hanya View */}
                         {(item.fulfillment || '').toLowerCase().includes('marketplace') && (
@@ -2654,15 +2748,15 @@ _WMS Warehouse System_`;
                       {item.needs_alteration && (
                         <div className="mt-2.5 p-3 bg-rose-50/60 dark:bg-rose-950/40 rounded-xl border border-rose-200 dark:border-rose-900/60 space-y-2.5 animate-in fade-in">
                           {/* ID Form Alter & Jenis Layanan */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-start">
                             {/* ID Form Alter: Selalu Diisi Manual oleh Store untuk semua fulfillment */}
                             <div>
-                              <div className="flex items-center justify-between mb-0.5">
-                                <label className="block text-[10px] font-bold text-rose-900 dark:text-rose-200">
+                              <div className="h-5 mb-1 flex items-center justify-between gap-2">
+                                <label className="text-[10px] font-bold text-rose-900 dark:text-rose-200 truncate">
                                   No. ID Form Alter Store *
                                 </label>
-                                <span className="text-[9.5px] font-semibold text-rose-600 dark:text-rose-400">
-                                  (Wajib diisi manual oleh tim Store)
+                                <span className="text-[9.5px] font-semibold text-rose-600 dark:text-rose-400 shrink-0 whitespace-nowrap">
+                                  Wajib manual
                                 </span>
                               </div>
                               <div className="flex items-center gap-1.5">
@@ -2672,25 +2766,29 @@ _WMS Warehouse System_`;
                                   value={item.id_form_alter || ''}
                                   onChange={(e) => handleItemChange(item.id, 'id_form_alter', e.target.value)}
                                   placeholder="Ketik No. ID Form Alter Store (Contoh: ALT-2610-001)..."
-                                  className="w-full px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold shadow-2xs border bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-rose-300 dark:border-rose-700 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                                  className="w-full h-9 px-2.5 rounded-lg text-xs font-mono font-bold shadow-2xs border bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-rose-300 dark:border-rose-700 focus:outline-none focus:ring-1 focus:ring-rose-500"
                                 />
                               </div>
                             </div>
 
                             {/* Jenis Layanan */}
                             <div>
-                              <label className="block text-[10px] font-bold text-rose-900 dark:text-rose-200 mb-0.5">
-                                Jenis Layanan:
-                              </label>
-                              <select
+                              <div className="h-5 mb-1 flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-bold text-rose-900 dark:text-rose-200 truncate">
+                                  Jenis Layanan
+                                </span>
+                              </div>
+                              <ResponsiveSelect
+                                options={alterLayananOptions}
                                 value={item.layanan_type || 'alteration'}
-                                onChange={(e) => handleItemChange(item.id, 'layanan_type', e.target.value)}
-                                className="w-full px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-rose-300 dark:border-rose-700 shadow-2xs"
-                              >
-                                <option value="alteration">✂️ Alteration Only (Potong / Kecilkan)</option>
-                                <option value="repair">🔧 Repair Only (Permak / Resleting / Kancing)</option>
-                                <option value="both">✂️🔧 Alter & Repair</option>
-                              </select>
+                                onChange={(val) => handleItemChange(item.id, 'layanan_type', val)}
+                                ariaLabel="Pilih Jenis Layanan Alter"
+                                title="Jenis Layanan Alteration"
+                                placeholder="Pilih jenis layanan"
+                                searchable={false}
+                                size="sm"
+                                className="w-full !rounded-lg border-rose-300 dark:border-rose-700"
+                              />
                             </div>
                           </div>
 
@@ -7257,7 +7355,7 @@ _WMS Warehouse System_`;
 
       {/* Floating Action Bar jika dialog cetak perlu dipicu manual di HP */}
       {printPayload && (
-        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 z-50 bg-slate-900 text-white p-3 sm:p-4 rounded-2xl shadow-2xl flex items-center justify-between gap-3 border border-slate-700 print:hidden animate-in slide-in-from-bottom duration-200">
+        <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-full sm:max-w-lg lg:left-1/2 lg:-translate-x-1/2 lg:right-auto lg:bottom-5 z-50 bg-slate-900 text-white p-3 sm:p-4 rounded-2xl shadow-2xl flex items-center justify-between gap-3 border border-slate-700 print:hidden animate-in slide-in-from-bottom duration-200">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="p-2 rounded-xl bg-indigo-600 text-white shrink-0">
               <Printer className="w-4 h-4" />

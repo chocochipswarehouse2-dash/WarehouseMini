@@ -373,7 +373,13 @@ export const ResponsiveSelect: React.FC<ResponsiveSelectProps> = ({
               {selectedOption.code}
             </span>
           )}
-          <span className="truncate text-left">{triggerText}</span>
+          <span
+            className={`truncate text-left ${
+              !selectedOption ? 'text-slate-400 dark:text-slate-500 font-normal' : ''
+            }`}
+          >
+            {triggerText}
+          </span>
         </span>
         <ChevronDown
           className={`w-3.5 h-3.5 shrink-0 text-slate-400 transition-transform duration-150 ${

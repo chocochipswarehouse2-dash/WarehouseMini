@@ -11,6 +11,7 @@
  *   UI-006: Mobile Native <select> Risk (use <ResponsiveSelect> Slide-Up Bottom Sheet instead of raw <select>)
  *   UI-007: Mobile Toolbar Soup (flex-wrap bar with >= 5 mobile-visible buttons/selects)
  *   UI-008: Non-Scrollable Fixed Wide Table (table with w-40..w-64 column lacking overflow-x-auto wrapper)
+ *   UI-009: Legacy Form UI Pattern ("-- Pilih ... --" placeholder or fullWidth MobileExpandingTabs inside <form>)
  *
  * Usage:
  *   node tools/wms_ui_audit.cjs scan --target src/components/peminjaman/LiveDisplayTab.tsx --limit 30 --output audit.json
@@ -278,6 +279,45 @@ function auditFile(filePath) {
         line: i + 1,
         message: 'Tabel memiliki kolom lebar tetap (w-40..w-64) tanpa wrapper overflow-x-auto; berisiko terpotong di layar HP.',
       });
+    }
+  }
+
+  // UI-009: Legacy Form UI Patterns ("-- Pilih ... --" placeholder or fullWidth MobileExpandingTabs inside <form>)
+  let insideFormDepth = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    const isComment = trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*');
+
+    if (!isComment) {
+      const formOpens = (line.match(/<form\b/g) || []).length;
+      const formCloses = (line.match(/<\/form>/g) || []).length;
+      insideFormDepth = Math.max(0, insideFormDepth + formOpens - formCloses);
+
+      if (/--\s*Pilih\b/i.test(line)) {
+        findings.push({
+          ruleId: 'UI-009',
+          severity: 'MEDIUM',
+          file: relPath,
+          line: i + 1,
+          message: 'Placeholder "-- Pilih ... --" bergaya HTML lama terdeteksi. Gunakan bahasa natural tanpa strip ganda (mis. "Pilih jasa kirim / ekspedisi") dengan <ResponsiveSelect>.',
+        });
+      }
+
+      if (insideFormDepth > 0 && /<MobileExpandingTabs\b/.test(line)) {
+        const tabBlock = lines.slice(i, Math.min(lines.length, i + 18)).join('\n');
+        const hasFullWidth = /\bfullWidth\b/.test(tabBlock);
+        const hasLensVariant = /variant=["'{]\s*lens\s*["'}]/.test(tabBlock);
+        if (hasFullWidth && !hasLensVariant) {
+          findings.push({
+            ruleId: 'UI-009',
+            severity: 'MEDIUM',
+            file: relPath,
+            line: i + 1,
+            message: '<MobileExpandingTabs fullWidth> di dalam <form> memicu bentrok bentuk kapsul & pill putih menyilaukan di Dark Mode. Gunakan <FormSegmentedControl> untuk toggle segmen di dalam form.',
+          });
+        }
+      }
     }
   }
 

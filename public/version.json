@@ -1,11 +1,11 @@
 {
-  "version": "v4.27.2",
-  "versionCode": 42702,
+  "version": "v4.27.3",
+  "versionCode": 42703,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42702-2114",
-  "releaseTitle": "WMS v4.27.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42703-2132",
+  "releaseTitle": "WMS v4.27.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Perbaikan Cek SJ Store & Layanan Store: hapus default Gaia Pontianak (ganti Auto dari File SJ untuk Warehouse), hilangkan penanda Store dobel, dan perbesar tampilan No. SJ serta Asal -> Tujuan"
+    "Optimasi UI Form Manual Shipment (FormSegmentedControl & ResponsiveSelect), standar form Dark/Light Mode, & audit backlog UI-009 lintas modul"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.27.2",
-  "versionCode": 42702,
+  "version": "v4.27.3",
+  "versionCode": 42703,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42702-2114",
-  "releaseTitle": "WMS v4.27.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42703-2132",
+  "releaseTitle": "WMS v4.27.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Perbaikan Cek SJ Store & Layanan Store: hapus default Gaia Pontianak (ganti Auto dari File SJ untuk Warehouse), hilangkan penanda Store dobel, dan perbesar tampilan No. SJ serta Asal -> Tujuan"
+    "Optimasi UI Form Manual Shipment (FormSegmentedControl & ResponsiveSelect), standar form Dark/Light Mode, & audit backlog UI-009 lintas modul"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.27.2",
+    "versionCode": 42702,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42702-2114",
+    "releaseTitle": "WMS v4.27.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Perbaikan Cek SJ Store & Layanan Store: hapus default Gaia Pontianak (ganti Auto dari File SJ untuk Warehouse), hilangkan penanda Store dobel, dan perbesar tampilan No. SJ serta Asal -> Tujuan"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.27.1",
     "versionCode": 42701,
@@ -101,19 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.24.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Optimasi tampilan & alur kerja Mode Berdampingan (Split View): panel adaptif bebas gepeng + pembatas geser (30-70%), input Resi & Deskripsi penuh anti-terpotong, serta jembatan pencarian cepat Tagihan JNE <-> Pesanan Saya"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.23.3",
-    "versionCode": 42303,
-    "buildDate": "30 Desember 2026",
-    "buildHash": "wms-261230-v42303-1621",
-    "releaseTitle": "WMS v4.23.3 — Filter KPI Interaktif & Fix Chat Langsung Store/Warehouse Cek SJ",
-    "releaseNotes": [
-      "Menjadikan 4 kartu ringkasan KPI Cek Surat Jalan Store (Total Qty SJ, Qty Fisik Dicek, Selisih Kurang, Selisih Lebih/Ekstra) interaktif sebagai filter daftar produk termasuk mode Sudah Dicek",
-      "Perbaikan bug self-DM tombol Chat Langsung saat login @warehouse pada SJ yang diimpor sendiri dan label dinamis Chat Langsung Store / Chat Store",
-      "Perbaikan mapping username store di resolveStoreUsernameHint sesuai data live wms_users (chocolvt, chocolwt, chocoblws, chocobpms, chocopnk, chocoepm, chocopim)"
     ],
     "minSupportedVersion": "v2.0.0"
   }
