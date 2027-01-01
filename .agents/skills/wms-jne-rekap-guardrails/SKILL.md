@@ -106,3 +106,14 @@ Wajib dibaca dan dipatuhi oleh **SEMUA agen coding** setiap kali mengubah modul 
 - **Storage & Egress**: data disimpan di Supabase A `wms_system_docs` (`wms_kargo_billing_scm_v1`, `wms_kargo_billing_mps_v1`) dengan watermark gate (~150B), SWR 60s, in-flight dedup, dan cache IndexedDB (`localDb.ts`). Foto SJ diunggah terkompresi WebP ke Google Drive folder `'Tagihan Kargo SJ'` via `uploadImageToGdrive`.
 - **Parser (`kargoRekapParser.ts`)**: mendukung import Foto SJ/resi via `/api/ai` Gemini Vision (termasuk foto miring & multi-slip SPB dalam 1 foto), Excel (`.xlsx`/`.xls`), dan CSV (`.csv`), dengan kolom `tanggal_bayar` (inline & massal) serta `foto_sj_urls` terlampir.
 
+---
+
+## 7. Standar Mode Berdampingan / Split View & Anti-Truncate No. Resi (`v4.24.0`)
+- **Full Unclipped No. Resi**: Kolom `No. Resi & Tanggal` (`lg:w-[19%]`) wajib memakai `break-all leading-tight` (dilarang `truncate`), kolom `Aksi` minimal `lg:w-[13%]`, dan editor inline Deskripsi di mode tabel memakai 2 baris bertumpuk (`w-full` `<input>` + `[Simpan] [Batal]`) agar tidak pernah terpotong.
+- **Split Operational List & Compact KPI Strip (`useWorkspacePane`)**: Saat `isCompactPane` (`< 1040px`) aktif di Split View:
+  - 4 kartu KPI diringkas menjadi **1 baris strip interaktif** (`Detail KPI` untuk memperluas).
+  - Mode `Tabel` otomatis beralih ke **Split Operational List** (0 horizontal scroll, `No. Resi` penuh 16 digit, input `Deskripsi Pengiriman` lebar penuh, tombol `Ubah` & `⋯` utuh) dengan toggle 1-klik **`Ringkas Split | Tabel Lebar`**.
+- **Human-Verified Split Bridge (`splitPaneBridge.ts`, tetap 0 auto-match)**:
+  - Saat berdampingan dengan `Pesanan Saya`, setiap baris menampilkan tombol **`Cari di Pesanan`** (`dispatchSplitSearchPesanan`) yang membuka & mencari nama penerima di `ManualShipmentTab`.
+  - Event masuk `wms:split-fill-jne-desc` hanya memfokuskan & mengisi nilai pratinjau di editor inline Deskripsi (**DILARANG auto-save ke Google Sheets**); user wajib memverifikasi lalu menekan `Enter` / `Simpan`.
+

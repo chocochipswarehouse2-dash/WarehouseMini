@@ -59,7 +59,8 @@ export const StickyTableScrollContainer: React.FC<StickyTableScrollContainerProp
     if (!el) return;
 
     if (!isBoxedMode) {
-      const nextTop = measureStickyTopbarHeight();
+      const scrollPane = el.closest<HTMLElement>('[data-wms-scroll-pane="true"]');
+      const nextTop = scrollPane ? 0 : measureStickyTopbarHeight();
       setStickyTopPx((prev) => (prev === nextTop ? prev : nextTop));
 
       const rect = el.getBoundingClientRect();
@@ -127,6 +128,8 @@ export const StickyTableScrollContainer: React.FC<StickyTableScrollContainerProp
       return;
     }
 
+    const scrollPane = el.closest<HTMLElement>('[data-wms-scroll-pane="true"]');
+
     let rafId = 0;
     const syncTheadPosition = () => {
       rafId = 0;
@@ -137,7 +140,8 @@ export const StickyTableScrollContainer: React.FC<StickyTableScrollContainerProp
 
       const theadHeight = thead.offsetHeight || 40;
       const maxOffset = Math.max(0, tableRect.height - theadHeight);
-      const rawOffset = stickyTopPx - tableRect.top;
+      const anchorTop = scrollPane ? scrollPane.getBoundingClientRect().top : stickyTopPx;
+      const rawOffset = anchorTop - tableRect.top;
       const clampedOffset = Math.max(0, Math.min(rawOffset, maxOffset));
       thead.style.transform = clampedOffset > 0.5 ? `translate3d(0, ${clampedOffset}px, 0)` : '';
     };
@@ -149,12 +153,13 @@ export const StickyTableScrollContainer: React.FC<StickyTableScrollContainerProp
     };
 
     syncTheadPosition();
-    window.addEventListener('scroll', onScroll, { passive: true });
+    const scrollTarget: Window | HTMLElement = scrollPane || window;
+    scrollTarget.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll, { passive: true });
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', onScroll);
+      scrollTarget.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
       thead.style.transform = '';
     };

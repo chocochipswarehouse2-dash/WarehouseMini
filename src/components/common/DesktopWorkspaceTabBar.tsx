@@ -434,6 +434,11 @@ interface DesktopCompanionDrawerProps {
   activePage: ActivePage;
   onClose: () => void;
   onSwapWithMain: (companionPage: ActivePage) => void;
+  isDockedSplit?: boolean;
+  onToggleDockedSplit?: () => void;
+  splitRatio?: number;
+  onSetSplitRatio?: (ratio: number) => void;
+  isResizing?: boolean;
   children: React.ReactNode;
 }
 
@@ -442,10 +447,18 @@ export const DesktopCompanionDrawer: React.FC<DesktopCompanionDrawerProps> = ({
   activePage,
   onClose,
   onSwapWithMain,
+  isDockedSplit: controlledDockedSplit,
+  onToggleDockedSplit,
+  splitRatio = 50,
+  onSetSplitRatio,
+  isResizing = false,
   children,
 }) => {
   const [drawerWidth, setDrawerWidth] = useState<'normal' | 'wide' | 'half'>('half');
-  const [isDockedSplit, setIsDockedSplit] = useState<boolean>(true);
+  const [internalDockedSplit, setInternalDockedSplit] = useState<boolean>(true);
+  const isDockedSplit =
+    typeof controlledDockedSplit === 'boolean' ? controlledDockedSplit : internalDockedSplit;
+  const handleToggleDocked = onToggleDockedSplit || (() => setInternalDockedSplit((prev) => !prev));
 
   if (!companionPage) return null;
 
@@ -453,54 +466,103 @@ export const DesktopCompanionDrawer: React.FC<DesktopCompanionDrawerProps> = ({
   const mainMeta = getWorkspacePageMeta(activePage);
   const CompanionIcon = companionMeta.icon;
 
-  const widthClass = isDockedSplit
-    ? drawerWidth === 'wide'
-      ? 'w-[58%] max-w-[1200px] min-w-[420px]'
+  const clampedMainRatio = Math.max(30, Math.min(70, Math.round(splitRatio)));
+  const companionWidthPct = 100 - clampedMainRatio;
+
+  const floatingWidthClass =
+    drawerWidth === 'wide'
+      ? 'w-[62vw] max-w-[1200px]'
       : drawerWidth === 'half'
-      ? 'w-[49%] max-w-[960px] min-w-[380px]'
-      : 'w-[40%] max-w-[760px] min-w-[360px]'
-    : drawerWidth === 'wide'
-    ? 'w-[62vw] max-w-[1200px]'
-    : drawerWidth === 'half'
-    ? 'w-[48vw] max-w-[960px]'
-    : 'w-[40vw] max-w-[760px]';
+      ? 'w-[48vw] max-w-[960px]'
+      : 'w-[40vw] max-w-[760px]';
+
+  const presetOptions = [
+    { label: '40/60', mainRatio: 40 },
+    { label: '50/50', mainRatio: 50 },
+    { label: '60/40', mainRatio: 60 },
+  ];
 
   return (
     <aside
       aria-label={`Panel Pendamping ${companionMeta.label}`}
+      style={isDockedSplit ? { width: `${companionWidthPct}%` } : undefined}
       className={`wms-split-pane hidden lg:flex flex-col ${
         isDockedSplit
-          ? `${widthClass} shrink-0 border-l border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 sticky top-[44px] h-[calc(100vh-44px)] z-20 shadow-lg`
-          : `fixed top-[44px] right-0 bottom-0 ${widthClass} z-40 border-l border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 shadow-2xl`
-      } transition-all duration-200 print:hidden`}
+          ? 'min-w-[360px] max-w-[70%] h-full shrink-0 border-l border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 z-20 shadow-lg'
+          : `fixed top-[44px] right-0 bottom-0 ${floatingWidthClass} z-40 border-l border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 shadow-2xl`
+      } ${isResizing ? '' : 'transition-[width] duration-150'} print:hidden`}
     >
       {/* Top Header of Companion Panel */}
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 shrink-0">
-            <CompanionIcon className="w-4 h-4" />
+          <div className="p-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 shrink-0">
+            <CompanionIcon className="w-3.5 h-3.5" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
                 {companionMeta.label}
               </span>
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 shrink-0">
-                Panel Pendamping
+              <span className="hidden xl:inline-block px-1.5 py-0.2 rounded text-[9px] font-extrabold uppercase bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 shrink-0">
+                Pendamping
               </span>
             </div>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-              Aktif berdampingan dengan {mainMeta.shortLabel}
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+              Berdampingan dengan {mainMeta.shortLabel}
             </p>
           </div>
         </div>
 
-        {/* Controls: Mode (Berdampingan vs Mengambang), Ukuran Lebar, Tukar, Tutup */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Controls: Preset Lebar / Mode (Berdampingan vs Mengambang), Tukar, Tutup */}
+        <div className="flex items-center gap-1 shrink-0">
+          {isDockedSplit && onSetSplitRatio ? (
+            <div
+              className="hidden xl:inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700"
+              role="group"
+              aria-label="Rasio lebar panel"
+            >
+              {presetOptions.map((opt) => {
+                const isActive = Math.abs(clampedMainRatio - opt.mainRatio) <= 2;
+                return (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => onSetSplitRatio(opt.mainRatio)}
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold font-mono tabular-nums transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                    title={`Atur rasio panel kiri/kanan ${opt.label}`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                setDrawerWidth((prev) =>
+                  prev === 'normal' ? 'half' : prev === 'half' ? 'wide' : 'normal'
+                )
+              }
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 cursor-pointer"
+              title="Ubah lebar Panel Samping (40% / 48% / 62%)"
+            >
+              {drawerWidth === 'wide' ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setIsDockedSplit((prev) => !prev)}
-            className="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 cursor-pointer"
+            onClick={handleToggleDocked}
+            className="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 cursor-pointer whitespace-nowrap"
             title={
               isDockedSplit
                 ? 'Saat ini: Mode Berdampingan (Tidak menutupi halaman kiri). Klik untuk ubah ke Mode Mengambang (Slide-Over).'
@@ -512,47 +574,31 @@ export const DesktopCompanionDrawer: React.FC<DesktopCompanionDrawerProps> = ({
 
           <button
             type="button"
-            onClick={() =>
-              setDrawerWidth((prev) =>
-                prev === 'normal' ? 'half' : prev === 'half' ? 'wide' : 'normal'
-              )
-            }
-            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 cursor-pointer"
-            title="Ubah lebar Panel Samping (40% / 50% / 62%)"
-          >
-            {drawerWidth === 'wide' ? (
-              <Minimize2 className="w-3.5 h-3.5" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
             onClick={() => onSwapWithMain(companionPage)}
-            className="px-2 py-1 rounded-lg text-[10px] font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 hover:text-indigo-600 border border-slate-200 dark:border-slate-700 cursor-pointer"
+            className="px-2 py-1 rounded-lg text-[10px] font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 hover:text-indigo-600 border border-slate-200 dark:border-slate-700 cursor-pointer whitespace-nowrap"
             title={`Jadikan ${companionMeta.shortLabel} sebagai layar utama di kiri dan pindahkan ${mainMeta.shortLabel} ke kanan`}
           >
-            ⇄ Tukar Posisi
+            ⇄ Tukar
           </button>
 
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200/60 dark:border-rose-800/60 cursor-pointer"
+            className="p-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200/60 dark:border-rose-800/60 cursor-pointer"
             title="Tutup Panel Pendamping"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
       {/* Scrollable Body of Companion Panel */}
       <div
+        data-wms-scroll-pane={companionPage === 'live_chat' ? undefined : 'true'}
         className={
           companionPage === 'live_chat'
             ? 'flex-1 flex flex-col min-h-0 overflow-hidden p-0'
-            : 'flex-1 overflow-y-auto overflow-x-auto p-2 sm:p-3'
+            : 'flex-1 overflow-y-auto overflow-x-clip p-2'
         }
       >
         <div

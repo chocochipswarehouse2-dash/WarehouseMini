@@ -45,6 +45,7 @@ import {
   DesktopCompanionDrawer,
   getWorkspacePageMeta,
 } from './components/common/DesktopWorkspaceTabBar';
+import { WorkspacePaneProvider } from './contexts/WorkspacePaneContext';
 import {
   NotificationHubModal,
   NotificationHubButton,
@@ -1916,7 +1917,88 @@ export default function App() {
     }
     return null;
   });
+  const [isDockedSplit, setIsDockedSplit] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = localStorage.getItem('wms_split_docked_v1');
+      if (saved === 'false') return false;
+    } catch {}
+    return true;
+  });
+  const [splitRatio, setSplitRatio] = useState<number>(() => {
+    if (typeof window === 'undefined') return 50;
+    try {
+      const saved = Number(localStorage.getItem('wms_split_pane_ratio_v1'));
+      if (Number.isFinite(saved) && saved >= 30 && saved <= 70) return saved;
+    } catch {}
+    return 50;
+  });
+  const [isDraggingSplitter, setIsDraggingSplitter] = useState<boolean>(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const prevUsernameRef = useRef<string | null>(session?.username || null);
+
+  const handleToggleDockedSplit = useCallback(() => {
+    setIsDockedSplit((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wms_split_docked_v1', String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const handleSetSplitRatio = useCallback((nextRatio: number) => {
+    const clamped = Math.max(30, Math.min(70, Math.round(nextRatio)));
+    setSplitRatio(clamped);
+    try {
+      localStorage.setItem('wms_split_pane_ratio_v1', String(clamped));
+    } catch {}
+  }, []);
+
+  const handleSplitPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      const containerEl = splitContainerRef.current;
+      if (!containerEl) return;
+      e.preventDefault();
+      setIsDraggingSplitter(true);
+      document.body.classList.add('wms-split-resizing');
+
+      const updateRatio = (clientX: number) => {
+        const rect = containerEl.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = ((clientX - rect.left) / rect.width) * 100;
+        const clamped = Math.max(30, Math.min(70, Math.round(pct)));
+        setSplitRatio(clamped);
+      };
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+        updateRatio(moveEv.clientX);
+      };
+
+      const onPointerUp = (upEv: PointerEvent) => {
+        const rect = containerEl.getBoundingClientRect();
+        if (rect.width > 0) {
+          const pct = ((upEv.clientX - rect.left) / rect.width) * 100;
+          const clamped = Math.max(30, Math.min(70, Math.round(pct)));
+          setSplitRatio(clamped);
+          try {
+            localStorage.setItem('wms_split_pane_ratio_v1', String(clamped));
+          } catch {}
+        }
+        setIsDraggingSplitter(false);
+        document.body.classList.remove('wms-split-resizing');
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+    },
+    []
+  );
 
   // Sinkronkan ref + persist tata letak halaman kerja (0-egress, localStorage) agar tetap terbuka setelah update/reload
   useEffect(() => {
@@ -5409,18 +5491,47 @@ export default function App() {
         )}
 
         {/* Main Content Area + Optional Desktop Companion Drawer */}
-        <div className="flex-1 flex flex-row min-w-0 w-full max-w-full items-start">
+        <div
+          ref={splitContainerRef}
+          className={`flex-1 flex flex-row min-w-0 w-full max-w-full ${
+            isDesktopViewport && session && companionPage && isDockedSplit && canAccessPage(session, companionPage)
+              ? 'h-[calc(100vh-44px)] overflow-hidden items-stretch print:h-auto print:overflow-visible'
+              : 'items-start'
+          }`}
+        >
           <main
+            data-wms-scroll-pane={
+              isDesktopViewport && session && companionPage && isDockedSplit && canAccessPage(session, companionPage)
+                ? 'true'
+                : undefined
+            }
             className={`flex-1 min-w-0 w-full max-w-full print:p-0 print:m-0 ${
-              isDesktopViewport && companionPage ? 'wms-split-pane overflow-x-auto' : ''
+              isDesktopViewport && session && companionPage && isDockedSplit && canAccessPage(session, companionPage)
+                ? 'wms-split-pane h-full overflow-y-auto overflow-x-clip print:h-auto print:overflow-visible'
+                : isDesktopViewport && companionPage
+                ? 'wms-split-pane overflow-x-clip'
+                : ''
             } ${
               activePage === 'live_chat'
                 ? 'p-0 pb-[calc(76px+env(safe-area-inset-bottom))] lg:pb-0'
                 : isDesktopViewport && companionPage
-                ? 'p-2 sm:p-3 pb-6'
+                ? 'p-2 sm:p-2.5 pb-6'
                 : 'px-1 pt-1.5 sm:p-4 lg:p-6 pb-24 lg:pb-6'
             }`}
           >
+            <WorkspacePaneProvider
+              isSplitView={Boolean(
+                isDesktopViewport && session && companionPage && isDockedSplit && canAccessPage(session, companionPage)
+              )}
+              paneRole={
+                isDesktopViewport && session && companionPage && isDockedSplit && canAccessPage(session, companionPage)
+                  ? 'primary'
+                  : 'single'
+              }
+              activePage={activePage}
+              companionPage={companionPage}
+              className="w-full min-w-0"
+            >
             {session && !canAccessPage(session, activePage) ? (
               <div className="min-h-[60vh] flex items-center justify-center p-4">
                 <div className="max-w-md w-full bg-white dark:bg-[#101726] border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center shadow-lg space-y-4">
@@ -5820,7 +5931,29 @@ export default function App() {
                 </React.Suspense>
               </ErrorBoundary>
             )}
+            </WorkspacePaneProvider>
           </main>
+
+          {/* Interactive Vertical Resizer Divider (Docked Split Mode >= 1024px) */}
+          {isDesktopViewport && session && companionPage && isDockedSplit && canAccessPage(session, companionPage) && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Ubah lebar panel berdampingan"
+              title="Geser untuk ubah lebar panel · Klik ganda untuk reset 50/50"
+              onPointerDown={handleSplitPointerDown}
+              onDoubleClick={() => handleSetSplitRatio(50)}
+              className="hidden lg:flex w-2 -mx-0.5 cursor-col-resize group shrink-0 relative z-30 items-center justify-center print:hidden hover:bg-indigo-500/10 transition-colors"
+            >
+              <div
+                className={`w-[3px] h-12 rounded-full transition-colors ${
+                  isDraggingSplitter
+                    ? 'bg-indigo-600'
+                    : 'bg-slate-300 dark:bg-slate-700 group-hover:bg-indigo-500'
+                }`}
+              />
+            </div>
+          )}
 
           {/* Desktop-Only Slide-Over / Side-by-Side Companion Drawer (>= 1024px) */}
           {isDesktopViewport && session && companionPage && canAccessPage(session, companionPage) && (
@@ -5829,7 +5962,19 @@ export default function App() {
               activePage={activePage}
               onClose={() => setCompanionPage(null)}
               onSwapWithMain={handleSwapCompanionWithMain}
+              isDockedSplit={isDockedSplit}
+              onToggleDockedSplit={handleToggleDockedSplit}
+              splitRatio={splitRatio}
+              onSetSplitRatio={handleSetSplitRatio}
+              isResizing={isDraggingSplitter}
             >
+              <WorkspacePaneProvider
+                isSplitView={true}
+                paneRole="companion"
+                activePage={activePage}
+                companionPage={companionPage}
+                className={companionPage === 'live_chat' ? 'flex-1 flex flex-col min-h-0 h-full w-full' : 'w-full min-w-0'}
+              >
               <ErrorBoundary fallbackTitle="Kendala Memuat Panel Samping" onReset={() => setCompanionPage(null)}>
                 <React.Suspense fallback={<div className="flex justify-center p-8"><span className="animate-spin text-2xl">⏳</span></div>}>
                   {companionPage === 'dashboard' && (
@@ -6021,6 +6166,7 @@ export default function App() {
                   )}
                 </React.Suspense>
               </ErrorBoundary>
+              </WorkspacePaneProvider>
             </DesktopCompanionDrawer>
           )}
         </div>
@@ -6065,6 +6211,7 @@ export default function App() {
           productCatalog={productDatabase}
           onNotify={showToast}
           allSkus={allFloatingLiveChatSkus}
+          isCompactSplit={Boolean(isDesktopViewport && companionPage)}
           onQuickSearchContext={(tagLabel) => {
             showToast(`Tag Referensi: ${tagLabel}`, 'info');
           }}

@@ -911,9 +911,12 @@ html[data-reduced-motion="true"] *::after {
 .wms-split-pane {
   container-type: inline-size;
 }
-.wms-split-pane table.lg\:table-fixed,
-.wms-split-pane table.table-fixed {
-  min-width: 820px;
+
+/* Smooth column resize drag cursor */
+body.wms-split-resizing,
+body.wms-split-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 /* Bulletproof Sticky Table Header — ONLY <thead> sticks below topbar while top toolbars scroll away */

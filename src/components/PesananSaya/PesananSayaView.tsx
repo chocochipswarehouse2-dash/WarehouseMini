@@ -21,6 +21,7 @@ import {
 } from '../../services/unifiedOrdersService';
 import { OnlineDailyCutoffReportModal } from './OnlineFulfilment/OnlineDailyCutoffReportModal';
 import { canAccessOrderAnalyticsTab } from '../../services/orderAnalyticsService';
+import { useWorkspacePane } from '../../contexts/WorkspacePaneContext';
 
 interface PesananSayaViewProps {
   session: UserSession | null;
@@ -58,6 +59,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
   isPageVisible = true,
   isDesktopViewport = true,
 }) => {
+  const { isCompactPane } = useWorkspacePane();
   const userIsAdmin = isSuperadmin(session);
   const allowedUnifiedChannels = useMemo(
     () => resolveAllowedUnifiedChannels(session),
@@ -232,7 +234,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
   );
 
   return (
-    <div className="flex flex-col space-y-2 sm:space-y-3 pb-2 sm:pb-3">
+    <div className={`flex flex-col ${isCompactPane ? 'space-y-1.5 pb-2' : 'space-y-2 sm:space-y-3 pb-2 sm:pb-3'}`}>
       {/* Liquid Glass Sliding Pill & Mobile Expanding Channel Tabs */}
       <div className="shrink-0 print:hidden flex items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
@@ -260,12 +262,16 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
               setCutoffInitialMarketplaces(undefined);
               setShowCutoffReportModal(true);
             }}
-            className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/70 inline-flex items-center gap-1.5 shrink-0 shadow-xs transition-colors cursor-pointer"
+            className={`h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/70 inline-flex items-center gap-1.5 shrink-0 shadow-xs transition-colors cursor-pointer ${
+              isCompactPane ? 'px-2' : 'px-3'
+            }`}
             title="Rekap Laporan Cut-Off Harian (PDF & Excel)"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span className="hidden sm:inline">Rekap Cut-Off</span>
-            <span className="sm:hidden">Cut-Off</span>
+            <span className={isCompactPane ? 'inline' : 'hidden sm:inline'}>
+              {isCompactPane ? 'Cut-Off' : 'Rekap Cut-Off'}
+            </span>
+            {!isCompactPane && <span className="sm:hidden">Cut-Off</span>}
           </button>
         )}
       </div>

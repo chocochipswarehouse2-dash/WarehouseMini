@@ -29,6 +29,7 @@ import { MANUAL_COURIER_GROUP_LABELS, MANUAL_COURIER_GROUP_ORDER } from '../../s
 import { OutletContactInfo } from '../../services/gasManualShipment';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
 import { PageInfoButton } from '../common/PageInfoButton';
+import { useWorkspacePane } from '../../contexts/WorkspacePaneContext';
 
 export type RekapStageTab = 'baru' | 'diproses' | 'menunggu_pickup' | 'selesai' | 'batal' | 'semua';
 export type RekapStoreDirection = 'all' | 'outgoing' | 'incoming';
@@ -262,6 +263,7 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   onBatchPrintAlterSpk,
 }) => {
   const utilsBtnRef = useRef<HTMLButtonElement>(null);
+  const { isCompactPane } = useWorkspacePane();
 
   const activeFilterCount =
     (filterCourierGroup !== 'ALL' ? 1 : 0) +
@@ -291,10 +293,14 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   ];
 
   return (
-    <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3 transition-colors">
+    <div
+      className={`bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 transition-colors ${
+        isCompactPane ? 'p-2.5 space-y-2' : 'p-3 sm:p-4 space-y-3'
+      }`}
+    >
       {/* 1. HEADER BAR: Title + Count + Quick Actions + View Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0">
-        <div className="min-w-[240px] flex-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 min-w-0">
+        <div className={`${isCompactPane ? 'min-w-[160px]' : 'min-w-[240px]'} flex-1`}>
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-[15px] sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
               Rekap Pesanan Manual Shipment

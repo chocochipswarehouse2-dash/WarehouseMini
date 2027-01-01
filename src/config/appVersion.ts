@@ -15,20 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.23.3",
-  "versionCode": 42303,
-  "buildDate": "30 Desember 2026",
-  "buildHash": "wms-261230-v42303-1621",
-  "releaseTitle": "WMS v4.23.3 — Filter KPI Interaktif & Fix Chat Langsung Store/Warehouse Cek SJ",
+  "version": "v4.24.0",
+  "versionCode": 42400,
+  "buildDate": "1 Januari 2027",
+  "buildHash": "wms-270101-v42400-1424",
+  "releaseTitle": "WMS v4.24.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Menjadikan 4 kartu ringkasan KPI Cek Surat Jalan Store (Total Qty SJ, Qty Fisik Dicek, Selisih Kurang, Selisih Lebih/Ekstra) interaktif sebagai filter daftar produk termasuk mode Sudah Dicek",
-    "Perbaikan bug self-DM tombol Chat Langsung saat login @warehouse pada SJ yang diimpor sendiri dan label dinamis Chat Langsung Store / Chat Store",
-    "Perbaikan mapping username store di resolveStoreUsernameHint sesuai data live wms_users (chocolvt, chocolwt, chocoblws, chocobpms, chocopnk, chocoepm, chocopim)"
+    "Optimasi tampilan & alur kerja Mode Berdampingan (Split View): panel adaptif bebas gepeng + pembatas geser (30-70%), input Resi & Deskripsi penuh anti-terpotong, serta jembatan pencarian cepat Tagihan JNE <-> Pesanan Saya"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.23.3",
+    "versionCode": 42303,
+    "buildDate": "30 Desember 2026",
+    "buildHash": "wms-261230-v42303-1621",
+    "releaseTitle": "WMS v4.23.3 — Filter KPI Interaktif & Fix Chat Langsung Store/Warehouse Cek SJ",
+    "releaseNotes": [
+      "Menjadikan 4 kartu ringkasan KPI Cek Surat Jalan Store (Total Qty SJ, Qty Fisik Dicek, Selisih Kurang, Selisih Lebih/Ekstra) interaktif sebagai filter daftar produk termasuk mode Sudah Dicek",
+      "Perbaikan bug self-DM tombol Chat Langsung saat login @warehouse pada SJ yang diimpor sendiri dan label dinamis Chat Langsung Store / Chat Store",
+      "Perbaikan mapping username store di resolveStoreUsernameHint sesuai data live wms_users (chocolvt, chocolwt, chocoblws, chocobpms, chocopnk, chocoepm, chocopim)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.23.2",
     "versionCode": 42302,

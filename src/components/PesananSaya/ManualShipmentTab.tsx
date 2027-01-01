@@ -12,6 +12,12 @@ import { OrderActionSheet } from './OrderActionSheet';
 import { OrderDetailModal } from './OrderDetailModal';
 import { RekapOrderViews } from './RekapOrderViews';
 import { RekapToolbar } from './RekapToolbar';
+import { useWorkspacePane } from '../../contexts/WorkspacePaneContext';
+import {
+  WMS_SPLIT_SEARCH_PESANAN_EVENT,
+  SplitSearchPesananPayload,
+  dispatchSplitFillJneDesc,
+} from '../../utils/splitPaneBridge';
 import { ManualProcessBatchModal } from './ManualProcessBatchModal';
 import { ManualReprintBatchModal, ManualReprintDocType } from './ManualReprintBatchModal';
 import { compressImage } from '../../utils/imageCompressor';
@@ -242,6 +248,27 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   const [actionSheetOrder, setActionSheetOrder] = useState<ManualShipmentOrder | null>(null);
   const [sendingReminderOrderKey, setSendingReminderOrderKey] = useState<string | null>(null);
   const [isRekapUtilsMenuOpen, setIsRekapUtilsMenuOpen] = useState(false);
+  const { isSplitView } = useWorkspacePane();
+  const [splitJneContext, setSplitJneContext] = useState<SplitSearchPesananPayload | null>(null);
+
+  useEffect(() => {
+    if (!isSplitView && splitJneContext) {
+      setSplitJneContext(null);
+    }
+  }, [isSplitView, splitJneContext]);
+
+  useEffect(() => {
+    const handleSplitSearch = (ev: Event) => {
+      const payload = (ev as CustomEvent<SplitSearchPesananPayload>).detail;
+      if (!payload || !payload.query) return;
+      setActiveTab('rekap');
+      setStageTab('semua');
+      setSearchTerm(payload.query);
+      setSplitJneContext(payload);
+    };
+    window.addEventListener(WMS_SPLIT_SEARCH_PESANAN_EVENT, handleSplitSearch);
+    return () => window.removeEventListener(WMS_SPLIT_SEARCH_PESANAN_EVENT, handleSplitSearch);
+  }, []);
 
   const handleSetViewMode = (mode: 'table' | 'card') => {
     setViewMode(mode);
@@ -6631,9 +6658,56 @@ _WMS Warehouse System_`;
               />
             );
           })()}
+          {splitJneContext && (
+            <div className="mx-2 mt-2 mb-1 px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Search className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span className="font-semibold text-indigo-900 dark:text-indigo-200 truncate">
+                  Dari Tagihan JNE: <b>{splitJneContext.sourceReceiver || '-'}</b>
+                </span>
+                <span className="font-mono text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
+                  {splitJneContext.sourceResi}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setSplitJneContext(null);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-semibold hover:bg-indigo-100/60 cursor-pointer"
+                >
+                  Reset Cari
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSplitJneContext(null)}
+                  title="Tutup konteks Tagihan JNE"
+                  aria-label="Tutup konteks Tagihan JNE"
+                  className="p-0.5 rounded text-indigo-500 hover:text-indigo-800 dark:hover:text-indigo-200 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           <RekapOrderViews
             viewMode={viewMode}
             filteredOrders={filteredOrders}
+            splitJneContext={splitJneContext}
+            onSendOrderNoToJne={(orderNo) => {
+              if (!splitJneContext || !orderNo) return;
+              dispatchSplitFillJneDesc({
+                targetResi: splitJneContext.sourceResi,
+                deskripsi: orderNo,
+                sourceOrderNo: orderNo,
+              });
+              onShowToast(
+                `No. Pesanan ${orderNo} dikirim ke Deskripsi Tagihan JNE — periksa lalu tekan Enter untuk simpan.`,
+                'info'
+              );
+            }}
             directionScopedOrdersCount={directionScopedOrders.length}
             stageTab={stageTab}
             searchTerm={searchTerm}

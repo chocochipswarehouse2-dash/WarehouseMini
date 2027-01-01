@@ -33,8 +33,17 @@ import {
   Calendar,
   Building2,
   Truck,
+  Columns2,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { KargoRekapTab } from './KargoRekapTab';
+import { useWorkspacePane } from '../contexts/WorkspacePaneContext';
+import {
+  WMS_SPLIT_FILL_JNE_DESC_EVENT,
+  SplitFillJneDescPayload,
+  dispatchSplitSearchPesanan,
+} from '../utils/splitPaneBridge';
 import { UserSession } from '../types';
 import { canManageJneRekap } from '../services/permissions';
 import { AppActionSheet, AppActionGroup } from './common/AppActionSheet';
@@ -111,6 +120,12 @@ const ACTIVE_TOP_TAB_STORAGE_KEY = 'wms_tagihan_top_tab';
 type TagihanTopTab = 'member' | 'corporate' | 'kargo';
 
 export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast }) => {
+  const { isCompactPane, isUltraCompactPane, isSplitView, activePage, companionPage } =
+    useWorkspacePane();
+  const isPairedWithPesanan =
+    isSplitView && (activePage === 'pesanan_saya' || companionPage === 'pesanan_saya');
+  const [forceWideTableInSplit, setForceWideTableInSplit] = useState<boolean>(false);
+  const [expandKpiInSplit, setExpandKpiInSplit] = useState<boolean>(false);
   const canManage = useMemo(() => canManageJneRekap(session), [session]);
   const operatorName = session?.username || 'WMS User';
 
@@ -192,6 +207,15 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
   const [editingResi, setEditingResi] = useState<string | null>(null);
   const [editDeskripsiValue, setEditDeskripsiValue] = useState<string>('');
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!editingResi) return;
+    const rafId = requestAnimationFrame(() => {
+      inlineInputRef.current?.focus();
+      inlineInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [editingResi]);
 
   // Utility Popover Header (`⋯`)
   const [isUtilityMenuOpen, setIsUtilityMenuOpen] = useState<boolean>(false);
@@ -825,6 +849,30 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
     setEditDeskripsiValue(rec.deskripsi || '');
   };
 
+  // Listen to human-verified Split Bridge fill request from Pesanan Saya (NEVER auto-saves)
+  useEffect(() => {
+    const handleFillDesc = (ev: Event) => {
+      const payload = (ev as CustomEvent<SplitFillJneDescPayload>).detail;
+      if (!payload?.targetResi) return;
+      const targetKey = cleanResi(payload.targetResi);
+      const exists = records.some((r) => cleanResi(r.no_resi) === targetKey);
+      if (!exists) {
+        onShowToast(
+          `Resi ${payload.targetResi} tidak ditemukan di tab ${activeConfig.label}.`,
+          'warning'
+        );
+        return;
+      }
+      setActiveTopTab(activeSheetTab);
+      setCategoryTab('ALL');
+      setSearchQuery(payload.targetResi);
+      setEditingResi(targetKey);
+      setEditDeskripsiValue(payload.deskripsi || '');
+    };
+    window.addEventListener(WMS_SPLIT_FILL_JNE_DESC_EVENT, handleFillDesc);
+    return () => window.removeEventListener(WMS_SPLIT_FILL_JNE_DESC_EVENT, handleFillDesc);
+  }, [records, activeConfig.label, activeSheetTab, onShowToast]);
+
   // Save Inline Deskripsi to Google Sheets (+ optional auto-advance to next row)
   const commitInlineDeskripsi = async (targetResi: string, advanceNext: boolean = false) => {
     const cleanTarget = cleanResi(targetResi);
@@ -1318,9 +1366,19 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
   ];
 
   return (
-    <div className="w-full max-w-full p-0 sm:px-4 lg:px-6 sm:py-4 pb-24 lg:pb-6 space-y-3 sm:space-y-4">
+    <div
+      className={`w-full max-w-full ${
+        isCompactPane
+          ? 'p-0 pb-6 space-y-2.5'
+          : 'p-0 sm:px-4 lg:px-6 sm:py-4 pb-24 lg:pb-6 space-y-3 sm:space-y-4'
+      }`}
+    >
       {/* 1. HEADER TOOLBAR (2 Tab Tagihan: JNEmember | JNECorporated + Maks 1 Tombol Primary) */}
-      <div className="bg-white dark:bg-slate-900 border-b sm:border border-slate-200 dark:border-slate-800 sm:rounded-2xl px-3 py-3 sm:p-4 shadow-2xs space-y-3">
+      <div
+        className={`bg-white dark:bg-slate-900 border-b sm:border border-slate-200 dark:border-slate-800 sm:rounded-2xl shadow-2xs ${
+          isCompactPane ? 'p-2.5 space-y-2' : 'px-3 py-3 sm:p-4 space-y-3'
+        }`}
+      >
         <div className="flex flex-wrap items-start sm:items-center justify-between gap-3">
           <div className="min-w-[240px] flex-1">
             <div className="flex items-center gap-2 flex-wrap">
@@ -1615,8 +1673,71 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
         <KargoRekapTab session={session} onShowToast={onShowToast} />
       ) : (
         <>
-      {/* 2. KPI SUMMARY CARDS (4 Kartu Interaktif) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 px-1.5 sm:px-0">
+      {/* 2. KPI SUMMARY (Compact 1-line strip in Split Pane, 4 Cards on Full Screen) */}
+      {isCompactPane && !expandKpiInSplit ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+            <span className="font-mono font-extrabold tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
+              Rp {metrics.totalAmount.toLocaleString('id-ID')}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCategoryTab('ALL')}
+              className={`font-semibold tabular-nums cursor-pointer hover:underline whitespace-nowrap ${
+                categoryTab === 'ALL' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {filteredRecords.length.toLocaleString('id-ID')} resi
+            </button>
+            <button
+              type="button"
+              onClick={() => setCategoryTab(categoryTab === 'FILLED' ? 'ALL' : 'FILLED')}
+              className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400 cursor-pointer hover:underline whitespace-nowrap"
+            >
+              Lengkap {categoryCounts.FILLED.toLocaleString('id-ID')} (
+              {records.length > 0
+                ? categoryCounts.EMPTY > 0
+                  ? `${Math.min(99, Math.floor((categoryCounts.FILLED / records.length) * 100))}%`
+                  : '100%'
+                : '0%'}
+              )
+            </button>
+            <button
+              type="button"
+              onClick={() => setCategoryTab(categoryTab === 'EMPTY' ? 'ALL' : 'EMPTY')}
+              className={`font-bold tabular-nums cursor-pointer hover:underline whitespace-nowrap ${
+                categoryCounts.EMPTY > 0
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              Perlu Deskripsi {categoryCounts.EMPTY.toLocaleString('id-ID')}
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpandKpiInSplit(true)}
+            className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 shrink-0 cursor-pointer"
+          >
+            <span>Detail KPI</span>
+            <ChevronDown className="w-3 h-3" />
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {isCompactPane && (
+            <div className="flex justify-end px-1">
+              <button
+                type="button"
+                onClick={() => setExpandKpiInSplit(false)}
+                className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-500 hover:text-indigo-600 cursor-pointer"
+              >
+                <span>Ringkas KPI</span>
+                <ChevronUp className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 px-1.5 sm:px-0">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 sm:p-3.5 shadow-2xs">
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Total Tagihan
@@ -1705,6 +1826,8 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
           </div>
         </button>
       </div>
+        </div>
+      )}
 
       {/* 3. SWIPE CATEGORY TABS + SEARCH & COLLAPSIBLE FILTER */}
       <div className="bg-white dark:bg-slate-900 border-y sm:border border-slate-200 dark:border-slate-800 sm:rounded-2xl p-2.5 sm:p-3.5 space-y-2.5 shadow-2xs">
@@ -2013,9 +2136,272 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
           </div>
         ) : viewMode === 'table' ? (
           <>
+            {/* A0. DESKTOP SPLIT-PANE OPERATIONAL LIST (Default when Split Pane width < 1040px) */}
+            {isCompactPane && !forceWideTableInSplit && (
+              <div className="hidden md:block">
+                <div className="px-3 py-1.5 bg-slate-50/95 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] sticky top-0 z-10">
+                  <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={isAllCurrentPageSelected}
+                      onChange={toggleSelectCurrentPage}
+                      className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                    />
+                    <span>Pilih Halaman Ini ({paginatedRecords.length})</span>
+                  </label>
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setForceWideTableInSplit(false)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-2xs cursor-pointer"
+                    >
+                      <Columns2 className="w-3 h-3 shrink-0" />
+                      <span>Ringkas Split</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForceWideTableInSplit(true)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <TableIcon className="w-3 h-3 shrink-0" />
+                      <span>Tabel Lebar</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {paginatedRecords.map((rec) => {
+                    const resiKey = cleanResi(rec.no_resi);
+                    const isSelected = selectedResiSet.has(resiKey);
+                    const isEditingThis = editingResi === resiKey;
+                    const isSavingThis = savingResiSet.has(resiKey);
+                    const isSavedFlash = savedFlashResiSet.has(resiKey);
+
+                    return (
+                      <div
+                        key={rec.id}
+                        className={`px-3 py-2.5 space-y-1.5 transition-colors ${
+                          isSelected
+                            ? 'bg-indigo-50/55 dark:bg-indigo-950/30'
+                            : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                        }`}
+                      >
+                        {/* Row 1: Checkbox + FULL Unclipped Resi + Date + Service + Nominal */}
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectResi(rec.no_resi)}
+                              className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                            />
+                            <span className="font-mono text-xs font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
+                              {rec.no_resi}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => copyToClipboard(rec.no_resi)}
+                              title="Salin nomor resi"
+                              className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 shrink-0 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                            <span className="text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                              {[
+                                formatDisplayDateJne(rec.tanggal),
+                                rec.row_number ? `#${rec.row_number}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                            {renderServiceBadge(rec.layanan)}
+                            {isCorporate && renderPaymentBadge(rec.status_pembayaran)}
+                          </div>
+                          <div className="text-right font-mono tabular-nums shrink-0">
+                            <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                              Rp {(rec.nominal || 0).toLocaleString('id-ID')}
+                            </span>
+                            {isCorporate && (rec.asuransi || 0) > 0 && (
+                              <span className="ml-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                (Asr Rp {(rec.asuransi || 0).toLocaleString('id-ID')})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Row 2: Receiver + Destination + Shipper + Split Bridge "Cari di Pesanan" */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+                          <div className="min-w-0 flex-1 text-xs">
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {rec.nama_tujuan || '-'}
+                            </span>
+                            {rec.alamat_tujuan && rec.alamat_tujuan !== '-' && (
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-1.5">
+                                · {rec.alamat_tujuan}
+                              </span>
+                            )}
+                            {[rec.nama_pengirim, rec.agen].filter(Boolean).length > 0 && (
+                              <span className="text-[10px] text-slate-400 dark:text-slate-500 ml-1.5">
+                                · {[rec.nama_pengirim, rec.agen].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
+                          </div>
+                          {isPairedWithPesanan && rec.nama_tujuan && rec.nama_tujuan !== '-' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                dispatchSplitSearchPesanan({
+                                  query: rec.nama_tujuan,
+                                  sourceResi: rec.no_resi,
+                                  sourceReceiver: rec.nama_tujuan,
+                                  sourceSheet: activeSheetTab,
+                                });
+                                onShowToast(
+                                  `Mencari "${rec.nama_tujuan}" di Pesanan Saya...`,
+                                  'info'
+                                );
+                              }}
+                              title={`Cari pesanan atas nama ${rec.nama_tujuan} di panel Pesanan Saya`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 shrink-0 cursor-pointer whitespace-nowrap"
+                            >
+                              <Search className="w-3 h-3 shrink-0" />
+                              <span>Cari di Pesanan</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Row 3: Full-width Inline Deskripsi + Action Controls (Zero Clipping) */}
+                        <div className="pl-6 flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex-1 min-w-[220px]">
+                            {isEditingThis ? (
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <input
+                                    ref={inlineInputRef}
+                                    type="text"
+                                    value={editDeskripsiValue}
+                                    onChange={(e) => setEditDeskripsiValue(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitInlineDeskripsi(rec.no_resi, !e.shiftKey);
+                                      } else if (e.key === 'Escape') {
+                                        setEditingResi(null);
+                                      }
+                                    }}
+                                    placeholder="Ketik deskripsi, tekan Enter untuk simpan"
+                                    className="flex-1 min-w-[180px] h-8 px-2.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => commitInlineDeskripsi(rec.no_resi, false)}
+                                    className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>Simpan</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingResi(null)}
+                                    className="h-8 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold shrink-0 cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  {DESKRIPSI_QUICK_PRESETS.slice(0, 5).map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => {
+                                        setEditDeskripsiValue(preset);
+                                        inlineInputRef.current?.focus();
+                                      }}
+                                      className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-indigo-950/60 text-slate-600 dark:text-slate-300 hover:text-indigo-700 cursor-pointer"
+                                    >
+                                      {preset}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => startInlineEditDeskripsi(rec)}
+                                title={`Klik untuk isi atau ubah deskripsi (${activeConfig.label})`}
+                                className={`w-full text-left group rounded-lg px-2.5 py-1.5 transition-colors flex items-center justify-between gap-2 cursor-pointer text-xs ${
+                                  rec.deskripsi
+                                    ? 'bg-slate-50/80 hover:bg-slate-100 dark:bg-slate-800/50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold'
+                                    : 'bg-amber-50/75 hover:bg-amber-100/80 dark:bg-amber-950/35 dark:hover:bg-amber-950/55 border border-dashed border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 font-bold'
+                                }`}
+                              >
+                                <span className="truncate">
+                                  {rec.deskripsi || '+ Isi Deskripsi'}
+                                </span>
+                                <span className="inline-flex items-center gap-1 shrink-0">
+                                  {isSavingThis && (
+                                    <Loader2 className="w-3 h-3 animate-spin text-indigo-600" />
+                                  )}
+                                  {!isSavingThis && isSavedFlash && (
+                                    <span className="text-[10px] font-bold text-emerald-600">
+                                      Tersimpan
+                                    </span>
+                                  )}
+                                  <Edit2 className="w-3 h-3 text-slate-400 opacity-70 group-hover:opacity-100" />
+                                </span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="inline-flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => startInlineEditDeskripsi(rec)}
+                              className="h-8 px-2.5 rounded-lg text-[11px] font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap"
+                            >
+                              {rec.deskripsi ? 'Ubah' : 'Isi Deskripsi'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActionSheetRecord(rec)}
+                              title="Aksi lainnya"
+                              className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 flex items-center justify-center cursor-pointer shrink-0"
+                            >
+                              <MoreHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* A. DESKTOP EXECUTIVE TABLE (`hidden md:block`, `lg:table-fixed`) */}
-            <div className="hidden md:block w-full overflow-x-auto">
-              <table className="w-full lg:table-fixed text-left border-collapse">
+            {isCompactPane && forceWideTableInSplit && (
+              <div className="hidden md:flex items-center justify-between gap-2 px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400">
+                  Mode Tabel Lebar aktif (geser horizontal bila layar sempit)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setForceWideTableInSplit(false)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 font-bold cursor-pointer"
+                >
+                  <Columns2 className="w-3 h-3" />
+                  <span>Kembali ke Ringkas Split</span>
+                </button>
+              </div>
+            )}
+            <div
+              className={
+                isCompactPane && !forceWideTableInSplit
+                  ? 'hidden'
+                  : 'hidden md:block w-full overflow-x-auto'
+              }
+            >
+              <table className="w-full min-w-[880px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     <th className="w-10 px-3 py-2.5 text-center">
@@ -2026,16 +2412,16 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                         className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                       />
                     </th>
-                    <th className="lg:w-[17%] px-3 py-2.5">No. Resi &amp; Tanggal</th>
-                    <th className="lg:w-[25%] px-3 py-2.5">Deskripsi Pengiriman</th>
-                    <th className="lg:w-[22%] px-3 py-2.5">Penerima &amp; Tujuan</th>
+                    <th className="lg:w-[19%] px-3 py-2.5">No. Resi &amp; Tanggal</th>
+                    <th className="lg:w-[23%] px-3 py-2.5">Deskripsi Pengiriman</th>
+                    <th className="lg:w-[20%] px-3 py-2.5">Penerima &amp; Tujuan</th>
                     <th className="lg:w-[14%] px-3 py-2.5">
                       {isCorporate ? 'Layanan & Tagihan' : 'Layanan & Pengirim'}
                     </th>
                     <th className="lg:w-[11%] px-3 py-2.5 text-right">
                       {isCorporate ? 'Ongkir' : 'Amount'}
                     </th>
-                    <th className="lg:w-[11%] px-3 py-2.5 text-right">Aksi</th>
+                    <th className="lg:w-[13%] px-3 py-2.5 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
@@ -2064,20 +2450,17 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                           />
                         </td>
 
-                        {/* No. Resi & Tanggal */}
+                        {/* No. Resi & Tanggal (Full unclipped Resi) */}
                         <td className="px-3 py-2.5 align-top">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="font-mono font-bold text-slate-900 dark:text-white truncate"
-                              title={rec.no_resi}
-                            >
+                          <div className="flex items-start gap-1">
+                            <span className="font-mono font-bold text-slate-900 dark:text-white break-all leading-tight">
                               {rec.no_resi}
                             </span>
                             <button
                               type="button"
                               onClick={() => copyToClipboard(rec.no_resi)}
                               title="Salin nomor resi"
-                              className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 shrink-0 cursor-pointer"
+                              className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 shrink-0 mt-0.5 cursor-pointer"
                             >
                               <Copy className="w-3 h-3" />
                             </button>
@@ -2092,42 +2475,43 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                           </div>
                         </td>
 
-                        {/* Deskripsi Pengiriman (Inline Spreadsheet Edit) */}
+                        {/* Deskripsi Pengiriman (Inline Spreadsheet Edit — Stacked full-width input) */}
                         <td className="px-3 py-2 align-top">
                           {isEditingThis ? (
                             <div className="space-y-1.5">
+                              <input
+                                ref={inlineInputRef}
+                                type="text"
+                                value={editDeskripsiValue}
+                                onChange={(e) => setEditDeskripsiValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitInlineDeskripsi(rec.no_resi, !e.shiftKey);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingResi(null);
+                                  }
+                                }}
+                                placeholder="Ketik deskripsi, tekan Enter untuk simpan"
+                                className="w-full px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
+                              />
                               <div className="flex items-center gap-1">
-                                <input
-                                  ref={inlineInputRef}
-                                  type="text"
-                                  value={editDeskripsiValue}
-                                  onChange={(e) => setEditDeskripsiValue(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
-                                      commitInlineDeskripsi(rec.no_resi, !e.shiftKey);
-                                    } else if (e.key === 'Escape') {
-                                      setEditingResi(null);
-                                    }
-                                  }}
-                                  placeholder="Ketik deskripsi, tekan Enter untuk simpan"
-                                  className="flex-1 min-w-0 px-2.5 py-1 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
-                                />
                                 <button
                                   type="button"
                                   onClick={() => commitInlineDeskripsi(rec.no_resi, false)}
                                   title="Simpan deskripsi"
-                                  className="w-7 h-7 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                                  className="flex-1 h-7 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                                 >
-                                  <Check className="w-3.5 h-3.5" />
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Simpan</span>
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setEditingResi(null)}
                                   title="Batal"
-                                  className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                                  className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold shrink-0 cursor-pointer"
                                 >
-                                  <X className="w-3.5 h-3.5" />
+                                  Batal
                                 </button>
                               </div>
                               <div className="flex items-center gap-1 flex-wrap">
@@ -2382,7 +2766,15 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
           </>
         ) : (
           /* MODE 2: VERSI KARTU (Single-Elevation Native App Cards) */
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-4 p-2 sm:p-4 bg-slate-50/40 dark:bg-slate-950/30">
+          <div
+            className={`grid gap-2.5 ${
+              isUltraCompactPane
+                ? 'grid-cols-1 p-2'
+                : isCompactPane
+                ? 'grid-cols-1 sm:grid-cols-2 p-2'
+                : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 sm:gap-4 p-2 sm:p-4'
+            } bg-slate-50/40 dark:bg-slate-950/30`}
+          >
             {paginatedRecords.map((rec) => {
               const resiKey = cleanResi(rec.no_resi);
               const isSelected = selectedResiSet.has(resiKey);

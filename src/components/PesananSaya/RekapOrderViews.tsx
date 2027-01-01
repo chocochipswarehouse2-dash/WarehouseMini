@@ -26,6 +26,9 @@ import {
   ChevronDown,
   ChevronUp,
   X,
+  ArrowRight,
+  Columns2,
+  Table as TableIcon,
 } from 'lucide-react';
 import { ManualShipmentItem, ManualShipmentOrder, ManualCourierGroup, ProductItem } from '../../types';
 import {
@@ -49,6 +52,8 @@ import {
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { useWorkspacePane } from '../../contexts/WorkspacePaneContext';
+import type { SplitSearchPesananPayload } from '../../utils/splitPaneBridge';
 
 const COURIER_BADGE_CLASSES: Record<ManualCourierGroup, string> = {
   INSTAN:
@@ -149,6 +154,8 @@ export interface RekapOrderViewsProps {
   onRestoreSoldItem: (o: ManualShipmentOrder, it: ManualShipmentItem) => void;
   onRestoreCancelledOrder?: (o: ManualShipmentOrder) => void;
   onPreviewPhoto?: (url: string, photos?: string[]) => void;
+  splitJneContext?: SplitSearchPesananPayload | null;
+  onSendOrderNoToJne?: (orderNo: string) => void;
 }
 
 interface PrimaryActionMeta {
@@ -222,7 +229,11 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   onRestoreSoldItem,
   onRestoreCancelledOrder,
   onPreviewPhoto,
+  splitJneContext,
+  onSendOrderNoToJne,
 }) => {
+  const { isCompactPane, isUltraCompactPane } = useWorkspacePane();
+  const [forceWideTableInSplit, setForceWideTableInSplit] = useState<boolean>(false);
   const [expandedOrderKeys, setExpandedOrderKeys] = useState<Set<string>>(new Set());
   const [editingResiKey, setEditingResiKey] = useState<string | null>(null);
   const [inlineResiValue, setInlineResiValue] = useState<string>('');
@@ -240,9 +251,9 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [editingResiKey]);
 
-  const startInlineEditResi = (order: ManualShipmentOrder) => {
+  const startInlineEditResi = (order: ManualShipmentOrder, prefillValue?: string) => {
     setEditingResiKey(getOrderKey(order));
-    setInlineResiValue(order.no_resi || '');
+    setInlineResiValue(prefillValue !== undefined ? prefillValue : order.no_resi || '');
   };
 
   const commitInlineResi = async (order: ManualShipmentOrder, advanceNext: boolean = false) => {
@@ -876,12 +887,495 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
           })}
         </div>
 
+        {/* DESKTOP SPLIT-PANE OPERATIONAL LIST (Default when Split Pane width < 1040px) */}
+        {isCompactPane && !forceWideTableInSplit && (
+          <div className="hidden md:block">
+            <div className="px-3 py-1.5 bg-slate-50/95 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] sticky top-0 z-10">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {canAction && (
+                  <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      ref={(el) => {
+                        if (el) el.indeterminate = isSomeFilteredSelected;
+                      }}
+                      checked={isAllFilteredSelected}
+                      onChange={onToggleSelectAllFiltered}
+                      className="rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                    />
+                    <span>Pilih Semua ({filteredOrders.length})</span>
+                  </label>
+                )}
+              </div>
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setForceWideTableInSplit(false)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-2xs cursor-pointer"
+                >
+                  <Columns2 className="w-3 h-3 shrink-0" />
+                  <span>Ringkas Split</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForceWideTableInSplit(true)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                >
+                  <TableIcon className="w-3 h-3 shrink-0" />
+                  <span>Tabel 12-Kolom</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {filteredOrders.map((order) => {
+                const key = getOrderKey(order);
+                const checked = selectedOrders.has(key);
+                const seqNo = order.daily_seq_no || seqEstimateMap.get(key);
+                const courierGroup = classifyManualCourierGroup(order);
+                const courierLabel = MANUAL_COURIER_GROUP_LABELS[courierGroup] || 'Lainnya';
+                const badgeInfo = getOrderStatusBadgeInfo(order);
+                const primaryAction = getPrimaryAction(order);
+                const pic = getValidPersonPicName(
+                  order.pic_store ||
+                    order.alteration_repair_data?.pic_pemohon ||
+                    order.alteration_repair_data?.pic_kirim_store,
+                  order.nama_pengirim,
+                  outlets
+                );
+                const { mktItems, sjList, missingCount } = getOrderMktSjMeta(order);
+                const rawItems = Array.isArray(order.items) && order.items.length > 0 ? order.items : [];
+                const isExpanded = expandedOrderKeys.has(key);
+                const visibleItems = isExpanded ? rawItems : rawItems.slice(0, 3);
+                const hiddenCount = Math.max(0, rawItems.length - visibleItems.length);
+                const packInfo = getOrderPackingInfo?.(order);
+                const packTime = packInfo?.packed_at
+                  ? new Date(packInfo.packed_at).toLocaleTimeString('id-ID', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : '';
+                const orderCreatedStr = order.created_at
+                  ? new Date(order.created_at).toLocaleString('id-ID', {
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : '-';
+                const orderKeyForPicking = String(order.no_pesanan || order.id || '').trim();
+                const isEditingThisResi = editingResiKey === key;
+                const isSavingThisResi = savingResiKeys.has(key);
+                const isSavedFlashThisResi = savedFlashResiKeys.has(key);
+                const isJadwalStoreRow = Boolean(
+                  order.tgl_jadwal_kirim_store ||
+                    (isKirimKeStore(order) && !orderNeedsResi(order) && !order.no_resi)
+                );
+
+                return (
+                  <div
+                    key={key}
+                    className={`px-3 py-2.5 space-y-2 transition-colors ${COURIER_LEFT_BORDER_CLASSES[courierGroup]} ${
+                      checked
+                        ? 'bg-indigo-50/45 dark:bg-indigo-950/25'
+                        : 'bg-white dark:bg-slate-900 hover:bg-slate-50/70 dark:hover:bg-slate-800/35'
+                    }`}
+                  >
+                    {/* Top Strip: Seq + Full Order No + Store + Courier + Stage + Picking */}
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        {canAction && (
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => onToggleSelectOrder(key)}
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                          />
+                        )}
+                        {seqNo && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-mono text-[10.5px] font-extrabold leading-none shrink-0 ${
+                              order.daily_seq_no
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            #{seqNo}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onOpenDetail(order)}
+                          className="font-mono text-xs font-extrabold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer whitespace-nowrap"
+                        >
+                          #{order.no_pesanan}
+                        </button>
+                        {onCopyOrderNo && order.no_pesanan && (
+                          <button
+                            type="button"
+                            onClick={() => onCopyOrderNo(order.no_pesanan!)}
+                            title="Salin No. Pesanan"
+                            className="p-0.5 rounded text-slate-400 hover:text-indigo-600 cursor-pointer shrink-0"
+                          >
+                            {copiedOrderNo === order.no_pesanan ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                        )}
+                        {order.batch_id && (
+                          <span className="font-mono text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                            {order.batch_id}
+                          </span>
+                        )}
+                        <span className="text-slate-300 dark:text-slate-700">·</span>
+                        <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate max-w-[160px]">
+                          {order.nama_pengirim || '-'}
+                        </span>
+                        <span className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border whitespace-nowrap ${COURIER_BADGE_CLASSES[courierGroup]}`}>
+                          {courierLabel}
+                        </span>
+                        <span className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
+                          {order.jasa_kirim || ''}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1 shrink-0">
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${badgeInfo.badgeClass}`}>
+                          {badgeInfo.label}
+                        </span>
+                        {renderOrderPickingBadge(order)}
+                        {packInfo && order.status !== 'batal' && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/70 whitespace-nowrap">
+                            <PackageCheck className="w-2.5 h-2.5 shrink-0" />
+                            <span>Packing{packTime ? ` ${packTime}` : ''}</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Middle Strip: Customer & Items */}
+                    <div className="grid grid-cols-1 @[520px]:grid-cols-12 gap-2 text-xs">
+                      <div className="@[520px]:col-span-5 min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => onOpenDetail(order)}
+                            className="font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 text-left cursor-pointer"
+                          >
+                            {order.nama_tujuan || '-'}
+                          </button>
+                          {order.no_telp_tujuan && (
+                            <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                              {order.no_telp_tujuan}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-slate-500 dark:text-slate-400">
+                          <span>{orderCreatedStr}</span>
+                          <span>·</span>
+                          <span>PIC: {pic || 'Belum diisi'}</span>
+                          {order.no_transaksi_pengirim && order.no_transaksi_pengirim.length > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono">DPOS: {order.no_transaksi_pengirim.join(', ')}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="@[520px]:col-span-7 min-w-0 space-y-1">
+                        {visibleItems.map((it, idx) => {
+                          const { effectiveSku, effectiveName, effectiveSize } = resolveItemDisplay(it);
+                          const cleanSku = String(effectiveSku || it.sku || '').trim().toUpperCase();
+                          const isStoreItem = isStoreFulfilledItem(order, it);
+                          const isReceived = isStoreItemReceived(order, it);
+                          const avail = !isStoreItem && cleanSku ? stockMap.get(cleanSku) : undefined;
+                          const lokasiLabel =
+                            avail?.primaryLokasi && avail.primaryLokasi !== '-'
+                              ? avail.primaryLokasi
+                              : it.lokasi || '-';
+                          const pickKey = `${orderKeyForPicking}::${idx}::${it.sku}`;
+                          const pickProg = !isStoreItem ? pickingProgress.itemStatusMap.get(pickKey) : undefined;
+                          const itemAlter = getItemAlterationSummary(order, it);
+
+                          return (
+                            <div
+                              key={`${key}-split-item-${idx}`}
+                              className="flex items-start justify-between gap-2 text-[11px] bg-slate-50/80 dark:bg-slate-800/50 rounded-lg px-2 py-1 border border-slate-100 dark:border-slate-800"
+                            >
+                              <div className="min-w-0 flex-1 leading-snug">
+                                <div className="flex items-baseline gap-1.5 flex-wrap">
+                                  <span className="font-mono text-[10.5px] font-bold text-slate-700 dark:text-slate-200">
+                                    {effectiveSku || '-'}
+                                  </span>
+                                  <span className={it.item_status === 'sold_out' ? 'line-through text-slate-400' : 'font-medium text-slate-800 dark:text-slate-100'}>
+                                    {effectiveName}
+                                    {effectiveSize && effectiveSize !== 'ALL' && effectiveSize !== '-' ? ` (${effectiveSize})` : ''}
+                                  </span>
+                                  <span className="font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                    ×{it.qty}
+                                  </span>
+                                </div>
+                                {(itemAlter.isAlter || itemAlter.combinedInstruction) && (
+                                  <div className="text-[10px] text-rose-600 dark:text-rose-400 flex items-center gap-1 mt-0.5">
+                                    <Scissors className="w-2.5 h-2.5 shrink-0" />
+                                    <span className="truncate">{itemAlter.combinedInstruction || 'Perlu Alterasi'}</span>
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {isStoreItem ? (
+                                  <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800 whitespace-nowrap">
+                                    {isReceived ? 'Store ✓ WH' : `Store: ${it.fulfillment || 'Toko'}`}
+                                  </span>
+                                ) : showLokasiColumn && order.status !== 'batal' && !isOrderSelesai(order) ? (
+                                  pickProg?.status === 'picked' ? (
+                                    <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 whitespace-nowrap">
+                                      ✓ Picked
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 whitespace-nowrap">
+                                      {lokasiLabel && lokasiLabel !== '-' ? `Rak ${lokasiLabel}` : 'GUDANG'}
+                                    </span>
+                                  )
+                                ) : null}
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {rawItems.length > 3 && (
+                          <button
+                            type="button"
+                            onClick={(e) => toggleExpandItems(key, e)}
+                            className="inline-flex items-center gap-1 text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                          >
+                            {isExpanded ? (
+                              <>
+                                <ChevronUp className="w-3 h-3" /> Sembunyikan item
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="w-3 h-3" /> +{hiddenCount} produk lainnya
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Bottom FULL-WIDTH Document (Resi + SJ) & Action Strip — ZERO Crushing */}
+                    <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      {/* Resi / Jadwal Zone */}
+                      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                        {isJadwalStoreRow ? (
+                          <div className="inline-flex items-center gap-1.5 text-[11px]">
+                            <span className="text-[10px] font-semibold uppercase text-slate-400">Jadwal Store:</span>
+                            <span className={order.tgl_jadwal_kirim_store ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'font-medium text-amber-600 dark:text-amber-400'}>
+                              {order.tgl_jadwal_kirim_store || 'Belum diatur'}
+                            </span>
+                            {userIsAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenJadwal(order)}
+                                className="text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                              >
+                                {order.tgl_jadwal_kirim_store ? 'Ubah' : '+ Atur'}
+                              </button>
+                            )}
+                          </div>
+                        ) : userIsAdmin && isEditingThisResi ? (
+                          <div className="flex flex-wrap items-center gap-1.5 w-full max-w-[440px]">
+                            <input
+                              ref={inlineResiInputRef}
+                              type="text"
+                              value={inlineResiValue}
+                              onChange={(e) => setInlineResiValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void commitInlineResi(order, !e.shiftKey);
+                                } else if (e.key === 'Escape') {
+                                  setEditingResiKey(null);
+                                }
+                              }}
+                              placeholder="Ketik / scan nomor resi lengkap..."
+                              className="flex-1 min-w-[190px] h-8 px-2.5 rounded-lg text-xs font-mono font-bold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void commitInlineResi(order, false)}
+                              className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Simpan</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingResiKey(null)}
+                              className="h-8 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold shrink-0 cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : order.no_resi ? (
+                          <div className="inline-flex items-center gap-1.5 text-[11px]">
+                            <span className="text-[10px] font-semibold uppercase text-slate-400">Resi:</span>
+                            {userIsAdmin && onSaveInlineResi ? (
+                              <button
+                                type="button"
+                                onClick={() => startInlineEditResi(order)}
+                                className="font-mono font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                                title="Klik untuk ubah nomor resi"
+                              >
+                                {order.no_resi}
+                              </button>
+                            ) : (
+                              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                {order.no_resi}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onCopyResi(order.no_pesanan || '', order.no_resi || '')}
+                              className="text-slate-400 hover:text-emerald-600 cursor-pointer shrink-0"
+                              title="Salin No. Resi"
+                            >
+                              {copiedResi === order.no_pesanan ? (
+                                <Check className="w-3 h-3 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                            </button>
+                            {userIsAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => (onSaveInlineResi ? startInlineEditResi(order) : onInputResi(order))}
+                                className="text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                              >
+                                Ubah
+                              </button>
+                            )}
+                            {isSavingThisResi && <Loader2 className="w-3 h-3 animate-spin text-indigo-600" />}
+                            {!isSavingThisResi && isSavedFlashThisResi && (
+                              <span className="text-[10px] font-bold text-emerald-600">Tersimpan</span>
+                            )}
+                          </div>
+                        ) : userIsAdmin && onSaveInlineResi ? (
+                          <div className="inline-flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => startInlineEditResi(order)}
+                              className="h-7 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/35 dark:hover:bg-amber-950/55 border border-dashed border-amber-300 dark:border-amber-700 text-[11px] font-bold text-amber-700 dark:text-amber-300 cursor-pointer whitespace-nowrap"
+                            >
+                              + Isi Resi
+                            </button>
+                            {splitJneContext?.sourceResi && (
+                              <button
+                                type="button"
+                                onClick={() => startInlineEditResi(order, splitJneContext.sourceResi)}
+                                title={`Pratinjau isi resi ${splitJneContext.sourceResi} (tekan Enter untuk simpan)`}
+                                className="h-7 px-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 cursor-pointer whitespace-nowrap"
+                              >
+                                Tempel Resi JNE
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">Belum ada resi</span>
+                        )}
+
+                        {/* SJ DealPOS inline summary */}
+                        {mktItems.length > 0 && (
+                          <div className="inline-flex items-center gap-1 text-[10.5px] text-slate-600 dark:text-slate-300">
+                            <span className="text-slate-300 dark:text-slate-700">|</span>
+                            <span className="text-[9.5px] font-semibold uppercase text-slate-400">SJ:</span>
+                            {sjList.length > 0 ? (
+                              <span className="font-mono font-bold">{sjList[0]}</span>
+                            ) : (
+                              <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                Butuh ({missingCount})
+                              </span>
+                            )}
+                            {userIsAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => onInputSjDealpos(order, sjList[0] || '')}
+                                className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                              >
+                                {sjList.length > 0 ? 'Edit' : '+ Input'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Right Actions: Optional Split Bridge + Full Primary CTA + ⋯ */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {splitJneContext && onSendOrderNoToJne && order.no_pesanan && (
+                          <button
+                            type="button"
+                            onClick={() => onSendOrderNoToJne(order.no_pesanan!)}
+                            title={`Kirim ${order.no_pesanan} ke kolom Deskripsi Tagihan JNE`}
+                            className="h-7 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          >
+                            <ArrowRight className="w-3 h-3 shrink-0" />
+                            <span>Isi Deskripsi JNE</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={primaryAction.disabled}
+                          onClick={primaryAction.onClick}
+                          className={`h-7 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-60 ${getPrimaryBtnClass(
+                            primaryAction.variant
+                          )}`}
+                        >
+                          {primaryAction.icon}
+                          <span>{primaryAction.shortLabel}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenActionSheet(order)}
+                          className="w-7 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer"
+                          title="Semua aksi pesanan"
+                          aria-label={`Menu aksi pesanan ${order.no_pesanan}`}
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* DESKTOP 12-COLUMN MARKETPLACE-STYLE FLUID TABLE (>= 768px) */}
-        <StickyTableScrollContainer className="hidden md:block" bottomReserve={24}>
-          <table className="w-full min-w-[980px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">
+        {isCompactPane && forceWideTableInSplit && (
+          <div className="hidden md:flex items-center justify-between gap-2 px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[11px]">
+            <span className="text-slate-500 dark:text-slate-400">
+              Mode Tabel 12-Kolom aktif (geser horizontal bila layar sempit)
+            </span>
+            <button
+              type="button"
+              onClick={() => setForceWideTableInSplit(false)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 font-bold cursor-pointer"
+            >
+              <Columns2 className="w-3 h-3" />
+              <span>Kembali ke Ringkas Split</span>
+            </button>
+          </div>
+        )}
+        <StickyTableScrollContainer
+          className={isCompactPane && !forceWideTableInSplit ? 'hidden' : 'hidden md:block'}
+          bottomReserve={24}
+        >
+          <table className="w-full min-w-[1040px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">
             <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
               <tr className="border-b-2 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-[10px] font-extrabold uppercase tracking-wider leading-tight text-slate-600 dark:text-slate-300">
-                <th className="wms-sticky-corner py-2.5 px-2 w-[5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                <th className="wms-sticky-corner py-2.5 px-2 w-[4.5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                   <div className="flex items-center gap-1.5">
                     {canAction && (
                       <input
@@ -919,7 +1413,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 </th>
                 <th
                   onClick={() => onChangeSortBy((prev) => (prev === 'courier_asc' ? 'newest' : 'courier_asc'))}
-                  className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-2 w-[7.5%] border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span>Pengiriman</span>
@@ -930,7 +1424,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'target_alter_asc' ? 'newest' : 'target_alter_asc'))
                   }
-                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[7%]' : 'w-[7.5%]'} border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none`}
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[6.5%]' : 'w-[7%]'} border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span>Waktu</span>
@@ -941,7 +1435,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'unprinted_first' ? 'newest' : 'unprinted_first'))
                   }
-                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[11.5%]' : 'w-[15%]'} border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none`}
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[13.5%]' : 'w-[16.5%]'} border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span>Status &amp; Dokumen</span>
@@ -952,20 +1446,20 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'customer_asc' ? 'customer_desc' : 'customer_asc'))
                   }
-                  className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none"
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[7.5%]' : 'w-[8%]'} border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span>Nama Cust</span>
                     <ArrowUpDown className="w-2.5 h-2.5 shrink-0 opacity-45" />
                   </div>
                 </th>
-                <th className="py-2.5 px-2 w-[7%] border-r border-slate-200 dark:border-slate-700">
+                <th className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[6.5%]' : 'w-[7%]'} border-r border-slate-200 dark:border-slate-700`}>
                   No HP
                 </th>
                 <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">
                   SKU
                 </th>
-                <th className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[11.5%]' : 'w-[16%]'} border-r border-slate-200 dark:border-slate-700`}>
+                <th className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12%]' : 'w-[16%]'} border-r border-slate-200 dark:border-slate-700`}>
                   Nama Produk
                 </th>
                 <th
@@ -1357,39 +1851,40 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
                                     if (userIsAdmin && isEditingThisResi) {
                                       return (
-                                        <div className="space-y-1">
+                                        <div className="space-y-1.5">
+                                          <input
+                                            ref={inlineResiInputRef}
+                                            type="text"
+                                            value={inlineResiValue}
+                                            onChange={(e) => setInlineResiValue(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                void commitInlineResi(order, !e.shiftKey);
+                                              } else if (e.key === 'Escape') {
+                                                setEditingResiKey(null);
+                                              }
+                                            }}
+                                            placeholder="Scan / tempel resi..."
+                                            className="w-full px-2 py-1.5 rounded-lg text-[11px] font-mono font-bold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
+                                          />
                                           <div className="flex items-center gap-1">
-                                            <input
-                                              ref={inlineResiInputRef}
-                                              type="text"
-                                              value={inlineResiValue}
-                                              onChange={(e) => setInlineResiValue(e.target.value)}
-                                              onKeyDown={(e) => {
-                                                if (e.key === 'Enter') {
-                                                  e.preventDefault();
-                                                  void commitInlineResi(order, !e.shiftKey);
-                                                } else if (e.key === 'Escape') {
-                                                  setEditingResiKey(null);
-                                                }
-                                              }}
-                                              placeholder="Ketik/scan resi, Enter"
-                                              className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] font-mono font-semibold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
-                                            />
                                             <button
                                               type="button"
                                               onClick={() => void commitInlineResi(order, false)}
                                               title="Simpan resi"
-                                              className="w-6 h-6 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                                              className="flex-1 h-6 px-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer"
                                             >
-                                              <Check className="w-3 h-3" />
+                                              <Check className="w-3 h-3 shrink-0" />
+                                              <span>Simpan</span>
                                             </button>
                                             <button
                                               type="button"
                                               onClick={() => setEditingResiKey(null)}
                                               title="Batal"
-                                              className="w-6 h-6 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                                              className="h-6 px-2 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold shrink-0 cursor-pointer"
                                             >
-                                              <X className="w-3 h-3" />
+                                              Batal
                                             </button>
                                           </div>
                                           <div className="text-[9.5px] text-slate-400 leading-tight">
@@ -1962,8 +2457,16 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   }
 
   return (
-    <div className="p-1.5 sm:p-4 bg-slate-50/70 dark:bg-slate-950/30">
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-4">
+    <div className={`${isCompactPane ? 'p-2' : 'p-1.5 sm:p-4'} bg-slate-50/70 dark:bg-slate-950/30`}>
+      <div
+        className={`grid gap-2.5 ${
+          isUltraCompactPane
+            ? 'grid-cols-1'
+            : isCompactPane
+            ? 'grid-cols-1 sm:grid-cols-2'
+            : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 sm:gap-4'
+        }`}
+      >
         {filteredOrders.map((order) => {
           const key = getOrderKey(order);
           const badgeInfo = getOrderStatusBadgeInfo(order);
@@ -2493,7 +2996,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
                         if (userIsAdmin && isEditingThisResi) {
                           return (
-                            <div className="flex items-center gap-1 mt-0.5">
+                            <div className="space-y-1.5 mt-1">
                               <input
                                 ref={inlineResiInputRef}
                                 type="text"
@@ -2507,25 +3010,28 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                     setEditingResiKey(null);
                                   }
                                 }}
-                                placeholder="No. resi"
-                                className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] font-mono font-semibold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
+                                placeholder="Ketik / scan resi..."
+                                className="w-full px-2 py-1.5 rounded-lg text-[11px] font-mono font-bold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
                               />
-                              <button
-                                type="button"
-                                onClick={() => void commitInlineResi(order, false)}
-                                title="Simpan resi"
-                                className="w-6 h-6 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 cursor-pointer"
-                              >
-                                <Check className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingResiKey(null)}
-                                title="Batal"
-                                className="w-6 h-6 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => void commitInlineResi(order, false)}
+                                  title="Simpan resi"
+                                  className="flex-1 h-6 px-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3 shrink-0" />
+                                  <span>Simpan</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingResiKey(null)}
+                                  title="Batal"
+                                  className="h-6 px-2 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold shrink-0 cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </div>
                             </div>
                           );
                         }

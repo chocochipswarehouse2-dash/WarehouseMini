@@ -139,3 +139,23 @@ For visual scanning across a responsive multi-column grid:
    - When rendering grouped tables or spreadsheets with dozens of groups (e.g., `ProduksiSpreadsheetView`), always paginate the groups (`10`, `20`, `50`, or `Semua` per page) with `Prev` / `Next` controls so initial tab mount is instantaneous (`< 100ms`).
 3. **Non-Blocking Mounts**:
    - Never `await` heavy database cleanup or full-table scans before rendering cached/initial state; run background maintenance asynchronously without blocking the UI thread.
+
+---
+
+## 6. Desktop Split-Pane (`Berdampingan`) Adaptive Standard & Anti-Crush Law (`v4.24.0`)
+
+1. **DILARANG Menggepengkan Tabel `table-fixed` di `.wms-split-pane`**:
+   - JANGAN pernah menambahkan rule CSS global `.wms-split-pane table.lg\:table-fixed { min-width: 820px; }` di `src/index.css` — ini menghancurkan 11–12 kolom tabel hingga kolom `Status & Dokumen` menyusut jadi `~94px` dan field input resi menyusut jadi `~22px`.
+2. **Container-Aware Rendering via `WorkspacePaneContext` (`src/contexts/WorkspacePaneContext.tsx`)**:
+   - Modul daftar utama (`PesananSayaView`, `RekapToolbar`, `RekapOrderViews`, `JneRekapView`) WAJIB membaca `useWorkspacePane()` (`isSplitView`, `isCompactPane` `< 1040px`, `isUltraCompactPane` `< 760px`) — nol `ResizeObserver` saat mode layar penuh/mobile (`isSplitView === false`).
+   - Saat `viewMode === 'table'` dan `isCompactPane === true`, tampilkan **Split Operational List** (0 scroll horizontal, Resi & Deskripsi penuh anti-terpotong, aksi `Primary CTA + ⋯` utuh) sebagai default, lengkap dengan toggle 1-klik **`Ringkas Split | Tabel 12-Kolom`** / **`Ringkas Split | Tabel Lebar`**.
+   - Saat `viewMode === 'card'` dan `isCompactPane === true`, sesuaikan grid ke `grid-cols-1` (`isUltraCompactPane`) atau `grid-cols-1 sm:grid-cols-2` (`isCompactPane`).
+3. **Inline Resi & Deskripsi Anti-Terpotong (Stacked Editor)**:
+   - Di dalam sel tabel `table-fixed` (`RekapOrderViews`, `JneRekapView`, `InternalRequestOrderViews`), input inline Resi/Deskripsi WAJIB memakai tata letak **2 baris bertumpuk (`w-full` `<input>` di baris 1, `[Simpan] [Batal]` di baris 2)** — DILARANG menjejalkan `<input>` dan 2 tombol ikon ke dalam 1 baris flex sempit.
+4. **Independent Scroll Panes & Sticky Header Contract (`[data-wms-scroll-pane="true"]`)**:
+   - Pada mode Desktop Split `Berdampingan` (`isDockedSplit`), kedua panel memiliki tinggi terkunci `h-[calc(100vh-44px)] overflow-hidden` dengan `<main>` & body `DesktopCompanionDrawer` masing-masing diberi `data-wms-scroll-pane="true"` + `overflow-y-auto overflow-x-clip`, dipisahkan oleh **Interactive Vertical Resizer Divider** (`30%–70%`, preset `40/60`, `50/50`, `60/40`, double-click reset `50/50`).
+   - `StickyTableScrollContainer` otomatis mendeteksi `[data-wms-scroll-pane="true"]` terdekat sehingga `<thead>` sticky di `top: 0` di dalam panelnya masing-masing (tidak turun 45px).
+5. **Human-Verified Zero-Egress Split Bridge (`src/utils/splitPaneBridge.ts`)**:
+   - Komunikasi lintas panel (mis. `Cari di Pesanan` dari `Tagihan` → `ManualShipmentTab`, serta `Tempel Resi JNE` & `→ Isi Deskripsi JNE` dari `ManualShipmentTab` → `JneRekapView`) WAJIB menggunakan `CustomEvent` browser 0-byte egress dan **TIDAK BOLEH auto-save atau auto-match** — selalu buka editor terfokus agar operator memverifikasi lalu menekan `Enter` / `Simpan`.
+6. **Compact Live Chat Floating Bubble in Split Mode**:
+   - `LiveChatFloatingWidget` menerima prop `isCompactSplit` dan otomatis mengecil jadi FAB lingkaran `w-10 h-10` di `bottom-3 right-3` saat Split View terbuka agar tidak menutupi baris & tombol aksi di kanan bawah.

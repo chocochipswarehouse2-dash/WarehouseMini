@@ -747,23 +747,41 @@ export const InternalRequestOrderViews: React.FC<InternalRequestOrderViewsProps>
                                   {s.courier_name}
                                 </div>
                                 {editingResiId === s.id ? (
-                                  <input
-                                    ref={inlineResiRef}
-                                    type="text"
-                                    value={inlineResiVal}
-                                    onChange={(e) => setInlineResiVal(e.target.value)}
-                                    onBlur={() => void commitInlineResi(s, false)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        void commitInlineResi(s, true);
-                                      } else if (e.key === 'Escape') {
-                                        setEditingResiId(null);
-                                      }
-                                    }}
-                                    placeholder="Scan/ketik resi..."
-                                    className="w-full h-7 px-1.5 rounded border border-indigo-500 bg-white dark:bg-slate-900 font-mono text-[10.5px] focus:outline-none"
-                                  />
+                                  <div className="space-y-1">
+                                    <input
+                                      ref={inlineResiRef}
+                                      type="text"
+                                      value={inlineResiVal}
+                                      onChange={(e) => setInlineResiVal(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          void commitInlineResi(s, true);
+                                        } else if (e.key === 'Escape') {
+                                          setEditingResiId(null);
+                                        }
+                                      }}
+                                      placeholder="Scan / ketik resi..."
+                                      className="w-full h-7 px-2 rounded-md border-2 border-indigo-500 bg-white dark:bg-slate-900 font-mono text-[10.5px] font-bold text-slate-900 dark:text-white focus:outline-none"
+                                    />
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => void commitInlineResi(s, false)}
+                                        className="flex-1 h-6 px-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                                      >
+                                        <Check className="w-3 h-3 shrink-0" />
+                                        <span>Simpan</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingResiId(null)}
+                                        className="h-6 px-2 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold cursor-pointer shrink-0"
+                                      >
+                                        Batal
+                                      </button>
+                                    </div>
+                                  </div>
                                 ) : savingResiIds.has(s.id) ? (
                                   <div className="inline-flex items-center gap-1 text-[10px] text-indigo-600">
                                     <Loader2 className="w-3 h-3 animate-spin" /> Simpan...

@@ -17,6 +17,7 @@ interface LiveChatFloatingWidgetProps {
   onNotify?: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
   allSkus?: string[];
   onQuickSearchContext?: (tagLabel: string) => void;
+  isCompactSplit?: boolean;
 }
 
 export const LiveChatFloatingWidget: React.FC<LiveChatFloatingWidgetProps> = ({
@@ -27,6 +28,7 @@ export const LiveChatFloatingWidget: React.FC<LiveChatFloatingWidgetProps> = ({
   onNotify,
   allSkus = [],
   onQuickSearchContext,
+  isCompactSplit = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
@@ -177,8 +179,34 @@ export const LiveChatFloatingWidget: React.FC<LiveChatFloatingWidgetProps> = ({
         </div>
       )}
 
-      {/* Anchored Calm Bottom-Right Unread Bubble (Inbox First on Click, No Free-Floating Overlap) */}
-      {shouldShowBubble && (
+      {/* Anchored Calm Bottom-Right Unread Bubble (Compact circular FAB in Split View so rows stay unobstructed) */}
+      {shouldShowBubble && isCompactSplit ? (
+        <div className="fixed bottom-3 right-3 z-40 print:hidden select-none">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={handleBubbleClick}
+              className="relative w-10 h-10 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-600/30 border border-indigo-400/40 flex items-center justify-center active:scale-95 transition-transform cursor-pointer"
+              title={`Pesan Baru (${unreadSubtitle}) — Klik untuk membuka Inbox Live Chat`}
+              aria-label={`Buka Inbox Live Chat (${totalUnread} pesan belum dibaca)`}
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span className="pointer-events-none absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-extrabold shadow-xs flex items-center justify-center ring-2 ring-white dark:ring-slate-900 tabular-nums">
+                {totalUnread > 99 ? '99+' : totalUnread}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDismissBubble}
+              className="absolute -bottom-1 -left-1 w-4 h-4 rounded-full bg-slate-800/95 hover:bg-slate-900 text-white border border-white/80 shadow-xs flex items-center justify-center cursor-pointer"
+              title="Tutup bubble chat"
+              aria-label="Tutup bubble chat"
+            >
+              <X className="w-2.5 h-2.5" />
+            </button>
+          </div>
+        </div>
+      ) : shouldShowBubble ? (
         <div className="fixed bottom-[84px] lg:bottom-5 right-3 sm:right-5 z-40 flex items-center print:hidden select-none">
           <div className="relative flex items-center rounded-full sm:rounded-2xl bg-indigo-600 text-white shadow-lg shadow-indigo-600/30 border border-indigo-400/40">
             <button
@@ -228,7 +256,7 @@ export const LiveChatFloatingWidget: React.FC<LiveChatFloatingWidgetProps> = ({
             </button>
           </div>
         </div>
-      )}
+      ) : null}
     </>
   );
 };
