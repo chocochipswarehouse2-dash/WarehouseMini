@@ -1,11 +1,11 @@
 {
-  "version": "v4.25.0",
-  "versionCode": 42500,
+  "version": "v4.25.1",
+  "versionCode": 42501,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42500-2032",
-  "releaseTitle": "WMS v4.25.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42501-2047",
+  "releaseTitle": "WMS v4.25.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Upgrade Label Paket Store: histori input per user login, field Nama PIC Store non-cetak, cetak ulang/edit/duplikat/export rekap, dan Auto-Fill terisolasi per akun login"
+    "Tambah badge Uji coba pada sub-tab Layanan Store selain Label Paket"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -8,6 +8,7 @@ export interface ExpandingTabItem<T extends string = string> {
   xlLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: string | number | null;
+  badgeVariant?: 'default' | 'amber';
   badgeDot?: boolean;
   /** Optional custom pill background class when active (e.g. marketplace brand color). */
   activePillClassName?: string;
@@ -360,11 +361,15 @@ export function MobileExpandingTabs<T extends string = string>({
                   )}
                   {hasBadge && (
                     <span
-                      className={`px-1.5 py-0.5 rounded-full text-[9.5px] leading-none font-bold font-mono tabular-nums shrink-0 ${
+                      className={`px-1.5 py-0.5 rounded-full text-[9.5px] leading-none font-bold shrink-0 ${
+                        typeof tab.badge === 'number' ? 'font-mono tabular-nums' : 'font-sans'
+                      } ${
                         isHighlighted
                           ? variant === 'lens' && !customPillBg
                             ? 'bg-slate-900/10 text-slate-900 dark:bg-white/20 dark:text-white'
                             : 'bg-white/22 text-current dark:bg-slate-950/15'
+                          : tab.badgeVariant === 'amber'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
                           : 'bg-slate-900/10 text-slate-700 dark:bg-white/12 dark:text-slate-200'
                       }`}
                     >

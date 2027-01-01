@@ -4,6 +4,11 @@
 
 ---
 
+## v4.25.1 — 1 Januari 2027
+- **Badge `Uji coba` pada Sub-Tab Layanan Store Selain `Label Paket` (`src/components/common/MobileExpandingTabs.tsx`, `src/components/PesananSaya/StoreServices/StoreServicesHubTab.tsx`)**:
+  - Menambahkan prop opsional `badgeVariant?: 'default' | 'amber'` di `MobileExpandingTabs` (menggunakan `font-sans` untuk badge teks non-numerik dan `font-mono tabular-nums` untuk badge angka).
+  - Menambahkan badge amber **`Uji coba`** pada 4 sub-tab selain `Label Paket` (`Request Barcode`, `Cek Surat Jalan`, `Buying Staff`, `Request Produk`); serta menampilkan badge & catatan `On Progress Development · Uji Coba` di header `Layanan Store` hanya saat tab yang dibuka bukan `Label Paket`.
+
 ## v4.25.0 — 1 Januari 2027
 - **Upgrade Label Paket Store: Histori Input per User Login, Field `Nama PIC Store` Non-Cetak & Auto-Fill Terisolasi (`tools/sql/store_services_hub_supabase_b.sql`, `src/services/storeServicesHubService.ts`, `src/components/CetakLabel/LabelPaketPrintArea.tsx`, `src/components/CetakLabel/LabelPaketTab.tsx`, `src/components/PesananSaya/StoreServices/StoreLabelPaketHistoryPanel.tsx`, `src/components/PesananSaya/StoreServices/StoreLabelPaketSection.tsx`, `src/components/PesananSaya/StoreServices/StoreServicesHubTab.tsx`, `src/data/initialStoreFaq.ts`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)**:
   - **Field `Nama PIC Store` Wajib & Non-Cetak**: Menambahkan field `Nama PIC Store` di kartu Pengirim mode Store (wajib kosong di awal, divalidasi `isStoreOrOutletName()` agar staf mengisi nama pribadinya sendiri bukan nama toko, dipertahankan setelah tambah label ke antrean agar tidak mengetik ulang). **Nama PIC Store TIDAK PERNAH dirender di markup cetak Label A6 (`LabelPaketPrintArea.tsx`)**, tetapi tersimpan dan tampil lengkap di antrean, filter, detail, modal, dan CSV Export histori.

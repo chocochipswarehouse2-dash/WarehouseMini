@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.25.0",
-  "versionCode": 42500,
+  "version": "v4.25.1",
+  "versionCode": 42501,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42500-2032",
-  "releaseTitle": "WMS v4.25.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42501-2047",
+  "releaseTitle": "WMS v4.25.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Upgrade Label Paket Store: histori input per user login, field Nama PIC Store non-cetak, cetak ulang/edit/duplikat/export rekap, dan Auto-Fill terisolasi per akun login"
+    "Tambah badge Uji coba pada sub-tab Layanan Store selain Label Paket"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.25.0",
+    "versionCode": 42500,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42500-2032",
+    "releaseTitle": "WMS v4.25.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Upgrade Label Paket Store: histori input per user login, field Nama PIC Store non-cetak, cetak ulang/edit/duplikat/export rekap, dan Auto-Fill terisolasi per akun login"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.24.0",
     "versionCode": 42400,
@@ -108,17 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Perbaikan deteksi periode parsial (*) pada grafik Bulanan & Mingguan beserta info cakupan tanggal aktual saat terpotong filter rentang (mis. Nov '26* 1/30 hr pada 30 Hari)",
       "Fitur baru Filter Store (Manual/Alter) & sub-tab PIC Store berisi daftar ranking PIC Store terbanyak input Manual Shipment, ringkasan per Store, drill-down pesanan + CSV, dan Sheet 8 Excel"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.20.0",
-    "versionCode": 42000,
-    "buildDate": "28 Desember 2026",
-    "buildHash": "wms-261228-v42000-1935",
-    "releaseTitle": "WMS v4.20.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah modul Label Paket di Layanan Store (ID Paket manual, pengirim otomatis sesuai Store login, Template/Import CSV & Auto-Fill)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

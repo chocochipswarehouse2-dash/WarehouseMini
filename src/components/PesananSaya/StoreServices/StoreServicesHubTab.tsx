@@ -147,6 +147,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
         shortLabel: 'Barcode',
         desktopLabel: 'Request Barcode',
         icon: Barcode,
+        badge: 'Uji coba',
+        badgeVariant: 'amber',
         buttonId: 'tab-store-service-barcode',
       },
       {
@@ -155,6 +157,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
         shortLabel: 'Cek SJ',
         desktopLabel: 'Cek Surat Jalan',
         icon: ClipboardCheck,
+        badge: 'Uji coba',
+        badgeVariant: 'amber',
         buttonId: 'tab-store-service-cek-sj',
       },
       {
@@ -163,6 +167,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
         shortLabel: 'Buying Staff',
         desktopLabel: 'Buying Staff',
         icon: ShoppingBag,
+        badge: 'Uji coba',
+        badgeVariant: 'amber',
         buttonId: 'tab-store-service-buying-staff',
       },
       {
@@ -171,6 +177,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
         shortLabel: 'Req. Produk',
         desktopLabel: 'Request Produk',
         icon: PackagePlus,
+        badge: 'Uji coba',
+        badgeVariant: 'amber',
         buttonId: 'tab-store-service-request-produk',
       },
       {
@@ -195,10 +203,12 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
               <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight">
                 Layanan Store
               </h2>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/80">
-                <FlaskConical className="w-3 h-3 shrink-0" />
-                On Progress Development · Uji Coba
-              </span>
+              {activeSubTab !== 'label_paket' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/80">
+                  <FlaskConical className="w-3 h-3 shrink-0" />
+                  On Progress Development · Uji Coba
+                </span>
+              )}
               <PageInfoButton title="Panduan Layanan Store (Tahap Uji Coba)">
                 <p>
                   Modul ini menghimpun 5 layanan operasional antara Store dan Warehouse yang sedang dalam tahap pengembangan uji coba:
@@ -222,9 +232,11 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
                 </ul>
               </PageInfoButton>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Fitur ini dapat langsung dicoba oleh tim Store &amp; Warehouse. Alur kerja, notifikasi, dan penyimpanan terus disempurnakan selama masa uji coba.
-            </p>
+            {activeSubTab !== 'label_paket' && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Fitur ini dapat langsung dicoba oleh tim Store &amp; Warehouse. Alur kerja, notifikasi, dan penyimpanan terus disempurnakan selama masa uji coba.
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
