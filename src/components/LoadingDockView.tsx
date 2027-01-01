@@ -23,6 +23,7 @@ interface LoadingDockViewProps {
   initialTab?: LoadingDockTab;
   hasNewPickingAlert?: boolean;
   onClearPickingAlert?: () => void;
+  isActivePage?: boolean;
 }
 
 interface TabItem {
@@ -41,6 +42,7 @@ export function LoadingDockView({
   initialTab,
   hasNewPickingAlert = false,
   onClearPickingAlert,
+  isActivePage = true,
 }: LoadingDockViewProps) {
   const userIsAdmin = isSuperadmin(session);
 
@@ -240,6 +242,7 @@ export function LoadingDockView({
             onNotify={onShowToast}
             currentUser={session?.name || getUserPersonName(session?.username) || 'Operator'}
             productCatalog={productCatalog}
+            isActivePage={isActivePage && activeTab === 'picking_tasks'}
           />
         )}
       </div>

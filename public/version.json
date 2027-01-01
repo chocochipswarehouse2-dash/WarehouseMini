@@ -1,11 +1,11 @@
 {
-  "version": "v4.27.0",
-  "versionCode": 42700,
+  "version": "v4.27.1",
+  "versionCode": 42701,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42700-2101",
-  "releaseTitle": "WMS v4.27.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42701-2111",
+  "releaseTitle": "WMS v4.27.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Pengecekan SJ Store & Warehouse Loading Dock: produk yang baru discan otomatis naik ke paling atas daftar produk + kartu konfirmasi Baru Discan (qty/progress, efek flash scan ulang & tombol cepat -1)"
+    "Optimasi Supabase Log Ingestion: perbaiki 5 query polling HTTP 400/404 (manual_shipment, perijinan_cuti, lembur, izin_pulang_cepat), longgarkan fallback polling foreground & Service Worker saat Realtime aktif, tambah cooldown focus/visibility Live Chat, dan jeda polling halaman Keep-Alive Desktop yang tersembunyi."
   ],
   "minSupportedVersion": "v2.0.0"
 }

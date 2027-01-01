@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.27.0",
-  "versionCode": 42700,
+  "version": "v4.27.1",
+  "versionCode": 42701,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42700-2101",
-  "releaseTitle": "WMS v4.27.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42701-2111",
+  "releaseTitle": "WMS v4.27.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Pengecekan SJ Store & Warehouse Loading Dock: produk yang baru discan otomatis naik ke paling atas daftar produk + kartu konfirmasi Baru Discan (qty/progress, efek flash scan ulang & tombol cepat -1)"
+    "Optimasi Supabase Log Ingestion: perbaiki 5 query polling HTTP 400/404 (manual_shipment, perijinan_cuti, lembur, izin_pulang_cepat), longgarkan fallback polling foreground & Service Worker saat Realtime aktif, tambah cooldown focus/visibility Live Chat, dan jeda polling halaman Keep-Alive Desktop yang tersembunyi."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.27.0",
+    "versionCode": 42700,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42700-2101",
+    "releaseTitle": "WMS v4.27.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Pengecekan SJ Store & Warehouse Loading Dock: produk yang baru discan otomatis naik ke paling atas daftar produk + kartu konfirmasi Baru Discan (qty/progress, efek flash scan ulang & tombol cepat -1)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.26.1",
     "versionCode": 42601,
@@ -105,19 +116,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Perbaikan bug fatal kehilangan data wms_system_docs saat jaringan flaky pada storeServicesHubService",
       "Penambahan IndexedDB Draft & Offline Sync Outbox untuk Cek Surat Jalan Store: scan, ubah qty, reset, impor CSV/Excel, dan Simpan tetap berjalan 100% offline dengan auto-sync saat online",
       "Integrasi antrean offline Cek SJ Store ke OfflineProtectionBar global, proteksi beforeunload, serta guard jujur untuk fitur berbasis internet (foto Google Drive & Live Chat)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.23.1",
-    "versionCode": 42301,
-    "buildDate": "30 Desember 2026",
-    "buildHash": "wms-261230-v42301-1317",
-    "releaseTitle": "WMS v4.23.1 — Perbaikan Scan, Panel Anomali Ekstra/Lebih & Reset Scan Cek SJ Store",
-    "releaseNotes": [
-      "Perbaikan scanner Cek Surat Jalan Store agar anti-freeze pada SJ besar (590+ SKU), mendukung suffix Enter & Tab, kamera HP, auto-save draft lokal, dan banner scan terakhir",
-      "Penambahan Panel Anomali Atas (Di Luar SJ / Ekstra & Lebih dari SJ) lengkap dengan bunyi peringatan buzzer, hapus item ekstra, dan reset cepat qty lebih",
-      "Penambahan tombol Reset Scan dengan konfirmasi aman serta filter status item (Semua/Kurang/Sesuai/Lebih & Ekstra) dan pencarian SKU"
     ],
     "minSupportedVersion": "v2.0.0"
   }

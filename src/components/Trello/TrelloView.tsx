@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useRef } from 'react';
 import { PageInfoButton } from '../common/PageInfoButton';
 import {
   RefreshCw,
@@ -48,13 +48,17 @@ interface TrelloViewProps {
   session?: UserSession | null;
   productCatalog?: ProductItem[];
   onNotify?: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+  isActivePage?: boolean;
 }
 
 export const TrelloView: React.FC<TrelloViewProps> = ({
   session,
   productCatalog = [],
   onNotify,
+  isActivePage = true,
 }) => {
+  const isActivePageRef = useRef<boolean>(isActivePage);
+  isActivePageRef.current = isActivePage;
   const [items, setItems] = useState<TrelloUpItem[]>(() => {
     const cached = getLocalCachedTrelloItems();
     return cached.items;
@@ -213,14 +217,23 @@ export const TrelloView: React.FC<TrelloViewProps> = ({
     runTrelloSync(true);
   };
 
-  // Muat data saat halaman dibuka + auto-sync berkala selama halaman terlihat
+  // Muat data saat halaman dibuka + auto-sync berkala selama halaman & tab terlihat
   useEffect(() => {
     loadData(false);
+    let lastAutoSyncAt = Date.now();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') runTrelloSync(true);
+      if (!isActivePageRef.current) return;
+      if (document.visibilityState === 'visible') {
+        lastAutoSyncAt = Date.now();
+        runTrelloSync(true);
+      }
     }, TRELLO_AUTO_SYNC_INTERVAL_MS);
     const onVisible = () => {
-      if (document.visibilityState === 'visible') runTrelloSync(true);
+      if (!isActivePageRef.current) return;
+      if (document.visibilityState === 'visible' && Date.now() - lastAutoSyncAt > TRELLO_AUTO_SYNC_INTERVAL_MS) {
+        lastAutoSyncAt = Date.now();
+        runTrelloSync(true);
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {

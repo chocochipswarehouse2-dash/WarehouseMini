@@ -35,6 +35,7 @@ interface AgendaViewProps {
   session?: any;
   onShowToast?: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
   initialTab?: 'calendar' | 'tasks' | 'project' | 'notes';
+  isActivePage?: boolean;
 }
 
 export const DEFAULT_CATEGORY_CONFIG: Record<string, { 
@@ -486,7 +487,9 @@ export const resolveEventColorStyle = (
 };
 
 
-export const AgendaView: React.FC<AgendaViewProps> = ({ session, onShowToast, initialTab }) => {
+export const AgendaView: React.FC<AgendaViewProps> = ({ session, onShowToast, initialTab, isActivePage = true }) => {
+  const isActivePageRef = useRef<boolean>(isActivePage);
+  isActivePageRef.current = isActivePage;
   const canViewCalendar = isSuperadmin(session) || hasPermission(session, 'tab_ops_agenda_kalendar') || hasPermission(session, 'menu_ops_agenda');
   const canViewTasks = isSuperadmin(session) || canAccessAgendaTasks(session);
   const canViewProject = isSuperadmin(session) || hasPermission(session, 'tab_ops_agenda_project') || hasPermission(session, 'menu_ops_agenda');
@@ -715,27 +718,30 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ session, onShowToast, in
     // Jalankan segera saat masuk halaman
     runAutoSync(true);
 
-    // Polling periodik tiap 2 menit selama tab aktif (Realtime postgres_changes menangani update instan)
+    // Polling periodik tiap 10 menit selama halaman & tab aktif (Realtime postgres_changes menangani update instan)
+    let lastVisibleSyncAt = Date.now();
     const intervalId = setInterval(() => {
+      if (!isActivePageRef.current) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        lastVisibleSyncAt = Date.now();
         runAutoSync(false);
       }
-    }, 120000);
+    }, 600000);
 
-    // Deteksi saat pengguna kembali membuka tab browser (misal sehabis edit di Google Calendar)
+    // Deteksi saat pengguna kembali membuka tab browser (cooldown 2 menit)
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (!isActivePageRef.current) return;
+      if (document.visibilityState === 'visible' && Date.now() - lastVisibleSyncAt > 120000) {
+        lastVisibleSyncAt = Date.now();
         runAutoSync(true);
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleVisibilityChange);
 
     return () => {
       isMounted = false;
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleVisibilityChange);
     };
   }, []);
 

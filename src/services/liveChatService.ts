@@ -816,6 +816,8 @@ class LiveChatManager {
   private swListenerBound = false;
   private lastServerRoomsUpdatedAt = '';
   private lastServerTombstonesUpdatedAt = '';
+  private lastWatermarkSyncAt = 0;
+  private lastPresenceTrackAt = 0;
   private roomsSyncInFlight: Promise<ChatRoom[]> | null = null;
 
   public subscribe(listener: ChatStateListener): () => void {
@@ -1118,13 +1120,13 @@ class LiveChatManager {
       clearInterval(this.syncTimer);
       this.syncTimer = null;
     }
-    // Ultra-low-egress watermark fallback sync + Presence Heartbeat (every 120s; checks ~180B updated_at first -> 0 KB content if unchanged)
+    // Ultra-low-egress watermark fallback sync + Presence Heartbeat (every 10m; checks ~180B updated_at first -> 0 KB content if unchanged)
     this.syncTimer = setInterval(() => {
       if (this.currentSession?.username && typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void this.syncRoomsIfChanged(true);
         this.trackPresence();
       }
-    }, 120000);
+    }, 600000);
 
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window && !this.crossTabChannel) {
       try {
@@ -1165,18 +1167,14 @@ class LiveChatManager {
           }
         });
       }
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && this.currentSession?.username) {
-          void this.syncRoomsIfChanged(true);
-          this.trackPresence();
-        }
-      });
-      window.addEventListener('focus', () => {
-        if (this.currentSession?.username) {
-          void this.syncRoomsIfChanged(true);
-          this.trackPresence();
-        }
-      });
+      const handleWindowResume = () => {
+        if (document.visibilityState !== 'visible' || !this.currentSession?.username) return;
+        if (Date.now() - this.lastWatermarkSyncAt < 60_000) return;
+        void this.syncRoomsIfChanged(true);
+        this.trackPresence();
+      };
+      document.addEventListener('visibilitychange', handleWindowResume);
+      window.addEventListener('focus', handleWindowResume);
     }
   }
 
@@ -1362,6 +1360,9 @@ class LiveChatManager {
 
   public trackPresence(activePage?: string, typingRoomId: string | null = null) {
     if (!this.channel || !this.currentSession) return;
+    if (typingRoomId === null && !activePage && Date.now() - this.lastPresenceTrackAt < 90_000) {
+      return;
+    }
     const username = String(this.currentSession.username || '').trim().toLowerCase();
     if (!username) return;
 
@@ -1372,6 +1373,7 @@ class LiveChatManager {
       username;
 
     try {
+      this.lastPresenceTrackAt = Date.now();
       void this.channel.track({
         username,
         name: displayName,
@@ -1469,11 +1471,16 @@ class LiveChatManager {
    * Ultra-low-egress background sync: checks ~180-byte updated_at watermark first.
    * Only downloads the 29 KB rooms index if updated_at actually changed (or pending offline flush exists).
    */
-  public async syncRoomsIfChanged(triggerNotification = false): Promise<ChatRoom[]> {
+  public async syncRoomsIfChanged(triggerNotification = false, force = false): Promise<ChatRoom[]> {
     if (!this.currentSession?.username) return [];
     if (this.pendingUpsertRooms.size > 0 || !this.lastServerRoomsUpdatedAt) {
       return this.syncRoomsFromServer(triggerNotification);
     }
+    const now = Date.now();
+    if (!force && now - this.lastWatermarkSyncAt < 45_000) {
+      return this.state.rooms;
+    }
+    this.lastWatermarkSyncAt = now;
     try {
       const rows = await supabaseFetch<Array<{ section_id?: string; updated_at?: string }>>(
         'wms_system_docs',

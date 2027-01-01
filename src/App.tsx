@@ -1511,6 +1511,8 @@ export default function App() {
     return () => window.removeEventListener("gmp-quota-exceeded", handleQuota);
   }, []);
   const [isRealtimeConnected, setIsRealtimeConnected] = useState<boolean>(false);
+  const isRealtimeConnectedRef = useRef<boolean>(false);
+  isRealtimeConnectedRef.current = isRealtimeConnected;
 
   // Custom confirm dialog (replaces window.confirm which is blocked in TWA/PWA Builder)
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -2371,18 +2373,21 @@ export default function App() {
         }, 400);
         return;
       }
-      if (Date.now() - lastFocusCheck > 60 * 1000) {
+      if (Date.now() - lastFocusCheck > 3 * 60 * 1000) {
         lastFocusCheck = Date.now();
         syncSmartLowEgressCache().catch(() => {});
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    let lastDeltaHeartbeatAt = Date.now();
     const deltaInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        syncSmartLowEgressCache().catch(() => {});
-      }
-    }, 3 * 60 * 1000);
+      if (document.visibilityState !== 'visible') return;
+      const minIntervalMs = isRealtimeConnectedRef.current ? 15 * 60 * 1000 : 5 * 60 * 1000;
+      if (Date.now() - lastDeltaHeartbeatAt < minIntervalMs) return;
+      lastDeltaHeartbeatAt = Date.now();
+      syncSmartLowEgressCache().catch(() => {});
+    }, 5 * 60 * 1000);
 
     return () => {
       window.removeEventListener('wms_sku_locations_patched', handleSkuPatched);
@@ -3350,9 +3355,9 @@ export default function App() {
         setLastOrderCheckTimestamp(Date.now());
         syncNotifiedOrdersToServiceWorker(Array.from(notifiedOrderIdsRef.current));
 
-        const empName = String(row.nama || row.nik || 'Karyawan').trim();
+        const empName = String(row.nama_karyawan || row.nama || row.nik || 'Karyawan').trim();
         const tgl = String(row.tanggal || '').slice(0, 10);
-        const jamPulang = String(row.jam_pulang_rencana || row.jam_pulang_awal || '--:--').slice(0, 5);
+        const jamPulang = String(row.jam_keluar || row.jam_pulang_rencana || row.jam_pulang_awal || '--:--').slice(0, 5);
         const alasan = String(row.alasan || '-').trim();
 
         playNewTaskChime();
@@ -3771,7 +3776,7 @@ export default function App() {
         ) {
           void triggerServiceWorkerCheckNow();
         }
-      }, 180000);
+      }, 900000);
       return () => {
         clearInterval(swChatKeepAlive);
         window.removeEventListener('pointerdown', handleFirstGesturePermission);
@@ -3795,14 +3800,11 @@ export default function App() {
     };
 
     let lastDeltaCheckAt = 0;
-    const checkNewStoreOrdersDelta = async () => {
+    const checkNewStoreOrdersDelta = async (force = false) => {
       if (!isSeeded) return;
       const nowMs = Date.now();
-      if (nowMs - lastDeltaCheckAt < 15000) return;
+      if (!force && nowMs - lastDeltaCheckAt < 120000) return;
       lastDeltaCheckAt = nowMs;
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-        void triggerServiceWorkerCheckNow();
-      }
       try {
         const MAX_AGE_MS = 12 * 60 * 60 * 1000;
         const prevCheck = getLastOrderCheckTimestamp();
@@ -3812,8 +3814,8 @@ export default function App() {
 
         if (userIsAdmin) {
           const manualShipmentQuery = deltaSinceIso
-            ? `select=id,no_pesanan,no_transaksi_customer,nama_pengirim,pic_store,nama_tujuan,jasa_kirim,qty,notes_paket,created_at&created_at=gt.${encodeURIComponent(deltaSinceIso)}&order=created_at.desc&limit=15`
-            : 'select=id,no_pesanan,no_transaksi_customer,nama_pengirim,pic_store,nama_tujuan,jasa_kirim,qty,notes_paket,created_at&order=created_at.desc&limit=12';
+            ? `select=id,no_pesanan,no_transaksi_customer,nama_pengirim,pic_store,nama_tujuan,jasa_kirim,notes_paket,created_at&created_at=gt.${encodeURIComponent(deltaSinceIso)}&order=created_at.desc&limit=15`
+            : 'select=id,no_pesanan,no_transaksi_customer,nama_pengirim,pic_store,nama_tujuan,jasa_kirim,notes_paket,created_at&order=created_at.desc&limit=12';
 
           const latestRows = await supabaseFetch<any[]>(
             'manual_shipment',
@@ -3961,8 +3963,8 @@ export default function App() {
 
           try {
             const cutiQuery = deltaSinceIso
-              ? `select=id,nik,nama,jenis,tgl_mulai,tanggal_mulai,status,created_at&created_at=gt.${encodeURIComponent(deltaSinceIso)}&order=created_at.desc&limit=10`
-              : 'select=id,nik,nama,jenis,tgl_mulai,tanggal_mulai,status,created_at&order=created_at.desc&limit=8';
+              ? `select=id,nik,nama,jenis,tgl_mulai,tgl_selesai,alasan,status,created_at&created_at=gt.${encodeURIComponent(deltaSinceIso)}&order=created_at.desc&limit=10`
+              : 'select=id,nik,nama,jenis,tgl_mulai,tgl_selesai,alasan,status,created_at&order=created_at.desc&limit=8';
             const latestCuti = await supabaseFetch<any[]>('perijinan_cuti', 'GET', null, cutiQuery);
             if (isMounted && Array.isArray(latestCuti)) {
               for (const r of [...latestCuti].reverse()) {
@@ -3981,8 +3983,8 @@ export default function App() {
 
           try {
             const ipcQuery = deltaSinceIso
-              ? `select=id,nik,nama,tanggal,status,created_at&created_at=gt.${encodeURIComponent(deltaSinceIso)}&order=created_at.desc&limit=8`
-              : 'select=id,nik,nama,tanggal,status,created_at&order=created_at.desc&limit=6';
+              ? `select=id,nik,nama_karyawan,tanggal,jam_keluar,alasan,status,created_at&created_at=gt.${encodeURIComponent(deltaSinceIso)}&order=created_at.desc&limit=8`
+              : 'select=id,nik,nama_karyawan,tanggal,jam_keluar,alasan,status,created_at&order=created_at.desc&limit=6';
             const latestIpc = await supabaseFetch<any[]>('izin_pulang_cepat', 'GET', null, ipcQuery);
             if (isMounted && Array.isArray(latestIpc)) {
               for (const r of [...latestIpc].reverse()) {
@@ -4281,7 +4283,7 @@ export default function App() {
           try {
             const [recentLembur, recentCuti, recentIpc] = await Promise.all([
               supabaseFetch<any[]>('lembur', 'GET', null, 'select=id,created_at&order=created_at.desc&limit=25').catch(() => []),
-              supabaseFetch<any[]>('perijinan_cuti', 'GET', null, 'select=id,nik,jenis,tgl_mulai,tanggal_mulai,created_at&order=created_at.desc&limit=25').catch(() => []),
+              supabaseFetch<any[]>('perijinan_cuti', 'GET', null, 'select=id,nik,jenis,tgl_mulai,created_at&order=created_at.desc&limit=25').catch(() => []),
               supabaseFetch<any[]>('izin_pulang_cepat', 'GET', null, 'select=id,nik,tanggal,created_at&order=created_at.desc&limit=20').catch(() => []),
             ]);
 
@@ -4387,7 +4389,7 @@ export default function App() {
 
         // Jika ada pesanan atau SPS yang masuk saat aplikasi ditutup, langsung cek & bunyikan sekarang!
         if (hasPersistedHistory) {
-          checkNewStoreOrdersDelta();
+          void checkNewStoreOrdersDelta(true);
         }
       } catch {
         isSeeded = true;
@@ -4396,23 +4398,24 @@ export default function App() {
 
     seedExistingOrders();
 
-    // Polling fallback setiap 2 menit (Realtime postgres_changes & broadcast menangani update instan)
+    // Polling fallback: setiap 15 menit saat Realtime tersambung, atau 5 menit saat terputus
     const intervalId = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void checkNewStoreOrdersDelta();
-      }
-    }, 120000);
+      if (document.visibilityState !== 'visible') return;
+      if (isRealtimeConnectedRef.current && Date.now() - lastDeltaCheckAt < 15 * 60 * 1000) return;
+      void checkNewStoreOrdersDelta();
+    }, 300000);
+    let lastSwTriggerAt = 0;
     const handleVisibilityOrOnline = () => {
       if (document.visibilityState === 'visible') {
         setNotificationPermission(getNotificationPermissionStatus());
-        checkNewStoreOrdersDelta(); // Catch-up instan saat layar dibuka kembali
-      } else {
+        void checkNewStoreOrdersDelta(); // Catch-up saat layar dibuka kembali (cooldown 2 menit)
+      } else if (Date.now() - lastSwTriggerAt > 10 * 60 * 1000) {
+        lastSwTriggerAt = Date.now();
         void triggerServiceWorkerCheckNow();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityOrOnline);
-    window.addEventListener('focus', handleVisibilityOrOnline);
     window.addEventListener('online', handleVisibilityOrOnline);
 
     return () => {
@@ -4421,7 +4424,6 @@ export default function App() {
       window.removeEventListener('pointerdown', handleFirstGesturePermission);
       window.removeEventListener('wms_inapp_notification_click', handleInAppNotifClick);
       document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
-      window.removeEventListener('focus', handleVisibilityOrOnline);
       window.removeEventListener('online', handleVisibilityOrOnline);
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
@@ -5588,6 +5590,7 @@ export default function App() {
                             session={session}
                             onShowToast={showToast}
                             initialTab={agendaInitialTab}
+                            isActivePage={isVisible}
                           />
                         )}
                         {pageKey === 'produksi' && (
@@ -5602,6 +5605,7 @@ export default function App() {
                             session={session}
                             productCatalog={productDatabase}
                             onNotify={showToast}
+                            isActivePage={isVisible}
                           />
                         )}
                         {(pageKey === 'loading_dock' || pageKey === 'picking_tasks') && (
@@ -5612,6 +5616,7 @@ export default function App() {
                             initialTab={pageKey === 'picking_tasks' ? 'picking_tasks' : loadingDockInitialTab}
                             hasNewPickingAlert={!!newPickingTaskAlert}
                             onClearPickingAlert={() => setNewPickingTaskAlert(null)}
+                            isActivePage={isVisible}
                           />
                         )}
                         {(pageKey === 'inventory' || pageKey === 'operasi_stok' || pageKey === 'scanner' || pageKey === 'mutasi_log') && (
@@ -5994,13 +5999,13 @@ export default function App() {
                     />
                   )}
                   {companionPage === 'agenda' && (
-                    <AgendaView session={session} onShowToast={showToast} initialTab={agendaInitialTab} />
+                    <AgendaView session={session} onShowToast={showToast} initialTab={agendaInitialTab} isActivePage={Boolean(companionPage)} />
                   )}
                   {companionPage === 'produksi' && (
                     <ProduksiView session={session} productCatalog={productDatabase} onShowToast={showToast} />
                   )}
                   {companionPage === 'trello_up' && (
-                    <TrelloView session={session} productCatalog={productDatabase} onNotify={showToast} />
+                    <TrelloView session={session} productCatalog={productDatabase} onNotify={showToast} isActivePage={Boolean(companionPage)} />
                   )}
                   {(companionPage === 'loading_dock' || companionPage === 'picking_tasks') && (
                     <LoadingDockView
@@ -6010,6 +6015,7 @@ export default function App() {
                       initialTab={companionPage === 'picking_tasks' ? 'picking_tasks' : loadingDockInitialTab}
                       hasNewPickingAlert={!!newPickingTaskAlert}
                       onClearPickingAlert={() => setNewPickingTaskAlert(null)}
+                      isActivePage={Boolean(companionPage)}
                     />
                   )}
                   {(companionPage === 'inventory' || companionPage === 'operasi_stok' || companionPage === 'scanner' || companionPage === 'mutasi_log') && (

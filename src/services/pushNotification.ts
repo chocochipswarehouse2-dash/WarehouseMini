@@ -165,14 +165,14 @@ export async function registerBackgroundOrderSync(): Promise<void> {
         });
         if (!status || status.state === 'granted') {
           await (registration as any).periodicSync.register('wms-order-sync', {
-            minInterval: 60 * 1000, // 1 minute minimum interval request
+            minInterval: 15 * 60 * 1000, // 15 minutes minimum interval request
           });
         }
       } catch {
         // Fallback direct attempt
         try {
           await (registration as any).periodicSync.register('wms-order-sync', {
-            minInterval: 60 * 1000,
+            minInterval: 15 * 60 * 1000,
           });
         } catch {}
       }
@@ -243,8 +243,14 @@ export async function syncNotifiedOrdersToServiceWorker(notifiedIds: string[]): 
   } catch {}
 }
 
+let lastSwCheckPostAt = 0;
+const SW_CHECK_POST_COOLDOWN_MS = 10 * 60 * 1000;
+
 export async function triggerServiceWorkerCheckNow(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
+  const now = Date.now();
+  if (now - lastSwCheckPostAt < SW_CHECK_POST_COOLDOWN_MS) return;
+  lastSwCheckPostAt = now;
   try {
     const registration = await getActiveServiceWorkerRegistration();
     const targetSw = navigator.serviceWorker.controller || registration?.active;

@@ -163,9 +163,14 @@ async function checkNewOrdersInBackground() {
     'Content-Type': 'application/json',
   };
 
-  const notifiedSet = new Set(Array.isArray(cfg.notifiedIds) ? cfg.notifiedIds : []);
+  const MIN_SW_BG_CHECK_INTERVAL_MS = 10 * 60 * 1000;
   const lastCheckMs = Number(cfg.lastCheckedAt) || Date.now() - 15 * 60 * 1000;
   const nowMs = Date.now();
+  if (cfg.lastCheckedAt && nowMs - Number(cfg.lastCheckedAt) < MIN_SW_BG_CHECK_INTERVAL_MS) {
+    return;
+  }
+
+  const notifiedSet = new Set(Array.isArray(cfg.notifiedIds) ? cfg.notifiedIds : []);
   const MAX_AGE_MS = 12 * 60 * 60 * 1000;
   const sinceIso = new Date(Math.max(nowMs - MAX_AGE_MS, lastCheckMs - 60000)).toISOString();
   const prevDocUpdatedAt = (cfg.lastDocUpdatedAt && typeof cfg.lastDocUpdatedAt === 'object') ? { ...cfg.lastDocUpdatedAt } : {};
@@ -202,7 +207,7 @@ async function checkNewOrdersInBackground() {
   // 1. Jika Admin/Superadmin: Cek pesanan baru (Manual Shipment & Alter) + Retur Barang (delta created_at saja)
   if (cfg.isAdmin) {
     try {
-      const msUrl = `${cfg.supabaseUrl}/rest/v1/manual_shipment?select=id,no_pesanan,no_transaksi_customer,nama_pengirim,pic_store,nama_tujuan,jasa_kirim,qty,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=10`;
+      const msUrl = `${cfg.supabaseUrl}/rest/v1/manual_shipment?select=id,no_pesanan,no_transaksi_customer,nama_pengirim,pic_store,nama_tujuan,jasa_kirim,notes_paket,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=10`;
       const res = await fetch(msUrl, { method: 'GET', headers });
       if (res.ok) {
         const rows = await res.json();
@@ -544,7 +549,7 @@ async function checkNewOrdersInBackground() {
   if (isWarehouseUser) {
     // a) Cek Pengajuan Lembur Baru (delta created_at, kolom spesifik tanpa select=*)
     try {
-      const lmbUrl = `${cfg.supabaseUrl}/rest/v1/lembur?select=id,nik,nama,tanggal,jam_mulai,jam_selesai,alasan_lembur,deskripsi,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=8`;
+      const lmbUrl = `${cfg.supabaseUrl}/rest/v1/lembur?select=id,nik,nama,tanggal,jam_mulai,jam_selesai,deskripsi,catatan,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=8`;
       const resLmb = await fetch(lmbUrl, { method: 'GET', headers });
       if (resLmb.ok) {
         const rowsLmb = await resLmb.json();
@@ -561,7 +566,7 @@ async function checkNewOrdersInBackground() {
               const empName = String(r.nama || r.nik || 'Karyawan').trim();
               const tgl = String(r.tanggal || '').slice(0, 10);
               const jam = `${String(r.jam_mulai || '--:--').slice(0, 5)} - ${String(r.jam_selesai || '--:--').slice(0, 5)}`;
-              const alasan = String(r.alasan_lembur || r.deskripsi || '-').trim();
+              const alasan = String(r.deskripsi || r.catatan || '-').trim();
 
               await safeShowNotification(`⚡ Pengajuan Lembur Baru — ${empName}`, {
                 body: `Tanggal: ${tgl} (${jam}) • Alasan: ${alasan}`,
@@ -581,15 +586,15 @@ async function checkNewOrdersInBackground() {
 
     // b) Cek Pengajuan Ijin / Cuti / Sakit / Ijin Pulang Cepat Baru (delta created_at, tanpa select=*)
     try {
-      const cutiUrl = `${cfg.supabaseUrl}/rest/v1/perijinan_cuti?select=id,nik,nama,jenis,tgl_mulai,tanggal_mulai,tgl_selesai,tanggal_selesai,alasan,keterangan,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=8`;
+      const cutiUrl = `${cfg.supabaseUrl}/rest/v1/perijinan_cuti?select=id,nik,nama,jenis,tgl_mulai,tgl_selesai,alasan,catatan,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=8`;
       const resCuti = await fetch(cutiUrl, { method: 'GET', headers });
       if (resCuti.ok) {
         const rowsCuti = await resCuti.json();
         if (Array.isArray(rowsCuti)) {
           for (const r of rowsCuti.reverse()) {
             const key = `HR_CUTI_${String(r.id || '').trim().toUpperCase()}`;
-            const rawTglMulai = String(r.tgl_mulai || r.tanggal_mulai || '').slice(0, 10);
-            const rawTglSelesai = String(r.tgl_selesai || r.tanggal_selesai || '').slice(0, 10);
+            const rawTglMulai = String(r.tgl_mulai || '').slice(0, 10);
+            const rawTglSelesai = String(r.tgl_selesai || '').slice(0, 10);
             const ipcDedupKey = `HR_IPC_${String(r.nik || '').trim().toUpperCase()}_${rawTglMulai}`;
             if (!r.id || notifiedSet.has(key)) continue;
             const rowTs = r.created_at ? new Date(r.created_at).getTime() : nowMs;
@@ -605,7 +610,7 @@ async function checkNewOrdersInBackground() {
               const empName = String(r.nama || r.nik || 'Karyawan').trim();
               const jenis = String(r.jenis || 'Ijin/Cuti').trim();
               const tglLabel = rawTglSelesai && rawTglSelesai !== rawTglMulai ? `${rawTglMulai} s/d ${rawTglSelesai}` : rawTglMulai;
-              const ket = String(r.alasan || r.keterangan || '-').trim();
+              const ket = String(r.alasan || r.catatan || '-').trim();
 
               await safeShowNotification(`🌴 Pengajuan ${jenis} Baru — ${empName}`, {
                 body: `Tanggal: ${tglLabel} • Ket: ${ket}`,
@@ -625,7 +630,7 @@ async function checkNewOrdersInBackground() {
 
     // c) Cek Izin Pulang Awal / Cepat (delta created_at, tanpa select=*)
     try {
-      const ipcUrl = `${cfg.supabaseUrl}/rest/v1/izin_pulang_awal?select=id,nik,nama,tanggal,jam_pulang_rencana,alasan,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=6`;
+      const ipcUrl = `${cfg.supabaseUrl}/rest/v1/izin_pulang_cepat?select=id,nik,nama_karyawan,tanggal,jam_keluar,alasan,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=6`;
       const resIpc = await fetch(ipcUrl, { method: 'GET', headers });
       if (resIpc.ok) {
         const rowsIpc = await resIpc.json();
@@ -641,9 +646,9 @@ async function checkNewOrdersInBackground() {
               newlyNotifiedIds.push(key, ipcDedupKey);
               updated = true;
 
-              const empName = String(r.nama || r.nik || 'Karyawan').trim();
+              const empName = String(r.nama_karyawan || r.nama || r.nik || 'Karyawan').trim();
               const tgl = String(r.tanggal || '').slice(0, 10);
-              const jamPulang = String(r.jam_pulang_rencana || r.jam_pulang_awal || '--:--').slice(0, 5);
+              const jamPulang = String(r.jam_keluar || r.jam_pulang_rencana || '--:--').slice(0, 5);
               const alasan = String(r.alasan || '-').trim();
 
               await safeShowNotification(`🏃 Pengajuan Ijin Pulang Cepat — ${empName}`, {
@@ -989,10 +994,10 @@ async function handleBackgroundChatAction(actionType, roomId, replyText) {
 let swCheckInterval = null;
 function ensureSwBackgroundTimer() {
   if (swCheckInterval) return;
-  // Cek berkala setiap 3 menit (180 detik) di background Service Worker saat tab tidak fokus
+  // Cek berkala setiap 15 menit (900 detik) di background Service Worker saat tab tidak fokus
   swCheckInterval = setInterval(() => {
     checkNewOrdersInBackground().catch(() => {});
-  }, 180000);
+  }, 900000);
 }
 
 self.addEventListener('message', (event) => {

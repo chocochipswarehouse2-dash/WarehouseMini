@@ -176,6 +176,7 @@ interface PickingTasksViewProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
   currentUser: string;
   productCatalog?: ProductItem[];
+  isActivePage?: boolean;
 }
 
 interface PickingResetUndoBackup {
@@ -273,7 +274,10 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
   onNotify,
   currentUser,
   productCatalog = [],
+  isActivePage = true,
 }) => {
+  const isActivePageRef = useRef<boolean>(isActivePage);
+  isActivePageRef.current = isActivePage;
   // State: All raw items from Supabase (instant cached initialization)
   const [rawItems, setRawItems] = useState<PickingListItem[]>(() => {
     try {
@@ -1100,12 +1104,13 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       if (getPendingPickingItemSyncCount() > 0 && syncPendingPickingItemsRef.current) {
         await syncPendingPickingItemsRef.current(true).catch(() => {});
       }
+      if (!isActivePageRef.current) return;
       const currentActive = activeSJRef.current;
       if (currentActive && currentActive.no_sj) {
-        if (tickCount % 3 === 0) {
+        if (tickCount % 6 === 0) {
           scheduleRealtimeSjRefresh(currentActive.no_sj, 50);
         }
-      } else if (tickCount % 4 === 0) {
+      } else if (tickCount % 12 === 0) {
         try {
           const [activeProbe, latestProbe] = await Promise.all([
             supabaseFetch<Array<{ id: string; status?: string; qty_picked?: number; picker_name?: string }>>(
