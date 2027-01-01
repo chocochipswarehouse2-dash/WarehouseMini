@@ -1,135 +1,87 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { ResponsiveSelect } from '../common/ResponsiveSelect';
-import { 
-  Printer, 
-  Plus, 
-  Trash2, 
-  MapPin, 
-  Package, 
-  User, 
-  Phone, 
-  FileText, 
-  Bookmark, 
-  ChevronDown, 
-  Loader2, 
-  Save, 
-  Upload, 
-  Download, 
-  CheckCircle2, 
-  AlertCircle, 
-  X, 
-  QrCode, 
-  RefreshCw, 
-  Truck, 
-  FileSpreadsheet, 
-  Search, 
+import {
+  Printer,
+  Plus,
+  Trash2,
+  MapPin,
+  Package,
+  User,
+  Phone,
+  FileText,
+  Bookmark,
+  ChevronDown,
+  Loader2,
+  Save,
+  Upload,
+  Download,
+  CheckCircle2,
+  AlertCircle,
+  X,
+  QrCode,
+  RefreshCw,
+  Truck,
+  FileSpreadsheet,
+  Search,
   Edit2,
-  Lock
+  Lock,
+  UserCheck,
+  History,
 } from 'lucide-react';
 import Papa from 'papaparse';
-import QRCode from 'qrcode';
-import { 
-  fetchJasaKirimList, 
-  DEFAULT_JASA_KIRIM 
+import {
+  fetchJasaKirimList,
+  DEFAULT_JASA_KIRIM,
+  isStoreOrOutletName,
 } from '../../services/gasManualShipment';
-import { 
-  fetchDataAlamatList, 
-  saveDataAlamatList, 
-  deleteDataAlamatItem, 
-  AddressData 
+import {
+  fetchDataAlamatList,
+  saveDataAlamatList,
+  deleteDataAlamatItem,
+  AddressData,
 } from '../../services/gasDataAlamat';
+import type { StoreLabelPaketRecord } from '../../services/storeServicesHubService';
 import {
   claimPrintSession,
   subscribePrintSessionClaim,
 } from '../../utils/printSessionGuard';
+import {
+  LabelItem,
+  generatePackageId,
+  createQrDataUrl,
+  QrCodeImage,
+  LabelPaketA6PrintArea,
+} from './LabelPaketPrintArea';
 
-export interface LabelItem {
-  id: string;
-  pengirim_nama: string;
-  pengirim_telp: string;
+// Re-export agar impor existing (CetakLabelView, dll.) tetap 100% kompatibel
+export type { LabelItem };
+export { generatePackageId, createQrDataUrl, QrCodeImage };
+
+export interface AddressBookAdapter {
+  scopeLabel?: string;
+  fetchList: (forceRefresh?: boolean) => Promise<AddressData[]>;
+  saveItems: (
+    items: Omit<AddressData, 'id'>[]
+  ) => Promise<{ success: boolean; message: string }>;
+  deleteItem: (id: string) => Promise<{ success: boolean; message: string }>;
+}
+
+export interface LabelPaketPrefillDraft {
+  token: number;
   penerima_nama: string;
   penerima_telp: string;
   penerima_alamat: string;
   deskripsi: string;
   ekspedisi: string;
-  resi: string;
-  invoice_no: string; // ID Paket
-  qr_content: string;
-  qr_data_url?: string;
+  pic_store?: string;
 }
-
-export const generatePackageId = (): string => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `PKG-${year}${month}${day}-${rand}`;
-};
-
-export const createQrDataUrl = async (text: string): Promise<string> => {
-  try {
-    return await QRCode.toDataURL(text, {
-      width: 180,
-      margin: 1,
-      color: {
-        dark: '#000000',
-        light: '#ffffff',
-      },
-      errorCorrectionLevel: 'M',
-    });
-  } catch (err) {
-    console.error('Error generating QR code:', err);
-    return '';
-  }
-};
-
-export const QrCodeImage: React.FC<{ text: string; size?: number; className?: string }> = ({
-  text,
-  size = 64,
-  className = '',
-}) => {
-  const [dataUrl, setDataUrl] = useState<string>('');
-
-  useEffect(() => {
-    let isMounted = true;
-    if (!text) {
-      setDataUrl('');
-      return;
-    }
-    createQrDataUrl(text).then((url) => {
-      if (isMounted) setDataUrl(url);
-    });
-    return () => {
-      isMounted = false;
-    };
-  }, [text]);
-
-  if (!dataUrl) {
-    return (
-      <div
-        style={{ width: size, height: size }}
-        className={`bg-gray-100 dark:bg-slate-800 flex items-center justify-center text-[7px] font-mono text-gray-400 ${className}`}
-      >
-        QR...
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={dataUrl}
-      alt="QR Code"
-      width={size}
-      height={size}
-      className={`block object-contain ${className}`}
-    />
-  );
-};
 
 export interface LabelPaketTabProps {
   mode?: 'warehouse' | 'store';
+  ownerUsername?: string;
+  addressBookAdapter?: AddressBookAdapter;
+  requirePicStore?: boolean;
   defaultSenderName?: string;
   defaultSenderPhone?: string;
   lockSenderName?: boolean;
@@ -139,11 +91,21 @@ export interface LabelPaketTabProps {
   senderExtraSlot?: React.ReactNode;
   printSessionKey?: string;
   printAreaId?: string;
+  editingHistoryRecord?: StoreLabelPaketRecord | null;
+  onCancelEditHistory?: () => void;
+  onSaveEditHistory?: (updated: LabelItem) => Promise<boolean>;
+  prefillDraft?: LabelPaketPrefillDraft | null;
+  onSaveQueueOnly?: (items: LabelItem[]) => Promise<boolean>;
+  onSaveAndPrintQueue?: (items: LabelItem[]) => Promise<boolean>;
+  isSubmittingQueue?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
 export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
   mode = 'warehouse',
+  ownerUsername,
+  addressBookAdapter,
+  requirePicStore = false,
   defaultSenderName,
   defaultSenderPhone,
   lockSenderName = false,
@@ -153,42 +115,63 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
   senderExtraSlot,
   printSessionKey,
   printAreaId,
+  editingHistoryRecord = null,
+  onCancelEditHistory,
+  onSaveEditHistory,
+  prefillDraft = null,
+  onSaveQueueOnly,
+  onSaveAndPrintQueue,
+  isSubmittingQueue = false,
   onShowToast,
 }) => {
   const isStoreMode = mode === 'store';
+  const showPicStoreField = isStoreMode || requirePicStore;
+  const hasExternalPrintHandler = Boolean(onSaveAndPrintQueue);
   const effectivePrintSessionKey = printSessionKey || 'cetak_label_paket';
   const effectivePrintAreaId = printAreaId || 'print-area-paket';
+  const addressBookAdapterRef = useRef(addressBookAdapter);
+  addressBookAdapterRef.current = addressBookAdapter;
 
-  const notifyUser = (message: string, type: 'success' | 'error' | 'info' | 'warning' = 'info') => {
+  const notifyUser = (
+    message: string,
+    type: 'success' | 'error' | 'info' | 'warning' = 'info'
+  ) => {
     if (onShowToast) {
       onShowToast(message, type);
     }
-    setImportNotice({ type: type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'success', message });
+    setImportNotice({
+      type: type === 'error' ? 'error' : type === 'warning' ? 'warning' : 'success',
+      message,
+    });
     setTimeout(() => {
       setImportNotice((prev) => (prev?.message === message ? null : prev));
     }, 6000);
   };
 
   const [labels, setLabels] = useState<LabelItem[]>([]);
-  
-  // Data Alamat (Auto-Fill Supabase)
+
+  // Data Alamat (Auto-Fill — terisolasi per user login bila addressBookAdapter diberikan)
   const [addressBook, setAddressBook] = useState<AddressData[]>([]);
   const [isAddressDropdownOpen, setIsAddressDropdownOpen] = useState(false);
   const [searchAddress, setSearchAddress] = useState('');
   const [isLoadingAddresses, setIsLoadingAddresses] = useState(false);
   const [isSavingAddress, setIsSavingAddress] = useState(false);
   const [isSavingQueue, setIsSavingQueue] = useState(false);
+  const [confirmDeleteAddrId, setConfirmDeleteAddrId] = useState<string | null>(null);
 
-  // Jasa Kirim
+  // Jasa Kirim (di dalam lazy initializer agar bebas TDZ lintas chunk)
   const [jasaKirimList, setJasaKirimList] = useState<string[]>(() => [...DEFAULT_JASA_KIRIM]);
   const [selectedJasaKirim, setSelectedJasaKirim] = useState<string>('JNE Regular');
   const [isCustomJasaKirim, setIsCustomJasaKirim] = useState<boolean>(false);
   const [customJasaKirim, setCustomJasaKirim] = useState<string>('');
   const [isSyncingJasaKirim, setIsSyncingJasaKirim] = useState<boolean>(false);
 
-  // CSV Import State (Single Button)
+  // CSV Import State
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [importNotice, setImportNotice] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
+  const [importNotice, setImportNotice] = useState<{
+    type: 'success' | 'error' | 'warning';
+    message: string;
+  } | null>(null);
 
   // Form State
   const [idPaket, setIdPaket] = useState<string>(() => (isStoreMode ? '' : generatePackageId()));
@@ -196,33 +179,138 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     () => defaultSenderName || (isStoreMode ? '' : 'CHOCOCHIPS')
   );
   const [pengirimTelp, setPengirimTelp] = useState<string>(() => defaultSenderPhone || '');
-  
+  // Nama PIC Store WAJIB kosong di awal agar staf mengisi nama pribadinya sendiri
+  const [picStore, setPicStore] = useState<string>('');
+  const [bulkPicInput, setBulkPicInput] = useState<string>('');
+
   const [penerimaNama, setPenerimaNama] = useState('');
   const [penerimaTelp, setPenerimaTelp] = useState('');
   const [penerimaAlamat, setPenerimaAlamat] = useState('');
-  
+
   const [deskripsi, setDeskripsi] = useState('');
   const [qty, setQty] = useState<number | ''>(1);
 
-  // Sync default sender name & phone when provided by parent (e.g. Store login profile / Admin branch picker)
+  const isPicInvalidStoreName = useMemo(() => {
+    if (!showPicStoreField || !picStore.trim()) return false;
+    return isStoreOrOutletName(picStore.trim(), pengirimNama || defaultSenderName || '');
+  }, [showPicStoreField, picStore, pengirimNama, defaultSenderName]);
+
+  const isBulkPicInvalidStoreName = useMemo(() => {
+    if (!showPicStoreField || !bulkPicInput.trim()) return false;
+    return isStoreOrOutletName(bulkPicInput.trim(), pengirimNama || defaultSenderName || '');
+  }, [showPicStoreField, bulkPicInput, pengirimNama, defaultSenderName]);
+
+  const missingIdCountInQueue = useMemo(
+    () => (isStoreMode ? labels.filter((l) => !String(l.invoice_no || '').trim()).length : 0),
+    [isStoreMode, labels]
+  );
+
+  const missingPicCountInQueue = useMemo(
+    () =>
+      showPicStoreField
+        ? labels.filter(
+            (l) =>
+              !String(l.pic_store || '').trim() ||
+              isStoreOrOutletName(String(l.pic_store || '').trim(), l.pengirim_nama || '')
+          ).length
+        : 0,
+    [showPicStoreField, labels]
+  );
+
+  // Sync default sender name & phone when provided by parent
   useEffect(() => {
+    if (editingHistoryRecord) return;
     if (defaultSenderName === undefined) return;
     if (lockSenderName || isStoreMode) {
       setPengirimNama(defaultSenderName);
     }
-  }, [defaultSenderName, lockSenderName, isStoreMode]);
+  }, [defaultSenderName, lockSenderName, isStoreMode, editingHistoryRecord]);
 
   useEffect(() => {
+    if (editingHistoryRecord) return;
     if (defaultSenderPhone === undefined) return;
     if (lockSenderPhone || (isStoreMode && defaultSenderPhone !== '')) {
       setPengirimTelp(defaultSenderPhone);
     }
-  }, [defaultSenderPhone, lockSenderPhone, isStoreMode]);
+  }, [defaultSenderPhone, lockSenderPhone, isStoreMode, editingHistoryRecord]);
 
-  // Fetch initial data
+  // Populate form when editing a history record
   useEffect(() => {
-    loadAddressBook(false);
-    loadJasaKirim();
+    if (!editingHistoryRecord) return;
+    setIdPaket(editingHistoryRecord.id_paket || '');
+    setPengirimNama(editingHistoryRecord.pengirim_nama || defaultSenderName || '');
+    setPengirimTelp(editingHistoryRecord.pengirim_telp || defaultSenderPhone || '');
+    setPicStore(editingHistoryRecord.pic_store || '');
+    setPenerimaNama(editingHistoryRecord.penerima_nama || '');
+    setPenerimaTelp(editingHistoryRecord.penerima_telp || '');
+    setPenerimaAlamat(editingHistoryRecord.penerima_alamat || '');
+    setDeskripsi(editingHistoryRecord.deskripsi || '');
+    setQty(1);
+    const exp = editingHistoryRecord.ekspedisi || '';
+    if (exp) {
+      if (jasaKirimList.includes(exp)) {
+        setSelectedJasaKirim(exp);
+        setIsCustomJasaKirim(false);
+        setCustomJasaKirim('');
+      } else {
+        setIsCustomJasaKirim(true);
+        setCustomJasaKirim(exp);
+      }
+    }
+  }, [editingHistoryRecord, defaultSenderName, defaultSenderPhone, jasaKirimList]);
+
+  // Populate recipient from History ("Duplikat / Muat ke Form")
+  const lastPrefillTokenRef = useRef<number>(0);
+  useEffect(() => {
+    if (!prefillDraft || prefillDraft.token === lastPrefillTokenRef.current) return;
+    lastPrefillTokenRef.current = prefillDraft.token;
+    setIdPaket(isStoreMode ? '' : generatePackageId());
+    setPenerimaNama(prefillDraft.penerima_nama || '');
+    setPenerimaTelp(prefillDraft.penerima_telp || '');
+    setPenerimaAlamat(prefillDraft.penerima_alamat || '');
+    setDeskripsi(prefillDraft.deskripsi || '');
+    if (prefillDraft.pic_store && !picStore.trim()) {
+      setPicStore(prefillDraft.pic_store);
+    }
+    if (prefillDraft.ekspedisi) {
+      if (jasaKirimList.includes(prefillDraft.ekspedisi)) {
+        setSelectedJasaKirim(prefillDraft.ekspedisi);
+        setIsCustomJasaKirim(false);
+      } else {
+        setIsCustomJasaKirim(true);
+        setCustomJasaKirim(prefillDraft.ekspedisi);
+      }
+    }
+  }, [prefillDraft, isStoreMode, jasaKirimList, picStore]);
+
+  // Clear & reload Auto-Fill every time ownerUsername changes (anti-leakage across logins)
+  const loadAddressBook = async (forceRefresh = false) => {
+    setIsLoadingAddresses(true);
+    try {
+      const adapter = addressBookAdapterRef.current;
+      const data = adapter
+        ? await adapter.fetchList(forceRefresh)
+        : await fetchDataAlamatList(forceRefresh);
+      if (data && Array.isArray(data)) {
+        setAddressBook(data);
+      }
+    } catch (e) {
+      console.warn('Gagal memuat daftar alamat:', e);
+    } finally {
+      setIsLoadingAddresses(false);
+    }
+  };
+
+  useEffect(() => {
+    setAddressBook([]);
+    setSearchAddress('');
+    setIsAddressDropdownOpen(false);
+    setConfirmDeleteAddrId(null);
+    void loadAddressBook(false);
+  }, [ownerUsername]);
+
+  useEffect(() => {
+    void loadJasaKirim();
   }, []);
 
   const loadJasaKirim = async () => {
@@ -242,20 +330,6 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     }
   };
 
-  const loadAddressBook = async (forceRefresh = false) => {
-    setIsLoadingAddresses(true);
-    try {
-      const data = await fetchDataAlamatList(forceRefresh);
-      if (data && Array.isArray(data)) {
-        setAddressBook(data);
-      }
-    } catch (e) {
-      console.warn('Gagal memuat daftar alamat:', e);
-    } finally {
-      setIsLoadingAddresses(false);
-    }
-  };
-
   const jasaKirimOptions = useMemo(() => {
     const opts = jasaKirimList.map((jk) => ({ value: jk, label: jk }));
     opts.push({ value: '__CUSTOM__', label: '+ Ketik Jasa Kirim Lainnya (Manual)' });
@@ -269,7 +343,7 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     return selectedJasaKirim || 'JNE Regular';
   };
 
-  // Simpan Alamat Form ke Auto-Fill
+  // Simpan Alamat Form ke Auto-Fill (terisolasi bila adapter aktif)
   const handleSaveToAddressBook = async () => {
     if (!penerimaNama.trim() || !penerimaAlamat.trim()) {
       notifyUser('Nama dan Alamat Penerima harus diisi untuk disimpan ke Auto-Fill.', 'warning');
@@ -277,8 +351,7 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     }
     setIsSavingAddress(true);
     try {
-      const newAddress: AddressData = {
-        id: `addr_${Date.now()}`,
+      const payload = {
         nama_penerima: penerimaNama.trim(),
         no_telp: penerimaTelp.trim(),
         alamat: penerimaAlamat.trim(),
@@ -286,13 +359,21 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
         jasa_kirim: getEffectiveJasaKirim(),
         created_at: new Date().toISOString(),
       };
-      const res = await saveDataAlamatList([newAddress]);
+      const adapter = addressBookAdapterRef.current;
+      const res = adapter
+        ? await adapter.saveItems([payload])
+        : await saveDataAlamatList([payload]);
       if (!res.success) throw new Error(res.message);
-      setAddressBook(prev => [newAddress, ...prev.filter(p => p.nama_penerima !== newAddress.nama_penerima || p.alamat !== newAddress.alamat)]);
-      notifyUser('Alamat berhasil disimpan dan siap dipakai di Auto-Fill.', 'success');
+      await loadAddressBook(true);
+      notifyUser(
+        adapter
+          ? 'Alamat berhasil disimpan ke Auto-Fill akun Anda.'
+          : 'Alamat berhasil disimpan dan siap dipakai di Auto-Fill.',
+        'success'
+      );
     } catch (e: any) {
       console.error(e);
-      notifyUser('Gagal menyimpan alamat ke daftar Auto-Fill.', 'error');
+      notifyUser(e?.message || 'Gagal menyimpan alamat ke daftar Auto-Fill.', 'error');
     } finally {
       setIsSavingAddress(false);
     }
@@ -306,7 +387,7 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     }
     setIsSavingQueue(true);
     try {
-      const uniqueItems: AddressData[] = [];
+      const uniqueItems: Omit<AddressData, 'id'>[] = [];
       const seen = new Set<string>();
 
       for (const lbl of labels) {
@@ -314,7 +395,6 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
         if (!seen.has(key) && lbl.penerima_nama && lbl.penerima_alamat) {
           seen.add(key);
           uniqueItems.push({
-            id: `addr_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
             nama_penerima: lbl.penerima_nama,
             no_telp: lbl.penerima_telp || '',
             alamat: lbl.penerima_alamat,
@@ -325,28 +405,39 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
         }
       }
 
-      const res = await saveDataAlamatList(uniqueItems);
+      const adapter = addressBookAdapterRef.current;
+      const res = adapter
+        ? await adapter.saveItems(uniqueItems)
+        : await saveDataAlamatList(uniqueItems);
       if (!res.success) throw new Error(res.message);
       await loadAddressBook(true);
-      notifyUser(`Berhasil menyimpan ${uniqueItems.length} alamat penerima ke daftar Auto-Fill.`, 'success');
+      notifyUser(
+        adapter
+          ? `Berhasil menyimpan ${uniqueItems.length} alamat ke Auto-Fill akun Anda.`
+          : `Berhasil menyimpan ${uniqueItems.length} alamat penerima ke daftar Auto-Fill.`,
+        'success'
+      );
     } catch (err: any) {
       console.error(err);
-      notifyUser('Gagal menyimpan alamat antrean ke Auto-Fill.', 'error');
+      notifyUser(err?.message || 'Gagal menyimpan alamat antrean ke Auto-Fill.', 'error');
     } finally {
       setIsSavingQueue(false);
     }
   };
 
-  const handleDeleteAddress = async (e: React.MouseEvent, id: string, namaPenerima?: string) => {
-    e.stopPropagation();
-    if (!confirm(`Hapus alamat ${namaPenerima ? `"${namaPenerima}"` : ''} dari daftar Auto-Fill?`)) return;
+  const handleConfirmDeleteAddress = async (id: string) => {
     try {
-      await deleteDataAlamatItem(id);
-      setAddressBook(prev => prev.filter(item => item.id !== id && (!namaPenerima || item.nama_penerima !== namaPenerima)));
+      const adapter = addressBookAdapterRef.current;
+      const res = adapter
+        ? await adapter.deleteItem(id)
+        : await deleteDataAlamatItem(id);
+      if (!res.success) throw new Error(res.message);
+      setAddressBook((prev) => prev.filter((item) => item.id !== id));
+      setConfirmDeleteAddrId(null);
       if (onShowToast) onShowToast('Alamat dihapus dari daftar Auto-Fill.', 'info');
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      notifyUser('Gagal menghapus alamat.', 'error');
+      notifyUser(e?.message || 'Gagal menghapus alamat.', 'error');
     }
   };
 
@@ -381,29 +472,113 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     );
   });
 
-  // Tambah Label ke Antrean
+  // Terapkan 1 Nama PIC Store ke seluruh baris antrean yang masih kosong / tidak valid
+  const handleApplyBulkPicToQueue = (picValue: string) => {
+    const clean = picValue.trim();
+    if (!clean) {
+      notifyUser('Ketik Nama PIC Store terlebih dahulu.', 'warning');
+      return;
+    }
+    if (isStoreOrOutletName(clean, pengirimNama || defaultSenderName || '')) {
+      notifyUser(
+        'Nama PIC Store wajib diisi nama staf yang menginput, bukan nama toko/cabang.',
+        'error'
+      );
+      return;
+    }
+    let updatedCount = 0;
+    setLabels((prev) =>
+      prev.map((l) => {
+        const invalid =
+          !String(l.pic_store || '').trim() ||
+          isStoreOrOutletName(String(l.pic_store || '').trim(), l.pengirim_nama || '');
+        if (!invalid) return l;
+        updatedCount++;
+        return { ...l, pic_store: clean };
+      })
+    );
+    if (!picStore.trim()) setPicStore(clean);
+    setBulkPicInput('');
+    if (updatedCount > 0) {
+      notifyUser(`Nama PIC Store "${clean}" diterapkan ke ${updatedCount} label.`, 'success');
+    }
+  };
+
+  // Tambah Label ke Antrean ATAU Simpan Edit Histori
   const handleAddLabel = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedId = idPaket.trim();
     if (isStoreMode && !trimmedId) {
-      notifyUser('ID Paket wajib diisi manual sebelum menambah ke antrean.', 'warning');
+      notifyUser('ID Paket wajib diisi manual.', 'warning');
       return;
     }
+
+    const effectiveSenderName = lockSenderName
+      ? defaultSenderName || pengirimNama || 'CHOCOCHIPS'
+      : pengirimNama.trim() || defaultSenderName || 'CHOCOCHIPS';
+    const effectiveSenderPhone = lockSenderPhone
+      ? defaultSenderPhone ?? pengirimTelp
+      : pengirimTelp.trim();
+
+    const trimmedPic = picStore.trim();
+    if (showPicStoreField) {
+      if (!trimmedPic) {
+        notifyUser(
+          'Nama PIC Store wajib diisi (nama staf penginput; tidak ikut tercetak di label).',
+          'warning'
+        );
+        return;
+      }
+      if (isStoreOrOutletName(trimmedPic, effectiveSenderName)) {
+        notifyUser(
+          'Kolom Nama PIC Store wajib diisi nama staf, bukan nama toko/cabang.',
+          'error'
+        );
+        return;
+      }
+    }
+
     if (!penerimaNama.trim() || !penerimaAlamat.trim()) {
       notifyUser('Nama dan Alamat Penerima wajib diisi.', 'warning');
       return;
     }
 
     const effectiveJasaKirim = getEffectiveJasaKirim();
+
+    // Mode Edit Data Histori
+    if (editingHistoryRecord && onSaveEditHistory) {
+      const qrText = `Manual paket + ID: ${trimmedId}`;
+      const qrDataUrl = await createQrDataUrl(qrText);
+      const ok = await onSaveEditHistory({
+        id: editingHistoryRecord.id,
+        pengirim_nama: effectiveSenderName,
+        pengirim_telp: effectiveSenderPhone,
+        penerima_nama: penerimaNama.trim(),
+        penerima_telp: penerimaTelp.trim(),
+        penerima_alamat: penerimaAlamat.trim(),
+        deskripsi: deskripsi.trim(),
+        ekspedisi: effectiveJasaKirim,
+        resi: '',
+        invoice_no: trimmedId,
+        qr_content: qrText,
+        qr_data_url: qrDataUrl,
+        pic_store: trimmedPic || undefined,
+        source_mode: editingHistoryRecord.source_mode || 'manual',
+      });
+      if (ok) {
+        setPenerimaNama('');
+        setPenerimaTelp('');
+        setPenerimaAlamat('');
+        setDeskripsi('');
+        setQty(1);
+        setIdPaket(isStoreMode ? '' : generatePackageId());
+      }
+      return;
+    }
+
     const newLabels: LabelItem[] = [];
     const baseId = trimmedId || generatePackageId();
     const totalQty = Math.max(1, Number(qty) || 1);
-    const effectiveSenderName = lockSenderName
-      ? (defaultSenderName || pengirimNama || 'CHOCOCHIPS')
-      : (pengirimNama.trim() || defaultSenderName || 'CHOCOCHIPS');
-    const effectiveSenderPhone = lockSenderPhone
-      ? (defaultSenderPhone ?? pengirimTelp)
-      : pengirimTelp.trim();
 
     for (let i = 0; i < totalQty; i++) {
       const currentId = totalQty > 1 ? `${baseId}-${i + 1}` : baseId;
@@ -423,12 +598,14 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
         invoice_no: currentId,
         qr_content: qrText,
         qr_data_url: qrDataUrl,
+        pic_store: showPicStoreField ? trimmedPic : undefined,
+        source_mode: 'manual',
       });
     }
 
-    setLabels(prev => [...prev, ...newLabels]);
+    setLabels((prev) => [...prev, ...newLabels]);
 
-    // Reset input penerima & barang, siapkan ID Paket berikutnya
+    // Reset penerima/isi/ID, PERTAHANKAN picStore agar staf tak mengetik ulang untuk paket berikutnya
     setPenerimaNama('');
     setPenerimaTelp('');
     setPenerimaAlamat('');
@@ -438,14 +615,13 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
   };
 
   const handleRemoveLabel = (id: string) => {
-    setLabels(labels.filter(l => l.id !== id));
+    setLabels((prev) => prev.filter((l) => l.id !== id));
   };
 
   const handleEditLabel = (id: string) => {
     const lbl = labels.find((l) => l.id === id);
     if (!lbl) return;
-    
-    // Load back into state (hormati pengirim yang terkunci sesuai login Store)
+
     setIdPaket(lbl.invoice_no || (isStoreMode ? '' : generatePackageId()));
     setPenerimaNama(lbl.penerima_nama);
     setPenerimaTelp(lbl.penerima_telp || '');
@@ -456,26 +632,29 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     if (!lockSenderPhone) {
       setPengirimTelp(lbl.pengirim_telp || '');
     }
+    if (showPicStoreField && lbl.pic_store !== undefined) {
+      setPicStore(lbl.pic_store);
+    }
     setDeskripsi(lbl.deskripsi || '');
-    
+
     if (lbl.ekspedisi) {
       if (jasaKirimList.includes(lbl.ekspedisi)) {
         setSelectedJasaKirim(lbl.ekspedisi);
         setIsCustomJasaKirim(false);
       } else {
-        setSelectedJasaKirim('Lainnya');
         setIsCustomJasaKirim(true);
         setCustomJasaKirim(lbl.ekspedisi);
       }
     }
-    
-    // Remove from queue so it can be re-added
-    setLabels(labels.filter(l => l.id !== id));
+
+    setLabels((prev) => prev.filter((l) => l.id !== id));
   };
 
+  // Internal print state (only used when parent does NOT supply onSaveAndPrintQueue)
   const [isPrintingActive, setIsPrintingActive] = useState(false);
 
   useEffect(() => {
+    if (hasExternalPrintHandler) return;
     const unsub = subscribePrintSessionClaim(effectivePrintSessionKey, () => {
       setIsPrintingActive(false);
     });
@@ -485,22 +664,48 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
       unsub();
       window.removeEventListener('afterprint', onAfterPrint);
     };
-  }, [effectivePrintSessionKey]);
+  }, [effectivePrintSessionKey, hasExternalPrintHandler]);
 
-  const handlePrint = () => {
+  const validateQueueBeforeSubmit = (): boolean => {
     if (labels.length === 0) {
       notifyUser('Antrean label kosong.', 'warning');
-      return;
+      return false;
     }
-    if (isStoreMode) {
-      const missingCount = labels.filter((l) => !String(l.invoice_no || '').trim()).length;
-      if (missingCount > 0) {
-        notifyUser(
-          `Masih ada ${missingCount} label tanpa ID Paket. Klik Edit pada antrean untuk melengkapi ID Paket sebelum cetak.`,
-          'warning'
-        );
-        return;
+    if (isStoreMode && missingIdCountInQueue > 0) {
+      notifyUser(
+        `Masih ada ${missingIdCountInQueue} label tanpa ID Paket. Klik Edit pada antrean untuk melengkapi ID Paket.`,
+        'warning'
+      );
+      return false;
+    }
+    if (showPicStoreField && missingPicCountInQueue > 0) {
+      notifyUser(
+        `Masih ada ${missingPicCountInQueue} label tanpa Nama PIC Store yang valid. Lengkapi dulu sebelum simpan/cetak.`,
+        'warning'
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const handleSaveQueueAction = async () => {
+    if (!onSaveQueueOnly) return;
+    if (!validateQueueBeforeSubmit()) return;
+    const ok = await onSaveQueueOnly(labels);
+    if (ok) {
+      setLabels([]);
+    }
+  };
+
+  const handlePrint = async () => {
+    if (!validateQueueBeforeSubmit()) return;
+
+    if (onSaveAndPrintQueue) {
+      const ok = await onSaveAndPrintQueue(labels);
+      if (ok) {
+        setLabels([]);
       }
+      return;
     }
 
     claimPrintSession(effectivePrintSessionKey);
@@ -512,29 +717,44 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
         setIsPrintingActive(false);
         console.error('Print error:', err);
         notifyUser(
-          'Gagal membuka dialog cetak. Jika dibuka di dalam frame pratinjau, silakan buka aplikasi di tab baru untuk mencetak.',
+          'Gagal membuka dialog cetak. Jika dibuka di dalam frame pratinjau, buka aplikasi di tab baru untuk mencetak.',
           'error'
         );
       }
     }, 300);
   };
 
-  // Download Template CSV untuk panduan input paket massal
+  // Download Template CSV
   const handleDownloadTemplate = () => {
-    const headers = [
-      'id_paket',
-      'pilihan_jasa_kirim',
-      'nama_penerima',
-      'no_telp_penerima',
-      'alamat_penerima',
-      'nama_pengirim',
-      'no_telp_pengirim',
-      'isi_paket',
-      'jumlah_copy',
-    ];
+    const headers = isStoreMode
+      ? [
+          'id_paket',
+          'pilihan_jasa_kirim',
+          'nama_penerima',
+          'no_telp_penerima',
+          'alamat_penerima',
+          'nama_pengirim',
+          'no_telp_pengirim',
+          'nama_pic_store',
+          'isi_paket',
+          'jumlah_copy',
+        ]
+      : [
+          'id_paket',
+          'pilihan_jasa_kirim',
+          'nama_penerima',
+          'no_telp_penerima',
+          'alamat_penerima',
+          'nama_pengirim',
+          'no_telp_pengirim',
+          'isi_paket',
+          'jumlah_copy',
+        ];
 
     const sampleSenderName = pengirimNama || defaultSenderName || (isStoreMode ? '' : 'CHOCOCHIPS');
     const sampleSenderPhone = pengirimTelp || defaultSenderPhone || '';
+    const samplePic = picStore.trim() && !isPicInvalidStoreName ? picStore.trim() : 'Nama Staf PIC';
+
     const sampleRows = isStoreMode
       ? [
           [
@@ -545,6 +765,7 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
             'Jl. Merdeka No. 45 RT 02/05 Gambir Jakarta Pusat',
             sampleSenderName,
             sampleSenderPhone,
+            samplePic,
             '2x Dress Floral M, 1x Scarf',
             '1',
           ],
@@ -556,6 +777,7 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
             'Komplek Permai Blok B2 No. 10 Sukajadi Bandung',
             sampleSenderName,
             sampleSenderPhone,
+            samplePic,
             '1x Kemeja Rayon L',
             '1',
           ],
@@ -585,10 +807,14 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
           ],
         ];
 
-    const csvContent = '\uFEFF' + [
-      headers.join(','),
-      ...sampleRows.map(row => row.map(val => `"${String(val).replace(/"/g, '""')}"`).join(',')),
-    ].join('\r\n');
+    const csvContent =
+      '\uFEFF' +
+      [
+        headers.join(','),
+        ...sampleRows.map((row) =>
+          row.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(',')
+        ),
+      ].join('\r\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -604,41 +830,73 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // Export seluruh data hasil input di antrean cetak ke file CSV
+  // Export Antrean CSV
   const handleExportQueue = () => {
     if (labels.length === 0) {
-      notifyUser('Antrean cetak masih kosong. Tambahkan data terlebih dahulu untuk diekspor.', 'warning');
+      notifyUser('Antrean cetak masih kosong. Tambahkan data terlebih dahulu.', 'warning');
       return;
     }
 
-    const headers = [
-      'id_paket',
-      'pilihan_jasa_kirim',
-      'nama_penerima',
-      'no_telp_penerima',
-      'alamat_penerima',
-      'nama_pengirim',
-      'no_telp_pengirim',
-      'isi_paket',
-      'jumlah_copy',
-    ];
+    const headers = isStoreMode
+      ? [
+          'id_paket',
+          'pilihan_jasa_kirim',
+          'nama_penerima',
+          'no_telp_penerima',
+          'alamat_penerima',
+          'nama_pengirim',
+          'no_telp_pengirim',
+          'nama_pic_store',
+          'isi_paket',
+          'jumlah_copy',
+        ]
+      : [
+          'id_paket',
+          'pilihan_jasa_kirim',
+          'nama_penerima',
+          'no_telp_penerima',
+          'alamat_penerima',
+          'nama_pengirim',
+          'no_telp_pengirim',
+          'isi_paket',
+          'jumlah_copy',
+        ];
 
-    const rows = labels.map(lbl => [
-      lbl.invoice_no,
-      lbl.ekspedisi || 'JNE Regular',
-      lbl.penerima_nama,
-      lbl.penerima_telp || '',
-      lbl.penerima_alamat,
-      lbl.pengirim_nama || 'CHOCOCHIPS',
-      lbl.pengirim_telp || '',
-      lbl.deskripsi || '',
-      '1',
-    ]);
+    const rows = labels.map((lbl) =>
+      isStoreMode
+        ? [
+            lbl.invoice_no,
+            lbl.ekspedisi || 'JNE Regular',
+            lbl.penerima_nama,
+            lbl.penerima_telp || '',
+            lbl.penerima_alamat,
+            lbl.pengirim_nama || 'CHOCOCHIPS',
+            lbl.pengirim_telp || '',
+            lbl.pic_store || '',
+            lbl.deskripsi || '',
+            '1',
+          ]
+        : [
+            lbl.invoice_no,
+            lbl.ekspedisi || 'JNE Regular',
+            lbl.penerima_nama,
+            lbl.penerima_telp || '',
+            lbl.penerima_alamat,
+            lbl.pengirim_nama || 'CHOCOCHIPS',
+            lbl.pengirim_telp || '',
+            lbl.deskripsi || '',
+            '1',
+          ]
+    );
 
-    const csvContent = '\uFEFF' + [
-      headers.join(','),
-      ...rows.map(row => row.map(val => `"${String(val).replace(/"/g, '""')}"`).join(',')),
-    ].join('\r\n');
+    const csvContent =
+      '\uFEFF' +
+      [
+        headers.join(','),
+        ...rows.map((row) =>
+          row.map((val) => `"${String(val).replace(/"/g, '""')}"`).join(',')
+        ),
+      ].join('\r\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -654,13 +912,10 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 
-    notifyUser(
-      `Berhasil mengekspor ${labels.length} label ke file CSV. File ini dapat diimpor kembali kapan saja.`,
-      'success'
-    );
+    notifyUser(`Berhasil mengekspor ${labels.length} label ke file CSV.`, 'success');
   };
 
-  // Import CSV Massal (Satu tombol saja)
+  // Import CSV Massal
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -672,19 +927,25 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
         try {
           const rows = results.data as Record<string, any>[];
           if (!rows || rows.length === 0) {
-            setImportNotice({ type: 'error', message: 'File CSV kosong atau tidak memiliki baris data.' });
+            setImportNotice({
+              type: 'error',
+              message: 'File CSV kosong atau tidak memiliki baris data.',
+            });
             return;
           }
 
           const newImportedLabels: LabelItem[] = [];
           let skippedCount = 0;
           let missingIdCount = 0;
+          let missingPicCount = 0;
 
           const getField = (row: Record<string, any>, candidates: string[]) => {
             const keys = Object.keys(row);
             for (const c of candidates) {
               const target = c.toLowerCase().replace(/[\s_-]/g, '');
-              const matchedKey = keys.find(k => k.trim().toLowerCase().replace(/[\s_-]/g, '') === target);
+              const matchedKey = keys.find(
+                (k) => k.trim().toLowerCase().replace(/[\s_-]/g, '') === target
+              );
               if (matchedKey && row[matchedKey] !== undefined && row[matchedKey] !== null) {
                 const val = String(row[matchedKey]).trim();
                 if (val) return val;
@@ -693,22 +954,101 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
             return '';
           };
 
+          const validFormPic =
+            picStore.trim() &&
+            !isStoreOrOutletName(picStore.trim(), pengirimNama || defaultSenderName || '')
+              ? picStore.trim()
+              : '';
+
           for (let index = 0; index < rows.length; index++) {
             const row = rows[index];
-            const rNama = getField(row, ['nama_penerima', 'penerima_nama', 'penerima', 'nama', 'recipient', 'receiver', 'customer']);
-            const rAlamat = getField(row, ['alamat_penerima', 'penerima_alamat', 'alamat', 'address', 'lokasi', 'alamat_lengkap']);
-            const rTelp = getField(row, ['no_telp_penerima', 'telp_penerima', 'penerima_telp', 'telepon', 'no_telp', 'telp', 'no_hp', 'phone', 'hp']);
-            const csvSenderName = getField(row, ['nama_pengirim', 'pengirim_nama', 'pengirim', 'sender']);
-            const csvSenderPhone = getField(row, ['no_telp_pengirim', 'telp_pengirim', 'pengirim_telp', 'sender_phone']);
+            const rNama = getField(row, [
+              'nama_penerima',
+              'penerima_nama',
+              'penerima',
+              'nama',
+              'recipient',
+              'receiver',
+              'customer',
+            ]);
+            const rAlamat = getField(row, [
+              'alamat_penerima',
+              'penerima_alamat',
+              'alamat',
+              'address',
+              'lokasi',
+              'alamat_lengkap',
+            ]);
+            const rTelp = getField(row, [
+              'no_telp_penerima',
+              'telp_penerima',
+              'penerima_telp',
+              'telepon',
+              'no_telp',
+              'telp',
+              'no_hp',
+              'phone',
+              'hp',
+            ]);
+            const csvSenderName = getField(row, [
+              'nama_pengirim',
+              'pengirim_nama',
+              'pengirim',
+              'sender',
+            ]);
+            const csvSenderPhone = getField(row, [
+              'no_telp_pengirim',
+              'telp_pengirim',
+              'pengirim_telp',
+              'sender_phone',
+            ]);
             const sNama = lockSenderName
-              ? (pengirimNama || defaultSenderName || 'CHOCOCHIPS')
-              : (csvSenderName || pengirimNama || defaultSenderName || 'CHOCOCHIPS');
+              ? pengirimNama || defaultSenderName || 'CHOCOCHIPS'
+              : csvSenderName || pengirimNama || defaultSenderName || 'CHOCOCHIPS';
             const sTelp = lockSenderPhone
-              ? (pengirimTelp ?? defaultSenderPhone ?? '')
-              : (csvSenderPhone || pengirimTelp || defaultSenderPhone || '');
-            const rDeskripsi = getField(row, ['isi_paket', 'deskripsi', 'barang', 'keterangan', 'items', 'paket']);
-            const rJasaKirim = getField(row, ['pilihan_jasa_kirim', 'jasa_kirim', 'ekspedisi', 'kurir', 'courier', 'logistic']) || getEffectiveJasaKirim();
-            const customId = getField(row, ['id_paket', 'no_sj', 'no_nota', 'kode_paket', 'no_invoice', 'invoice_no', 'invoice', 'nomor_invoice', 'inv']);
+              ? pengirimTelp ?? defaultSenderPhone ?? ''
+              : csvSenderPhone || pengirimTelp || defaultSenderPhone || '';
+            const csvPic = getField(row, [
+              'nama_pic_store',
+              'pic_store',
+              'pic',
+              'nama_pic',
+              'staff',
+              'input_by',
+            ]);
+            const resolvedPic = showPicStoreField
+              ? csvPic && !isStoreOrOutletName(csvPic, sNama)
+                ? csvPic
+                : validFormPic
+              : '';
+            const rDeskripsi = getField(row, [
+              'isi_paket',
+              'deskripsi',
+              'barang',
+              'keterangan',
+              'items',
+              'paket',
+            ]);
+            const rJasaKirim =
+              getField(row, [
+                'pilihan_jasa_kirim',
+                'jasa_kirim',
+                'ekspedisi',
+                'kurir',
+                'courier',
+                'logistic',
+              ]) || getEffectiveJasaKirim();
+            const customId = getField(row, [
+              'id_paket',
+              'no_sj',
+              'no_nota',
+              'kode_paket',
+              'no_invoice',
+              'invoice_no',
+              'invoice',
+              'nomor_invoice',
+              'inv',
+            ]);
 
             const rawQty = getField(row, ['jumlah_copy', 'qty', 'copy', 'jumlah', 'copies']);
             const itemQty = Math.max(1, parseInt(rawQty, 10) || 1);
@@ -718,13 +1058,16 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
               continue;
             }
 
-            const baseId = isStoreMode ? customId : (customId || generatePackageId());
+            const baseId = isStoreMode ? customId : customId || generatePackageId();
             if (isStoreMode && !baseId) {
               missingIdCount += itemQty;
             }
+            if (showPicStoreField && !resolvedPic) {
+              missingPicCount += itemQty;
+            }
 
             for (let c = 0; c < itemQty; c++) {
-              const currentId = !baseId ? '' : (itemQty > 1 ? `${baseId}-${c + 1}` : baseId);
+              const currentId = !baseId ? '' : itemQty > 1 ? `${baseId}-${c + 1}` : baseId;
               const qrText = currentId ? `Manual paket + ID: ${currentId}` : '';
               const qrDataUrl = qrText ? await createQrDataUrl(qrText) : '';
 
@@ -741,35 +1084,45 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                 invoice_no: currentId,
                 qr_content: qrText,
                 qr_data_url: qrDataUrl,
+                pic_store: showPicStoreField ? resolvedPic : undefined,
+                source_mode: 'csv_import',
               });
             }
           }
 
           if (newImportedLabels.length === 0) {
-            setImportNotice({ 
-              type: 'error', 
-              message: 'Tidak ada data valid yang dapat diimpor. Pastikan file CSV berisi kolom nama_penerima dan alamat_penerima.' 
+            setImportNotice({
+              type: 'error',
+              message:
+                'Tidak ada data valid yang dapat diimpor. Pastikan file CSV berisi kolom nama_penerima dan alamat_penerima.',
             });
             return;
           }
 
-          setLabels(prev => [...prev, ...newImportedLabels]);
+          setLabels((prev) => [...prev, ...newImportedLabels]);
           const parts = [`Berhasil mengimpor ${newImportedLabels.length} label dari CSV.`];
           if (skippedCount > 0) parts.push(`${skippedCount} baris kosong dilewati.`);
           if (missingIdCount > 0) {
-            parts.push(`${missingIdCount} label belum memiliki ID Paket — klik Edit pada antrean untuk mengisinya sebelum cetak.`);
+            parts.push(`${missingIdCount} label belum ada ID Paket.`);
           }
+          if (missingPicCount > 0) {
+            parts.push(`${missingPicCount} label belum ada Nama PIC Store.`);
+          }
+          const hasWarn = missingIdCount > 0 || missingPicCount > 0;
           setImportNotice({
-            type: missingIdCount > 0 ? 'warning' : 'success',
+            type: hasWarn ? 'warning' : 'success',
             message: parts.join(' '),
           });
           if (onShowToast) {
-            onShowToast(parts.join(' '), missingIdCount > 0 ? 'warning' : 'success');
+            onShowToast(parts.join(' '), hasWarn ? 'warning' : 'success');
           }
           setTimeout(() => setImportNotice(null), 8000);
         } catch (err: any) {
           console.error(err);
-          setImportNotice({ type: 'error', message: `Gagal membaca isi file CSV: ${err?.message || 'Format tidak valid'}` });
+          setImportNotice({
+            type: 'error',
+            message: `Gagal membaca isi file CSV: ${err?.message || 'Format tidak valid'}`,
+          });
         } finally {
           if (fileInputRef.current) fileInputRef.current.value = '';
         }
@@ -777,94 +1130,38 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
       error: (err) => {
         setImportNotice({ type: 'error', message: `Gagal membaca file CSV: ${err.message}` });
         if (fileInputRef.current) fileInputRef.current.value = '';
-      }
+      },
     });
   };
 
+  const validFormPicForBulk =
+    showPicStoreField && picStore.trim() && !isPicInvalidStoreName ? picStore.trim() : '';
+
   return (
     <>
-      {/* 
-        ========================================================
-        CSS UNTUK PRINT A6 (Membunyikan UI dan mengatur ukuran halaman)
-        ========================================================
-      */}
-      {isPrintingActive && (
-      <style>{`
-        @media print {
-          :root {
-            color-scheme: light !important;
-          }
-          html, body {
-            margin: 0 !important;
-            padding: 0 !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            color-scheme: light !important;
-            width: 105mm !important;
-            height: 148mm !important;
-            overflow: visible !important;
-          }
-          body * {
-            visibility: hidden !important;
-          }
-          #${effectivePrintAreaId}, #${effectivePrintAreaId} * {
-            visibility: visible !important;
-          }
-          #${effectivePrintAreaId} {
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 105mm !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            z-index: 999999 !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          @page {
-            size: 105mm 148mm;
-            margin: 0 !important;
-          }
-          .page-break-paket {
-            box-sizing: border-box !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-          }
-          .page-break-paket:not(:last-child) {
-            page-break-after: always !important;
-            break-after: page !important;
-          }
-          .page-break-paket:last-child {
-            page-break-after: avoid !important;
-            break-after: avoid !important;
-          }
-        }
-      `}</style>
-      )}
-
-      {/* 
-        ========================================================
-        UI APLIKASI (Tidak akan tercetak)
-        ========================================================
-      */}
       <div className="space-y-3 print:hidden">
-        
         {/* Notifikasi / Alert Banner */}
         {importNotice && (
-          <div className={`p-3.5 rounded-xl flex items-center justify-between gap-3 text-xs font-bold border transition-all ${
-            importNotice.type === 'success' 
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
-              : importNotice.type === 'warning'
-              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800'
-              : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800'
-          }`}>
-            <div className="flex items-center gap-2.5">
+          <div
+            className={`p-3 rounded-xl flex items-center justify-between gap-3 text-xs font-semibold border transition-all ${
+              importNotice.type === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
+                : importNotice.type === 'warning'
+                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800'
+                : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800'
+            }`}
+          >
+            <div className="flex items-center gap-2">
               {importNotice.type === 'success' ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : (
-                <AlertCircle className={`w-5 h-5 flex-shrink-0 ${importNotice.type === 'warning' ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400'}`} />
+                <AlertCircle
+                  className={`w-4 h-4 shrink-0 ${
+                    importNotice.type === 'warning'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                />
               )}
               <span>{importNotice.message}</span>
             </div>
@@ -872,13 +1169,43 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
               type="button"
               onClick={() => setImportNotice(null)}
               className="p-1 hover:bg-black/5 dark:hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
+              aria-label="Tutup pemberitahuan"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Input CSV File Tersembunyi (Cukup 1 input untuk seluruh halaman) */}
+        {/* Banner Mode Edit Histori */}
+        {editingHistoryRecord && (
+          <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-indigo-800 dark:text-indigo-200 min-w-0">
+              <Edit2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                Sedang mengedit data histori:{' '}
+                <strong className="font-mono">{editingHistoryRecord.id_paket}</strong>
+              </span>
+            </div>
+            {onCancelEditHistory && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIdPaket(isStoreMode ? '' : generatePackageId());
+                  setPenerimaNama('');
+                  setPenerimaTelp('');
+                  setPenerimaAlamat('');
+                  setDeskripsi('');
+                  onCancelEditHistory();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/60 cursor-pointer"
+              >
+                Batal Edit
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Input CSV File Tersembunyi */}
         <input
           ref={fileInputRef}
           type="file"
@@ -887,69 +1214,64 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
           onChange={handleFileUpload}
         />
 
-        {/* Grid 2 Kolom: Form Input Label & Antrean Cetak (A6) */}
+        {/* Grid 2 Kolom: Form Input Label & Antrean Siap Simpan/Cetak */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-          
-          {/* ====================================================
-              KOLOM KIRI: FORM INPUT PAKET (Termasuk Import CSV & Auto-Fill)
-             ==================================================== */}
-          <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800">
-            
-            {/* Header Form Input dengan Opsi Import CSV & Auto-Fill */}
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 rounded-t-2xl flex flex-wrap justify-between items-center gap-2">
-              <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                <h2 className="text-sm font-black text-slate-800 dark:text-white uppercase tracking-wider">
+          {/* KOLOM KIRI: FORM INPUT */}
+          <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl shadow-2xs border border-slate-200 dark:border-slate-800">
+            {/* Header Form (Anti-Collision Flexbox) */}
+            <div className="p-3 sm:p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 rounded-t-2xl flex flex-wrap justify-between items-center gap-x-3 gap-y-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-[180px] flex-1">
+                <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <h2 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
                   {isStoreMode ? 'Form Label Paket Store' : 'Form Input Label Paket'}
                 </h2>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
-                {/* 1. Tombol Template CSV */}
+              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                 <button
                   type="button"
                   onClick={handleDownloadTemplate}
-                  className="px-2.5 py-1.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
-                  title="Download Contoh Template CSV untuk input paket massal"
+                  className="h-8 px-2.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  title="Unduh contoh Template CSV untuk input massal"
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  Template CSV
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Template CSV</span>
                 </button>
 
-                {/* 2. Tombol Import CSV */}
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 rounded-lg text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
-                  title="Import Data Penerima Massal dari CSV (termasuk file hasil export antrean)"
+                  className="h-8 px-2.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  title="Impor data penerima massal dari file CSV"
                 >
-                  <Upload className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  Import CSV
+                  <Upload className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>Import CSV</span>
                 </button>
 
-                {/* Dropdown Auto-Fill dari Alamat Tersimpan */}
+                {/* Dropdown Auto-Fill */}
                 <div className="relative">
                   <button
                     type="button"
                     onClick={() => {
                       const next = !isAddressDropdownOpen;
                       setIsAddressDropdownOpen(next);
+                      setConfirmDeleteAddrId(null);
                       if (next && addressBook.length === 0) {
-                        loadAddressBook(false);
+                        void loadAddressBook(false);
                       }
                     }}
-                    className="px-2.5 py-1.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    className="h-8 px-2.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
-                    <Bookmark className="w-3.5 h-3.5 text-amber-500" />
-                    Auto-Fill
+                    <Bookmark className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>Auto-Fill</span>
                     {addressBook.length > 0 && (
-                      <span className="px-1.5 py-0.2 text-[10px] bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-extrabold rounded-full">
+                      <span className="px-1.5 py-0 text-[10px] bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold rounded-full tabular-nums">
                         {addressBook.length}
                       </span>
                     )}
-                    <ChevronDown className="w-3 h-3 text-slate-400" />
+                    <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
                   </button>
-                  
+
                   {isAddressDropdownOpen && (
                     <>
                       <div
@@ -958,88 +1280,99 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                       />
 
                       <div className="fixed inset-x-0 bottom-0 z-50 p-3 pb-[calc(16px+env(safe-area-inset-bottom))] flex justify-center pointer-events-none sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:p-0 sm:block sm:w-96 sm:pointer-events-auto">
-                        <div className="pointer-events-auto w-full max-w-md sm:max-w-none bg-white dark:bg-slate-800 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden animate-in fade-in-50 duration-150">
-                        <div className="p-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-between">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <Bookmark className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                            <h3 className="text-xs font-black text-slate-800 dark:text-slate-200 truncate">
-                              Daftar Alamat Tersimpan ({addressBook.length})
-                            </h3>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => loadAddressBook(true)}
-                              disabled={isLoadingAddresses}
-                              className="text-[10px] text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 font-bold cursor-pointer"
-                              title="Muat ulang daftar alamat tersimpan"
-                            >
-                              <RefreshCw className={`w-2.5 h-2.5 ${isLoadingAddresses ? 'animate-spin' : ''}`} />
-                              Muat Ulang
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setIsAddressDropdownOpen(false)}
-                              className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-md transition-colors cursor-pointer"
-                              title="Tutup"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Search Bar */}
-                        <div className="p-2 border-b border-slate-100 dark:border-slate-700/60 bg-white dark:bg-slate-800">
-                          <div className="relative">
-                            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                            <input
-                              type="text"
-                              value={searchAddress}
-                              onChange={(e) => setSearchAddress(e.target.value)}
-                              placeholder="Cari penerima, telepon, alamat..."
-                              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                            />
-                            {searchAddress && (
-                              <button
-                                type="button"
-                                onClick={() => setSearchAddress('')}
-                                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
+                        <div className="pointer-events-auto w-full max-w-md sm:max-w-none bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                          <div className="p-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <Bookmark className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                <h3 className="text-xs font-extrabold text-slate-800 dark:text-slate-100 truncate">
+                                  Alamat Tersimpan ({addressBook.length})
+                                </h3>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => void loadAddressBook(true)}
+                                  disabled={isLoadingAddresses}
+                                  className="text-[10.5px] text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+                                  title="Muat ulang daftar alamat tersimpan"
+                                >
+                                  <RefreshCw
+                                    className={`w-2.5 h-2.5 ${isLoadingAddresses ? 'animate-spin' : ''}`}
+                                  />
+                                  Muat Ulang
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setIsAddressDropdownOpen(false)}
+                                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-md cursor-pointer"
+                                  aria-label="Tutup daftar alamat"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                            {addressBookAdapter?.scopeLabel && (
+                              <div className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                <Lock className="w-2.5 h-2.5 shrink-0" />
+                                <span>{addressBookAdapter.scopeLabel}</span>
+                              </div>
                             )}
                           </div>
-                        </div>
 
-                        {/* List Alamat */}
-                        <div className="max-h-72 overflow-y-auto p-2 divide-y divide-slate-100 dark:divide-slate-700/50">
-                          {isLoadingAddresses ? (
-                            <div className="p-6 flex flex-col items-center justify-center gap-2 text-slate-400">
-                              <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
-                              <span className="text-xs font-semibold">Memuat daftar alamat...</span>
-                            </div>
-                          ) : filteredAddressBook.length === 0 ? (
-                            <div className="p-4 text-center text-xs text-slate-500 space-y-1.5">
-                              {searchAddress ? (
-                                <p>Tidak ditemukan alamat cocok dengan "{searchAddress}".</p>
-                              ) : (
-                                <>
-                                  <p className="font-bold text-slate-700 dark:text-slate-300">Belum ada data alamat tersimpan.</p>
-                                  <p className="text-[11px] text-slate-400 leading-snug">
-                                    Simpan alamat dari form atau antrean cetak agar bisa dipakai lewat Auto-Fill kapan saja.
-                                  </p>
-                                </>
+                          {/* Search Bar */}
+                          <div className="p-2 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
+                            <div className="relative">
+                              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                              <input
+                                type="text"
+                                value={searchAddress}
+                                onChange={(e) => setSearchAddress(e.target.value)}
+                                placeholder="Cari penerima, telepon, alamat..."
+                                className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                              />
+                              {searchAddress && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSearchAddress('')}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
                               )}
                             </div>
-                          ) : (
-                            filteredAddressBook.map((item) => (
-                              <div
-                                key={item.id}
-                                onClick={() => handleSelectAddress(item)}
-                                className="p-2.5 hover:bg-indigo-50/60 dark:hover:bg-slate-700/60 rounded-xl cursor-pointer group transition-colors relative"
-                              >
-                                <div className="flex items-start justify-between gap-2 pr-6">
-                                  <div className="min-w-0">
+                          </div>
+
+                          {/* List Alamat */}
+                          <div className="max-h-72 overflow-y-auto p-2 divide-y divide-slate-100 dark:divide-slate-800">
+                            {isLoadingAddresses ? (
+                              <div className="p-6 flex flex-col items-center justify-center gap-2 text-slate-400">
+                                <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
+                                <span className="text-xs font-medium">Memuat daftar alamat...</span>
+                              </div>
+                            ) : filteredAddressBook.length === 0 ? (
+                              <div className="p-4 text-center text-xs text-slate-500 space-y-1">
+                                {searchAddress ? (
+                                  <p>Tidak ada alamat yang cocok dengan &ldquo;{searchAddress}&rdquo;.</p>
+                                ) : (
+                                  <>
+                                    <p className="font-bold text-slate-700 dark:text-slate-300">
+                                      Belum ada alamat tersimpan.
+                                    </p>
+                                    <p className="text-[11px] text-slate-400 leading-snug">
+                                      Simpan alamat dari form atau antrean agar bisa dipakai kembali lewat Auto-Fill.
+                                    </p>
+                                  </>
+                                )}
+                              </div>
+                            ) : (
+                              filteredAddressBook.map((item) => (
+                                <div
+                                  key={item.id}
+                                  onClick={() => handleSelectAddress(item)}
+                                  className="p-2.5 hover:bg-indigo-50/60 dark:hover:bg-slate-800/70 rounded-xl cursor-pointer group transition-colors relative"
+                                >
+                                  <div className="min-w-0 pr-8">
                                     <div className="flex items-center gap-1.5 flex-wrap">
                                       <h4 className="text-xs font-bold text-slate-800 dark:text-white truncate">
                                         {item.nama_penerima}
@@ -1050,33 +1383,58 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                                         </span>
                                       )}
                                       {item.jasa_kirim && (
-                                        <span className="px-1.5 py-0.2 text-[9px] bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded font-semibold">
+                                        <span className="px-1.5 py-0 text-[9.5px] bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded font-semibold">
                                           {item.jasa_kirim}
                                         </span>
                                       )}
                                     </div>
-                                    <p className="text-[10px] text-slate-600 dark:text-slate-300 line-clamp-2 mt-1 leading-snug">
+                                    <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 mt-0.5 leading-snug">
                                       {item.alamat}
                                     </p>
                                     {item.keterangan && (
-                                      <p className="text-[9px] text-indigo-600 dark:text-indigo-400 truncate mt-0.5 font-medium">
-                                        Note: {item.keterangan}
+                                      <p className="text-[10px] text-indigo-600 dark:text-indigo-400 truncate mt-0.5 font-medium">
+                                        Isi: {item.keterangan}
                                       </p>
                                     )}
                                   </div>
+
+                                  {confirmDeleteAddrId === item.id ? (
+                                    <div
+                                      className="absolute top-2 right-2 flex items-center gap-1"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleConfirmDeleteAddress(item.id)}
+                                        className="px-1.5 py-1 rounded bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                                      >
+                                        Hapus
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteAddrId(null)}
+                                        className="px-1.5 py-1 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-semibold cursor-pointer"
+                                      >
+                                        Batal
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setConfirmDeleteAddrId(item.id);
+                                      }}
+                                      className="absolute top-2.5 right-2 p-1.5 bg-white dark:bg-slate-800 rounded-lg text-slate-400 hover:text-rose-500 border border-transparent hover:border-rose-200 dark:hover:border-rose-800 opacity-75 sm:opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
+                                      title="Hapus alamat dari Auto-Fill"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleDeleteAddress(e, item.id, item.nama_penerima)}
-                                  className="absolute top-2.5 right-2 p-1.5 bg-white dark:bg-slate-800 rounded-lg text-slate-400 hover:text-rose-500 shadow-xs opacity-70 sm:opacity-0 group-hover:opacity-100 transition-all hover:scale-105 cursor-pointer"
-                                  title="Hapus dari database"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            ))
-                          )}
-                        </div>
+                              ))
+                            )}
+                          </div>
                         </div>
                       </div>
                     </>
@@ -1085,28 +1443,27 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
               </div>
             </div>
 
-            <form onSubmit={handleAddLabel} className="p-2 sm:p-3 space-y-2">
-              
+            <form onSubmit={handleAddLabel} className="p-3 sm:p-4 space-y-3">
               {/* ID PAKET & JASA KIRIM */}
-              <div className="bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3.5">
-                
+              <div className="bg-slate-50/90 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 rounded-xl p-3 space-y-3">
                 {/* 1. ID Paket */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5 gap-2">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase flex items-center gap-1.5">
-                      <QrCode className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <QrCode className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                       {isStoreMode ? (
-                        <span>ID Paket <span className="text-rose-500">*</span></span>
+                        <span>
+                          ID Paket <span className="text-rose-500">*</span>
+                        </span>
                       ) : (
-                        <span>ID Paket (Auto-Generated)</span>
+                        <span>ID Paket (Otomatis)</span>
                       )}
                     </label>
                     {!isStoreMode && (
                       <button
                         type="button"
                         onClick={() => setIdPaket(generatePackageId())}
-                        className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 flex items-center gap-1 cursor-pointer transition-colors"
-                        title="Acak / Generate ID Baru"
+                        className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
                       >
                         <RefreshCw className="w-3 h-3" />
                         Acak Ulang
@@ -1116,18 +1473,18 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                   <input
                     type="text"
                     value={idPaket}
-                    onChange={e => setIdPaket(e.target.value)}
+                    onChange={(e) => setIdPaket(e.target.value)}
                     required={isStoreMode}
                     placeholder={
                       isStoreMode
                         ? 'Ketik ID Paket manual (mis. No. SJ / No. Nota / Kode Paket)'
                         : 'Contoh: PKG-20260910-1234'
                     }
-                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                    className="w-full h-9 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
                   />
-                  <div className="flex items-center gap-1.5 mt-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                    <span className="font-semibold text-slate-600 dark:text-slate-300 shrink-0">Isi QR Code:</span>
-                    <code className="px-1.5 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded text-[9.5px] font-mono text-indigo-600 dark:text-indigo-400 truncate">
+                  <div className="flex items-center gap-1.5 mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                    <span className="shrink-0">Isi QR Code:</span>
+                    <code className="px-1.5 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-[9.5px] font-mono text-indigo-600 dark:text-indigo-400 truncate">
                       Manual paket + ID: {idPaket.trim() || (isStoreMode ? '(isi ID Paket)' : 'PKG-...')}
                     </code>
                   </div>
@@ -1136,18 +1493,19 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                 {/* 2. Pilihan Jasa Kirim */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5 gap-2">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase flex items-center gap-1.5">
-                      <Truck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Truck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       Pilihan Jasa Kirim
                     </label>
                     <button
                       type="button"
-                      onClick={loadJasaKirim}
+                      onClick={() => void loadJasaKirim()}
                       disabled={isSyncingJasaKirim}
-                      className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      title="Muat ulang daftar jasa kirim"
+                      className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
-                      <RefreshCw className={`w-2.5 h-2.5 ${isSyncingJasaKirim ? 'animate-spin' : ''}`} />
+                      <RefreshCw
+                        className={`w-2.5 h-2.5 ${isSyncingJasaKirim ? 'animate-spin' : ''}`}
+                      />
                       {isSyncingJasaKirim ? 'Memuat...' : 'Muat Ulang'}
                     </button>
                   </div>
@@ -1177,40 +1535,41 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                         value={customJasaKirim}
                         onChange={(e) => setCustomJasaKirim(e.target.value)}
                         placeholder="Ketik nama ekspedisi / kurir manual..."
-                        className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded-lg focus:ring-2 focus:ring-emerald-500 text-slate-800 dark:text-slate-100"
+                        className="w-full h-9 px-3 text-xs bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded-lg focus:ring-2 focus:ring-emerald-500 text-slate-800 dark:text-slate-100"
                       />
                     )}
                   </div>
                 </div>
-
               </div>
 
-              {/* Pengirim */}
-              <div className="bg-slate-50 dark:bg-slate-800/30 p-3 rounded-xl border border-slate-100 dark:border-slate-800 space-y-2">
+              {/* Pengirim (+ Nama PIC Store non-cetak di mode Store) */}
+              <div className="bg-slate-50/90 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase">Pengirim</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Pengirim
+                  </label>
                   {(lockSenderName || lockSenderPhone) && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-200/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300">
                       <Lock className="w-2.5 h-2.5 shrink-0" />
                       Sesuai Login Store
                     </span>
                   )}
                 </div>
                 {senderExtraSlot}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                   <div className="flex flex-col">
-                    <label className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1 leading-4">
+                    <label className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1 h-4 leading-4">
                       Nama Pengirim
                     </label>
                     <input
                       type="text"
                       value={pengirimNama}
                       readOnly={lockSenderName}
-                      onChange={e => {
+                      onChange={(e) => {
                         if (!lockSenderName) setPengirimNama(e.target.value);
                       }}
                       placeholder="Nama Pengirim"
-                      className={`w-full px-3 py-2 border rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500 ${
+                      className={`w-full h-9 px-3 border rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500 ${
                         lockSenderName
                           ? 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-not-allowed'
                           : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white'
@@ -1223,18 +1582,18 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                     )}
                   </div>
                   <div className="flex flex-col">
-                    <label className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1 leading-4">
+                    <label className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1 h-4 leading-4">
                       No. Telp Pengirim
                     </label>
                     <input
                       type="text"
                       value={pengirimTelp}
                       readOnly={lockSenderPhone}
-                      onChange={e => {
+                      onChange={(e) => {
                         if (!lockSenderPhone) setPengirimTelp(e.target.value);
                       }}
                       placeholder={lockSenderPhone ? '-' : 'Telp Pengirim (Opsional)'}
-                      className={`w-full px-3 py-2 border rounded-lg text-xs font-medium font-mono focus:ring-2 focus:ring-indigo-500 ${
+                      className={`w-full h-9 px-3 border rounded-lg text-xs font-medium font-mono focus:ring-2 focus:ring-indigo-500 ${
                         lockSenderPhone
                           ? 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-not-allowed'
                           : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white'
@@ -1247,40 +1606,78 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                     )}
                   </div>
                 </div>
+
+                {/* Field Nama PIC Store (Khusus Mode Store — Tidak Ikut Tercetak di Label) */}
+                {showPicStoreField && (
+                  <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/70">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                        <UserCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span>
+                          Nama PIC Store <span className="text-rose-500">*</span>
+                        </span>
+                      </label>
+                      <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        Tidak tercetak di label · Masuk rekap histori
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={picStore}
+                      onChange={(e) => setPicStore(e.target.value)}
+                      required
+                      placeholder="Ketik nama staf yang menginput label..."
+                      className={`w-full h-9 px-3 border rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 ${
+                        isPicInvalidStoreName
+                          ? 'border-rose-500 focus:ring-rose-500'
+                          : 'border-slate-200 dark:border-slate-700 focus:ring-indigo-500'
+                      }`}
+                    />
+                    {isPicInvalidStoreName ? (
+                      <p className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400 mt-1">
+                        Jangan diisi nama toko — ketik nama staf yang menginput label.
+                      </p>
+                    ) : (
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+                        Hanya tercatat di histori sebagai penanda siapa yang menginput data.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Penerima */}
-              <div className="space-y-3">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase">
+              <div className="space-y-2.5">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                   Penerima <span className="text-rose-500">*</span>
                 </label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div className="col-span-2 sm:col-span-1 relative">
-                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
                     <input
                       type="text"
                       value={penerimaNama}
-                      onChange={e => setPenerimaNama(e.target.value)}
+                      onChange={(e) => setPenerimaNama(e.target.value)}
                       placeholder="Nama Penerima"
                       required
-                      className="w-full pl-9 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                      className="w-full h-9 pl-9 pr-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
                   <div className="col-span-2 sm:col-span-1 relative">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
                     <input
                       type="text"
                       value={penerimaTelp}
-                      onChange={e => setPenerimaTelp(e.target.value)}
+                      onChange={(e) => setPenerimaTelp(e.target.value)}
                       placeholder="No. Telp / HP"
-                      className="w-full pl-9 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                      className="w-full h-9 pl-9 pr-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium font-mono text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
                   <div className="col-span-2 relative">
-                    <MapPin className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                    <MapPin className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
                     <textarea
                       value={penerimaAlamat}
-                      onChange={e => setPenerimaAlamat(e.target.value)}
+                      onChange={(e) => setPenerimaAlamat(e.target.value)}
                       placeholder="Alamat Lengkap"
                       required
                       rows={3}
@@ -1290,27 +1687,31 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                   <div className="col-span-2 flex justify-end">
                     <button
                       type="button"
-                      onClick={handleSaveToAddressBook}
+                      onClick={() => void handleSaveToAddressBook()}
                       disabled={isSavingAddress || !penerimaNama || !penerimaAlamat}
-                      className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                      className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                     >
-                      {isSavingAddress ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                      Simpan ke Auto-Fill
+                      {isSavingAddress ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      {addressBookAdapter ? 'Simpan ke Auto-Fill Saya' : 'Simpan ke Auto-Fill'}
                     </button>
                   </div>
                 </div>
               </div>
 
               {/* Detail Kiriman */}
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                   Detail Kiriman
                 </label>
                 <div className="relative">
-                  <Package className="absolute left-3 top-3 w-4 h-4 text-slate-400" />
+                  <Package className="absolute left-3 top-2.5 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
                   <textarea
                     value={deskripsi}
-                    onChange={e => setDeskripsi(e.target.value)}
+                    onChange={(e) => setDeskripsi(e.target.value)}
                     placeholder="Isi Paket (Misal: 3x Kemeja Putih L, 1x Topi)"
                     rows={2}
                     className="w-full pl-9 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
@@ -1318,268 +1719,288 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                 </div>
               </div>
 
-              {/* Tombol Tambah ke Antrean */}
-              <div className="pt-2 flex gap-3 items-end">
-                <div className="w-24">
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1">Jumlah Copy</label>
-                  <NumberInput
-                    min={1}
-                    value={qty}
-                    selectOnFocus
-                    onValueChange={(val) => setQty(Math.max(1, val))}
-                    className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm text-center font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
+              {/* Tombol Submit Form */}
+              <div className="pt-1 flex gap-2.5 items-end">
+                {!editingHistoryRecord && (
+                  <div className="w-24 shrink-0">
+                    <label className="block text-[10.5px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                      Jumlah Copy
+                    </label>
+                    <NumberInput
+                      min={1}
+                      value={qty}
+                      selectOnFocus
+                      onValueChange={(val) => setQty(Math.max(1, val))}
+                      className="w-full h-10 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-center font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                )}
                 <button
                   type="submit"
-                  className="flex-1 px-2 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                  disabled={isSubmittingQueue}
+                  className="flex-1 h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
                 >
-                  <Plus className="w-4 h-4" />
-                  Tambah ke Antrean Cetak
+                  {editingHistoryRecord ? (
+                    <>
+                      <Save className="w-4 h-4 shrink-0" />
+                      <span>Simpan Perubahan Histori</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>Tambah ke Antrean Cetak</span>
+                    </>
+                  )}
                 </button>
               </div>
-
             </form>
           </div>
 
-          {/* ====================================================
-              KOLOM KANAN: DAFTAR ANTREAN & ACTION PRINT A6
-             ==================================================== */}
-          <div className="lg:col-span-5 space-y-3">
-            
+          {/* KOLOM KANAN: ANTREAN SIAP SIMPAN & CETAK */}
+          <div className="lg:col-span-5 lg:sticky lg:top-4 space-y-3">
             {/* Header Box Action */}
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-sm font-black text-slate-800 dark:text-white uppercase tracking-wider">
-                    Antrean Cetak Label Paket
+            <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl shadow-2xs border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tracking-tight">
+                    Antrean Siap Cetak
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Total: <strong className="text-indigo-600 dark:text-indigo-400 font-extrabold">{labels.length}</strong> Lembar A6
+                    Total:{' '}
+                    <strong className="text-indigo-600 dark:text-indigo-400 font-bold tabular-nums">
+                      {labels.length}
+                    </strong>{' '}
+                    Lembar A6
                   </p>
                 </div>
                 {labels.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setLabels([])}
-                    className="text-xs text-rose-500 hover:text-rose-700 font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                    className="text-xs text-rose-600 dark:text-rose-400 hover:underline font-semibold flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    Hapus Semua
+                    Kosongkan
                   </button>
                 )}
               </div>
 
-              {/* Action Buttons: Export Antrean & Simpan ke DB */}
+              {/* Aksi Sekunder (Neutral Outline — Anti-Pelangi) */}
               {labels.length > 0 && (
-                <div className="flex items-center gap-2 pt-1 border-t border-slate-100 dark:border-slate-800 flex-wrap">
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  {onSaveQueueOnly && (
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveQueueAction()}
+                      disabled={isSubmittingQueue}
+                      className="flex-1 min-w-[130px] h-9 px-3 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      title="Simpan antrean ke histori tanpa langsung mencetak"
+                    >
+                      {isSubmittingQueue ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <History className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      )}
+                      <span>Simpan ke Histori</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleExportQueue}
-                    className="flex-1 px-3 py-2 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
-                    title="Simpan & Download seluruh antrean ini ke file CSV"
+                    className="flex-1 min-w-[100px] h-9 px-3 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    title="Unduh seluruh antrean ke file CSV"
                   >
-                    <Download className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    Export CSV
+                    <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>Export CSV</span>
                   </button>
                   <button
                     type="button"
-                    onClick={handleSaveQueueToDatabase}
+                    onClick={() => void handleSaveQueueToDatabase()}
                     disabled={isSavingQueue}
-                    className="flex-1 px-3 py-2 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
+                    className="flex-1 min-w-[130px] h-9 px-3 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     title="Simpan semua alamat penerima dari antrean ke daftar Auto-Fill"
                   >
-                    {isSavingQueue ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />}
-                    Simpan ke Auto-Fill
+                    {isSavingQueue ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    )}
+                    <span>{addressBookAdapter ? 'Simpan Auto-Fill' : 'Simpan ke Auto-Fill'}</span>
                   </button>
                 </div>
               )}
 
-              {/* Big Print Button */}
+              {/* 1 Primary Solid CTA */}
               <button
                 type="button"
-                onClick={handlePrint}
-                disabled={labels.length === 0}
-                className="w-full py-3.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-sm rounded-xl transition-all shadow-md shadow-emerald-500/20 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                onClick={() => void handlePrint()}
+                disabled={labels.length === 0 || isSubmittingQueue}
+                className="w-full h-11 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm rounded-xl transition-colors shadow-xs disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Printer className="w-5 h-5" />
-                Cetak {labels.length} Label A6 (Print)
+                {isSubmittingQueue ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <Printer className="w-4 h-4 shrink-0" />
+                )}
+                <span>
+                  {onSaveAndPrintQueue
+                    ? `Simpan & Cetak ${labels.length} Label A6`
+                    : `Cetak ${labels.length} Label A6`}
+                </span>
               </button>
             </div>
 
+            {/* Quick Bulk Apply PIC Store Bar (bila ada hasil CSV tanpa PIC) */}
+            {showPicStoreField && missingPicCountInQueue > 0 && (
+              <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl p-3 space-y-2">
+                <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {missingPicCountInQueue} label belum memiliki Nama PIC Store
+                  </span>
+                </div>
+                {validFormPicForBulk ? (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyBulkPicToQueue(validFormPicForBulk)}
+                    className="w-full h-8 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-semibold hover:bg-amber-100/60 cursor-pointer truncate"
+                  >
+                    Terapkan PIC &ldquo;{validFormPicForBulk}&rdquo; ke {missingPicCountInQueue} label
+                  </button>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={bulkPicInput}
+                        onChange={(e) => setBulkPicInput(e.target.value)}
+                        placeholder="Ketik Nama PIC staf..."
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleApplyBulkPicToQueue(bulkPicInput)}
+                        className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer shrink-0"
+                      >
+                        Terapkan
+                      </button>
+                    </div>
+                    {isBulkPicInvalidStoreName && (
+                      <p className="text-[10px] text-rose-600 dark:text-rose-400 font-semibold">
+                        Jangan diisi nama toko — ketik nama staf.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* List Item Antrean */}
-            <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+            <div className="space-y-2 max-h-[500px] overflow-y-auto pr-0.5">
               {labels.length === 0 ? (
-                <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-800 rounded-2xl p-8 text-center text-slate-400 dark:text-slate-500 space-y-2">
-                  <Package className="w-10 h-10 mx-auto stroke-1 text-slate-300 dark:text-slate-600" />
-                  <p className="text-xs font-bold text-slate-600 dark:text-slate-400">Antrean Cetak Masih Kosong</p>
+                <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-8 text-center text-slate-400 dark:text-slate-500 space-y-2">
+                  <Package className="w-9 h-9 mx-auto stroke-1 text-slate-300 dark:text-slate-600" />
+                  <p className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                    Antrean Masih Kosong
+                  </p>
                   <p className="text-[11px] text-slate-400 leading-snug">
-                    Isi formulir di sebelah kiri atau klik <strong>Import CSV</strong> untuk menambahkan data secara massal.
+                    Isi formulir di samping atau klik <strong>Import CSV</strong> untuk menambahkan banyak label sekaligus.
                   </p>
                 </div>
               ) : (
-                labels.map((lbl, idx) => (
-                  <div
-                    key={lbl.id}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors relative group flex items-start justify-between gap-2"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <span className="w-5 h-5 bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded-full flex items-center justify-center text-[10px] font-black shrink-0">
-                          {idx + 1}
-                        </span>
-                        <h4 className="text-xs font-bold text-slate-800 dark:text-white truncate">
-                          {lbl.penerima_nama}
-                        </h4>
-                        {lbl.ekspedisi && (
-                          <span className="px-1.5 py-0.2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded text-[9px] font-bold">
-                            {lbl.ekspedisi}
+                labels.map((lbl, idx) => {
+                  const hasInvalidPic =
+                    showPicStoreField &&
+                    (!String(lbl.pic_store || '').trim() ||
+                      isStoreOrOutletName(String(lbl.pic_store || '').trim(), lbl.pengirim_nama || ''));
+                  return (
+                    <div
+                      key={lbl.id}
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="w-5 h-5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 tabular-nums">
+                            {idx + 1}
                           </span>
+                          <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {lbl.penerima_nama}
+                          </h4>
+                          {lbl.ekspedisi && (
+                            <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded text-[9.5px] font-semibold">
+                              {lbl.ekspedisi}
+                            </span>
+                          )}
+                          {lbl.invoice_no ? (
+                            <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                              {lbl.invoice_no}
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[9.5px] font-bold">
+                              ID kosong
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-1">
+                          {lbl.penerima_alamat}
+                        </p>
+                        {showPicStoreField && (
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            {hasInvalidPic ? (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[9.5px] font-bold">
+                                PIC kosong
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                                <UserCheck className="w-3 h-3 text-indigo-500 shrink-0" />
+                                <span>PIC: {lbl.pic_store}</span>
+                                <span className="text-slate-400">· tidak tercetak</span>
+                              </span>
+                            )}
+                          </div>
                         )}
-                        {lbl.invoice_no ? (
-                          <span className="text-[10px] font-mono text-slate-400">
-                            {lbl.invoice_no}
-                          </span>
-                        ) : (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-[9.5px] font-bold">
-                            ID kosong
-                          </span>
+                        {lbl.deskripsi && (
+                          <p className="text-[10.5px] text-indigo-600 dark:text-indigo-400 truncate">
+                            Isi: {lbl.deskripsi}
+                          </p>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-1">
-                        {lbl.penerima_alamat}
-                      </p>
-                      {lbl.deskripsi && (
-                        <p className="text-[10px] text-indigo-600 dark:text-indigo-400 truncate mt-0.5">
-                          📦 {lbl.deskripsi}
-                        </p>
-                      )}
-                    </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleEditLabel(lbl.id)}
-                        className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        title="Edit / Tarik Kembali ke Form"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveLabel(lbl.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        title="Hapus dari antrean"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleEditLabel(lbl.id)}
+                          className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          title="Edit / Tarik Kembali ke Form"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLabel(lbl.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          title="Hapus dari antrean"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
-
           </div>
-
         </div>
-
       </div>
 
-      {/* 
-        ========================================================
-        ELEMEN CETAK A6 (Hanya terlihat saat window.print() aktif)
-        ========================================================
-      */}
-      <div id={effectivePrintAreaId} className="hidden print:block text-black bg-white">
-        {labels.map((lbl, idx) => (
-          <div
-            key={lbl.id || idx}
-            className="page-break-paket wms-a6-label-sheet w-[105mm] h-[148mm] box-border bg-white"
-          >
-            <div className="w-full h-full p-[3.5mm] box-border flex flex-col">
-              <div className="wms-a6-label-frame w-full h-full border-[2px] border-black flex flex-col justify-between box-border">
-                
-                {/* TOP SECTION: Header & Courier Info */}
-                <div>
-                   {/* 1. Header Bar: EKSPEDISI & NO RESI / INVOICE */}
-                   <div className="border-b-[2px] border-black p-3 bg-white flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                         <span className="text-[16px] font-black tracking-wider uppercase leading-tight break-words">{lbl.ekspedisi || 'REGULAR'}</span>
-                      </div>
-                      <div className="text-right shrink-0">
-                         <div className="text-[9.5px] font-bold text-gray-500 uppercase">ID PAKET</div>
-                         <div className="text-[12.5px] font-black font-mono tracking-tight whitespace-nowrap">{lbl.invoice_no || '-'}</div>
-                      </div>
-                   </div>
-
-                   {/* 2. Addresses Area: Penerima & Pengirim + QR */}
-                   <div className="border-b-[2px] border-black flex">
-                      {/* Penerima & Pengirim (Left Box) */}
-                      <div className="flex-1 min-w-0 p-2.5 border-r-[2px] border-black flex flex-col justify-between">
-                        {/* Penerima */}
-                        <div className="mb-2.5 min-w-0">
-                          <div className="text-[8.5px] font-black uppercase text-gray-600 mb-0.5 tracking-wider">PENERIMA:</div>
-                          <div className="text-[13.5px] font-black leading-tight text-black mb-1 break-words">{lbl.penerima_nama || '-'}</div>
-                          <div className="text-[10.5px] font-bold text-gray-800 leading-snug whitespace-pre-wrap break-words">{lbl.penerima_alamat || '-'}</div>
-                          {lbl.penerima_telp && (
-                            <div className="text-[10.5px] font-black font-mono text-black mt-1">Telp: {lbl.penerima_telp}</div>
-                          )}
-                        </div>
-
-                        {/* Pengirim (2 baris ringkas anti-tabrakan garis QR) */}
-                        <div className="pt-2 border-t border-dashed border-gray-400 min-w-0">
-                          <div className="text-[8.5px] font-black uppercase text-gray-600 mb-0.5">PENGIRIM:</div>
-                          <div className="text-[10.5px] font-black text-black leading-tight break-words">{lbl.pengirim_nama || 'CHOCOCHIPS'}</div>
-                          {lbl.pengirim_telp && (
-                            <div className="text-[10px] font-bold font-mono text-gray-800 leading-tight mt-0.5 whitespace-nowrap">
-                              <span className="font-sans font-black uppercase text-gray-600 text-[8.5px] mr-1">No. Telp:</span>
-                              {lbl.pengirim_telp}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-              
-                      {/* QR Code and ID */}
-                      <div className="w-[104px] p-2 flex flex-col items-center justify-center shrink-0">
-                        {lbl.qr_data_url ? (
-                          <img
-                            src={lbl.qr_data_url}
-                            alt="QR Code"
-                            className="w-[72px] h-[72px] block object-contain mb-1.5"
-                          />
-                        ) : (
-                          <QrCodeImage
-                            text={lbl.qr_content || `Manual paket + ID: ${lbl.invoice_no}`}
-                            size={72}
-                          />
-                        )}
-                        <div className="text-[9.5px] font-black text-center break-all mb-0.5 text-black leading-tight">
-                          ID: {lbl.invoice_no || '-'}
-                        </div>
-                      </div>
-                   </div>
-              
-                   {/* 3. Warning Box: PERHATIAN JANGAN DITERIMA JIKA RUSAK */}
-                   <div className="border-b-[2px] border-black py-1.5 px-2 bg-gray-100 flex items-center justify-center text-center break-inside-avoid">
-                     <div className="text-[8px] font-black text-black tracking-wide uppercase leading-tight">
-                       ⚠️ PERHATIAN: JANGAN DITERIMA JIKA KONDISI PAKET RUSAK ATAU SEGEL TERBUKA &bull; MOHON DOKUMENTASIKAN PENERIMAAN DAN UNBOXING PAKET UNTUK KLAIM KOMPLAIN PAKET YANG DITERIMA
-                     </div>
-                   </div>
-                </div>
-              
-                {/* BOTTOM DYNAMIC AREA: Catatan/Deskripsi for Cetak Label */}
-                <div className="wms-a6-clip p-3 bg-white flex-1 flex flex-col min-h-0">
-                   <div className="text-[11px] font-black uppercase text-gray-600 border-b border-black pb-1 mb-2 shrink-0">CATATAN / DESKRIPSI PAKET</div>
-                   <div className="text-[13px] font-bold text-black whitespace-pre-wrap break-words flex-1">
-                      {lbl.deskripsi || '-'}
-                   </div>
-                </div>
-
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
+      {/* Render area cetak internal HANYA bila parent tidak mengambil alih cetak tunggal */}
+      {!hasExternalPrintHandler && (
+        <LabelPaketA6PrintArea
+          labels={labels}
+          printAreaId={effectivePrintAreaId}
+          isPrintingActive={isPrintingActive}
+        />
+      )}
     </>
   );
 };

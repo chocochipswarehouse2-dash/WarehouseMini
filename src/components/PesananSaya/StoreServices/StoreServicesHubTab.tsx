@@ -217,7 +217,7 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
                     <strong>Request Produk ke Store:</strong> Hanya melayani Kurir Internal (jadwal kirim) atau Instan / Same Day dengan koordinasi stok terlebih dahulu lewat chat langsung ke Warehouse.
                   </li>
                   <li>
-                    <strong>Label Paket:</strong> Cetak label pengiriman A6 untuk paket Store dengan <strong>ID Paket diisi manual</strong>, sedangkan Nama &amp; No. Telp Pengirim otomatis sesuai akun Store yang login. Dilengkapi <strong>Template CSV</strong>, <strong>Import CSV</strong>, dan <strong>Auto-Fill</strong>.
+                    <strong>Label Paket:</strong> Buat &amp; cetak label A6 Store dengan <strong>ID Paket manual</strong> dan <strong>Nama PIC Store wajib diisi</strong> (tidak ikut tercetak di label, tersimpan sebagai penanda di rekap <strong>Histori Label</strong>). Seluruh <strong>Histori</strong> dan <strong>Auto-Fill</strong> terisolasi sesuai user login.
                   </li>
                 </ul>
               </PageInfoButton>

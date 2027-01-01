@@ -140,6 +140,54 @@ CREATE TABLE IF NOT EXISTS public.store_services_settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 6. Histori Input Label Paket Store (Terisolasi per user login; PIC Store tidak ikut tercetak)
+CREATE TABLE IF NOT EXISTS public.store_label_paket_history (
+  id TEXT PRIMARY KEY,
+  id_paket TEXT NOT NULL,
+  store_name TEXT NOT NULL DEFAULT '',
+  store_code TEXT NOT NULL DEFAULT '',
+  created_by_username TEXT NOT NULL DEFAULT '',
+  pic_store TEXT NOT NULL DEFAULT '',
+  pengirim_nama TEXT NOT NULL DEFAULT '',
+  pengirim_telp TEXT NOT NULL DEFAULT '',
+  penerima_nama TEXT NOT NULL,
+  penerima_telp TEXT NOT NULL DEFAULT '',
+  penerima_alamat TEXT NOT NULL DEFAULT '',
+  deskripsi TEXT NOT NULL DEFAULT '',
+  ekspedisi TEXT NOT NULL DEFAULT '',
+  qr_content TEXT NOT NULL DEFAULT '',
+  print_count INTEGER NOT NULL DEFAULT 0,
+  last_printed_at TIMESTAMPTZ,
+  source_mode TEXT NOT NULL DEFAULT 'manual', -- manual | csv_import
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_store_label_paket_owner_created
+  ON public.store_label_paket_history (created_by_username, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_store_label_paket_updated
+  ON public.store_label_paket_history (updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_store_label_paket_store_created
+  ON public.store_label_paket_history (store_code, created_at DESC);
+
+-- 7. Buku Alamat Auto-Fill Label Paket Store (Terisolasi ketat per user login)
+CREATE TABLE IF NOT EXISTS public.store_label_address_book (
+  id TEXT PRIMARY KEY,
+  owner_username TEXT NOT NULL,
+  store_name TEXT NOT NULL DEFAULT '',
+  store_code TEXT NOT NULL DEFAULT '',
+  nama_penerima TEXT NOT NULL,
+  no_telp TEXT NOT NULL DEFAULT '',
+  alamat TEXT NOT NULL DEFAULT '',
+  keterangan TEXT NOT NULL DEFAULT '',
+  jasa_kirim TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_store_label_addr_owner_updated
+  ON public.store_label_address_book (owner_username, updated_at DESC);
+
 -- =============================================================================
 -- ROW LEVEL SECURITY (Selaras pola Supabase B WMS Fulfilment)
 -- =============================================================================
@@ -148,6 +196,8 @@ ALTER TABLE public.store_sj_checks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.store_buying_staff_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.store_product_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.store_services_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.store_label_paket_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.store_label_address_book ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE
@@ -158,7 +208,9 @@ BEGIN
     'store_sj_checks',
     'store_buying_staff_requests',
     'store_product_requests',
-    'store_services_settings'
+    'store_services_settings',
+    'store_label_paket_history',
+    'store_label_address_book'
   ]
   LOOP
     EXECUTE format('DROP POLICY IF EXISTS "allow_all_anon_%s" ON public.%I;', tbl, tbl);

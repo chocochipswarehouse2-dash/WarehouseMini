@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.24.0",
-  "versionCode": 42400,
+  "version": "v4.25.0",
+  "versionCode": 42500,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42400-1424",
-  "releaseTitle": "WMS v4.24.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42500-2032",
+  "releaseTitle": "WMS v4.25.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Optimasi tampilan & alur kerja Mode Berdampingan (Split View): panel adaptif bebas gepeng + pembatas geser (30-70%), input Resi & Deskripsi penuh anti-terpotong, serta jembatan pencarian cepat Tagihan JNE <-> Pesanan Saya"
+    "Upgrade Label Paket Store: histori input per user login, field Nama PIC Store non-cetak, cetak ulang/edit/duplikat/export rekap, dan Auto-Fill terisolasi per akun login"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.24.0",
+    "versionCode": 42400,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42400-1424",
+    "releaseTitle": "WMS v4.24.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Optimasi tampilan & alur kerja Mode Berdampingan (Split View): panel adaptif bebas gepeng + pembatas geser (30-70%), input Resi & Deskripsi penuh anti-terpotong, serta jembatan pencarian cepat Tagihan JNE <-> Pesanan Saya"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.23.3",
     "versionCode": 42303,
@@ -108,17 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.20.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tambah modul Label Paket di Layanan Store (ID Paket manual, pengirim otomatis sesuai Store login, Template/Import CSV & Auto-Fill)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.19.7",
-    "versionCode": 41907,
-    "buildDate": "28 Desember 2026",
-    "buildHash": "wms-261228-v41907-1405",
-    "releaseTitle": "WMS v4.19.7 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Perbaikan layout cetak Label Thermal A6 (100x150mm): kunci tinggi 1 halaman & bingkai luar, cegah tabrakan No. Telp Pengirim & kolom tabel produk, serta hilangkan margin kanan kosong"
     ],
     "minSupportedVersion": "v2.0.0"
   }

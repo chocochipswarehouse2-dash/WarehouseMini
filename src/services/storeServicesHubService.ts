@@ -1916,3 +1916,1051 @@ export async function saveStoreProductRequest(record: StoreProductRequestRecord)
 export async function deleteStoreProductRequest(id: string) {
   return deleteCollectionRecord<StoreProductRequestRecord>('request_produk', id);
 }
+
+// =============================================================================
+// 5. HISTORI LABEL PAKET STORE & AUTO-FILL TERISOLASI PER USER LOGIN
+// =============================================================================
+
+export interface StoreLabelPaketRecord {
+  id: string;
+  id_paket: string;
+  store_name: string;
+  store_code: string;
+  created_by_username: string;
+  pic_store: string; // Penanda penginput — TIDAK PERNAH dicetak pada stiker A6
+  pengirim_nama: string;
+  pengirim_telp: string;
+  penerima_nama: string;
+  penerima_telp: string;
+  penerima_alamat: string;
+  deskripsi: string;
+  ekspedisi: string;
+  qr_content: string;
+  print_count: number;
+  last_printed_at?: string | null;
+  source_mode: 'manual' | 'csv_import';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoreLabelAddressRecord {
+  id: string;
+  owner_username: string;
+  store_name: string;
+  store_code: string;
+  nama_penerima: string;
+  no_telp: string;
+  alamat: string;
+  keterangan?: string;
+  jasa_kirim?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+const LABEL_HISTORY_SPEC = {
+  table: 'store_label_paket_history',
+  docKey: 'wms_store_label_paket_history_v1',
+  idbPrefix: 'wms_idb_store_label_paket_history_v1_',
+  maxDocRecords: 600,
+};
+
+const LABEL_ADDR_SPEC = {
+  table: 'store_label_address_book',
+  docKey: 'wms_store_label_addresses_v1',
+  idbPrefix: 'wms_idb_store_label_addresses_v1_',
+  maxDocRecords: 500,
+};
+
+const labelHistoryCacheMap = new Map<string, CachedListEnvelope<StoreLabelPaketRecord>>();
+const inflightLabelHistoryMap = new Map<string, Promise<StoreLabelPaketRecord[]>>();
+
+const labelAddressCacheMap = new Map<string, CachedListEnvelope<StoreLabelAddressRecord>>();
+const inflightLabelAddressMap = new Map<string, Promise<StoreLabelAddressRecord[]>>();
+
+function normalizeOwnerUsername(username?: string): string {
+  return String(username || '').trim().toLowerCase();
+}
+
+function getLabelHistoryScopeKey(ownerKey: string, includeAllStores?: boolean): string {
+  return includeAllStores ? 'all' : `user:${ownerKey}`;
+}
+
+function getLabelHistoryIdbKey(scopeKey: string): string {
+  return `${LABEL_HISTORY_SPEC.idbPrefix}${scopeKey}`;
+}
+
+function getLabelAddrIdbKey(ownerKey: string): string {
+  return `${LABEL_ADDR_SPEC.idbPrefix}addr:${ownerKey}`;
+}
+
+function normalizeLabelPaketRecord(raw: any): StoreLabelPaketRecord {
+  const nowIso = new Date().toISOString();
+  const idPaket = String(raw?.id_paket || '').trim();
+  return {
+    id: String(raw?.id || `lblrec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),
+    id_paket: idPaket,
+    store_name: String(raw?.store_name || '').trim(),
+    store_code: String(raw?.store_code || '').trim().toUpperCase(),
+    created_by_username: normalizeOwnerUsername(raw?.created_by_username),
+    pic_store: String(raw?.pic_store || '').trim(),
+    pengirim_nama: String(raw?.pengirim_nama || '').trim(),
+    pengirim_telp: String(raw?.pengirim_telp || '').trim(),
+    penerima_nama: String(raw?.penerima_nama || '').trim(),
+    penerima_telp: String(raw?.penerima_telp || '').trim(),
+    penerima_alamat: String(raw?.penerima_alamat || '').trim(),
+    deskripsi: String(raw?.deskripsi || '').trim(),
+    ekspedisi: String(raw?.ekspedisi || '').trim(),
+    qr_content: String(raw?.qr_content || (idPaket ? `Manual paket + ID: ${idPaket}` : '')).trim(),
+    print_count: Math.max(0, Number(raw?.print_count) || 0),
+    last_printed_at: raw?.last_printed_at ? String(raw.last_printed_at) : null,
+    source_mode: raw?.source_mode === 'csv_import' ? 'csv_import' : 'manual',
+    created_at: String(raw?.created_at || nowIso),
+    updated_at: String(raw?.updated_at || raw?.created_at || nowIso),
+  };
+}
+
+function normalizeLabelAddressRecord(raw: any): StoreLabelAddressRecord {
+  const nowIso = new Date().toISOString();
+  return {
+    id: String(raw?.id || `saddr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`),
+    owner_username: normalizeOwnerUsername(raw?.owner_username),
+    store_name: String(raw?.store_name || '').trim(),
+    store_code: String(raw?.store_code || '').trim().toUpperCase(),
+    nama_penerima: String(raw?.nama_penerima || '').trim(),
+    no_telp: String(raw?.no_telp || '').trim(),
+    alamat: String(raw?.alamat || '').trim(),
+    keterangan: String(raw?.keterangan || '').trim(),
+    jasa_kirim: String(raw?.jasa_kirim || '').trim(),
+    created_at: String(raw?.created_at || nowIso),
+    updated_at: String(raw?.updated_at || raw?.created_at || nowIso),
+  };
+}
+
+export function invalidateStoreLabelCaches(ownerUsername?: string): void {
+  if (!ownerUsername) {
+    labelHistoryCacheMap.clear();
+    labelAddressCacheMap.clear();
+    return;
+  }
+  const ownerKey = normalizeOwnerUsername(ownerUsername);
+  labelHistoryCacheMap.delete(`user:${ownerKey}`);
+  labelHistoryCacheMap.delete('all');
+  labelAddressCacheMap.delete(`addr:${ownerKey}`);
+}
+
+export async function fetchStoreLabelPaketHistory(params: {
+  ownerUsername: string;
+  includeAllStores?: boolean;
+  forceRefresh?: boolean;
+}): Promise<{ items: StoreLabelPaketRecord[]; storageMode: 'supabase_b' | 'system_docs' }> {
+  const ownerKey = normalizeOwnerUsername(params.ownerUsername);
+  const includeAllStores = Boolean(params.includeAllStores);
+  const forceRefresh = Boolean(params.forceRefresh);
+
+  if (!includeAllStores && !ownerKey) {
+    return { items: [], storageMode: 'supabase_b' };
+  }
+
+  const scopeKey = getLabelHistoryScopeKey(ownerKey, includeAllStores);
+  const idbKey = getLabelHistoryIdbKey(scopeKey);
+  const now = Date.now();
+
+  if (!forceRefresh) {
+    const mem = labelHistoryCacheMap.get(scopeKey);
+    if (mem && now - mem.fetchedAt < SWR_TTL_MS) {
+      return { items: mem.items, storageMode: mem.storageMode };
+    }
+  }
+
+  const inflight = inflightLabelHistoryMap.get(scopeKey);
+  if (inflight && !forceRefresh) {
+    const items = await inflight;
+    const mem = labelHistoryCacheMap.get(scopeKey);
+    return { items, storageMode: mem?.storageMode || 'supabase_b' };
+  }
+
+  const run = (async (): Promise<StoreLabelPaketRecord[]> => {
+    let idbEnvelope: {
+      items: StoreLabelPaketRecord[];
+      watermark: string;
+      count: number;
+      storageMode: 'supabase_b' | 'system_docs';
+    } | null = null;
+    try {
+      const raw = await getLocalDbMeta<any>(idbKey);
+      if (raw && Array.isArray(raw.items)) {
+        const filteredIdb = includeAllStores
+          ? raw.items.map(normalizeLabelPaketRecord)
+          : raw.items
+              .map(normalizeLabelPaketRecord)
+              .filter((r: StoreLabelPaketRecord) => r.created_by_username === ownerKey);
+        idbEnvelope = {
+          items: sortByCreatedDesc(filteredIdb),
+          watermark: String(raw.watermark || ''),
+          count: Number(raw.count) || filteredIdb.length,
+          storageMode: raw.storageMode === 'system_docs' ? 'system_docs' : 'supabase_b',
+        };
+      }
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineItems = idbEnvelope?.items || [];
+      labelHistoryCacheMap.set(scopeKey, {
+        items: offlineItems,
+        storageMode: idbEnvelope?.storageMode || 'system_docs',
+        watermark: idbEnvelope?.watermark || '',
+        count: offlineItems.length,
+        fetchedAt: Date.now(),
+      });
+      return offlineItems;
+    }
+
+    // 1. Primary: Supabase B (dengan filter owner langsung di query saat ter-scope per user)
+    if (!missingTableSet.has(LABEL_HISTORY_SPEC.table)) {
+      try {
+        const ownerFilter = includeAllStores
+          ? ''
+          : `created_by_username=eq.${encodeURIComponent(ownerKey)}`;
+        const wm = await fetchFulfilmentWatermark(
+          LABEL_HISTORY_SPEC.table,
+          'updated_at',
+          ownerFilter
+        );
+        if (
+          !forceRefresh &&
+          wm &&
+          idbEnvelope &&
+          idbEnvelope.storageMode === 'supabase_b' &&
+          wm.totalCount >= 0 &&
+          wm.totalCount === idbEnvelope.count &&
+          wm.latestMarker === idbEnvelope.watermark
+        ) {
+          labelHistoryCacheMap.set(scopeKey, {
+            items: idbEnvelope.items,
+            storageMode: 'supabase_b',
+            watermark: wm.latestMarker,
+            count: wm.totalCount,
+            fetchedAt: Date.now(),
+          });
+          return idbEnvelope.items;
+        }
+
+        const queryParts = [
+          'select=id,id_paket,store_name,store_code,created_by_username,pic_store,pengirim_nama,pengirim_telp,penerima_nama,penerima_telp,penerima_alamat,deskripsi,ekspedisi,qr_content,print_count,last_printed_at,source_mode,created_at,updated_at',
+          ...(ownerFilter ? [ownerFilter] : []),
+          'order=created_at.desc',
+          'limit=500',
+        ];
+        const rows = await fulfilmentSupabaseFetch<any[]>(
+          LABEL_HISTORY_SPEC.table,
+          'GET',
+          null,
+          queryParts.join('&')
+        );
+        const normalized = sortByCreatedDesc(
+          (Array.isArray(rows) ? rows : [])
+            .map(normalizeLabelPaketRecord)
+            .filter((r) => includeAllStores || r.created_by_username === ownerKey)
+        );
+        const latestWm = wm?.latestMarker || normalized[0]?.updated_at || '';
+        const totalCount = wm && wm.totalCount >= 0 ? wm.totalCount : normalized.length;
+
+        labelHistoryCacheMap.set(scopeKey, {
+          items: normalized,
+          storageMode: 'supabase_b',
+          watermark: latestWm,
+          count: totalCount,
+          fetchedAt: Date.now(),
+        });
+        await setLocalDbMeta(idbKey, {
+          items: normalized,
+          watermark: latestWm,
+          count: totalCount,
+          storageMode: 'supabase_b',
+        }).catch(() => {});
+        return normalized;
+      } catch (err) {
+        if (isFulfilmentMissingTableError(err)) {
+          markMissingSupabaseBTable(LABEL_HISTORY_SPEC.table);
+        } else {
+          console.warn('[StoreServices] Supabase B store_label_paket_history fallback ke system_docs:', err);
+        }
+      }
+    }
+
+    // 2. Fallback: wms_system_docs dengan Watermark Gate ~150B & filter owner ketat
+    try {
+      const wmDoc = await fetchSupabaseWatermark(
+        'wms_system_docs',
+        'updated_at',
+        `section_id=eq.${encodeURIComponent(LABEL_HISTORY_SPEC.docKey)}`
+      );
+      if (wmDoc && wmDoc.totalCount === 0) {
+        labelHistoryCacheMap.set(scopeKey, {
+          items: [],
+          storageMode: 'system_docs',
+          watermark: '',
+          count: 0,
+          fetchedAt: Date.now(),
+        });
+        await setLocalDbMeta(idbKey, {
+          items: [],
+          watermark: '',
+          count: 0,
+          storageMode: 'system_docs',
+        }).catch(() => {});
+        return [];
+      }
+
+      if (
+        !forceRefresh &&
+        wmDoc &&
+        idbEnvelope &&
+        idbEnvelope.storageMode === 'system_docs' &&
+        wmDoc.latestMarker &&
+        wmDoc.latestMarker === idbEnvelope.watermark
+      ) {
+        labelHistoryCacheMap.set(scopeKey, {
+          items: idbEnvelope.items,
+          storageMode: 'system_docs',
+          watermark: wmDoc.latestMarker,
+          count: idbEnvelope.items.length,
+          fetchedAt: Date.now(),
+        });
+        return idbEnvelope.items;
+      }
+
+      const docs = await getSystemDocs(LABEL_HISTORY_SPEC.docKey, true);
+      const doc = Array.isArray(docs) ? docs[0] : undefined;
+      const allItems = parseJsonArray<any>(doc?.content).map(normalizeLabelPaketRecord);
+      const scopedItems = sortByCreatedDesc(
+        includeAllStores
+          ? allItems
+          : allItems.filter((r) => r.created_by_username === ownerKey)
+      );
+      const latestWm = wmDoc?.latestMarker || doc?.updated_at || '';
+
+      labelHistoryCacheMap.set(scopeKey, {
+        items: scopedItems,
+        storageMode: 'system_docs',
+        watermark: latestWm,
+        count: scopedItems.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(idbKey, {
+        items: scopedItems,
+        watermark: latestWm,
+        count: scopedItems.length,
+        storageMode: 'system_docs',
+      }).catch(() => {});
+      return scopedItems;
+    } catch (err) {
+      console.warn('[StoreServices] Fallback system_docs histori label paket gagal:', err);
+      return idbEnvelope?.items || [];
+    }
+  })();
+
+  inflightLabelHistoryMap.set(scopeKey, run);
+  try {
+    const items = await run;
+    const mem = labelHistoryCacheMap.get(scopeKey);
+    return { items, storageMode: mem?.storageMode || 'system_docs' };
+  } finally {
+    if (inflightLabelHistoryMap.get(scopeKey) === run) {
+      inflightLabelHistoryMap.delete(scopeKey);
+    }
+  }
+}
+
+export async function saveStoreLabelPaketBatch(
+  records: StoreLabelPaketRecord[],
+  scopeKeyHint?: string
+): Promise<StoreLabelPaketRecord[]> {
+  if (!Array.isArray(records) || records.length === 0) return [];
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Koneksi offline. Simpan histori label paket membutuhkan koneksi internet.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const payloads: StoreLabelPaketRecord[] = records.map((r) =>
+    normalizeLabelPaketRecord({
+      ...r,
+      created_at: r.created_at || nowIso,
+      updated_at: nowIso,
+    })
+  );
+
+  let savedToSupabaseB = false;
+  if (!missingTableSet.has(LABEL_HISTORY_SPEC.table)) {
+    try {
+      await fulfilmentSupabaseFetch(
+        LABEL_HISTORY_SPEC.table,
+        'POST',
+        payloads,
+        'on_conflict=id',
+        false
+      );
+      savedToSupabaseB = true;
+    } catch (err) {
+      if (isFulfilmentMissingTableError(err)) {
+        markMissingSupabaseBTable(LABEL_HISTORY_SPEC.table);
+      } else {
+        console.warn('[StoreServices] Batch upsert Supabase B store_label_paket_history fallback ke system_docs:', err);
+      }
+    }
+  }
+
+  const touchedOwners = new Set(payloads.map((p) => p.created_by_username).filter(Boolean));
+  const incomingIds = new Set(payloads.map((p) => p.id));
+
+  if (!savedToSupabaseB) {
+    // STRICT READ anti-data-loss sebelum menggabungkan record milik owner lain
+    const existingAll = (await readSystemDocListStrict<any>(LABEL_HISTORY_SPEC.docKey)).map(
+      normalizeLabelPaketRecord
+    );
+    const mergedAll = sortByCreatedDesc([
+      ...payloads,
+      ...existingAll.filter((r) => !incomingIds.has(r.id)),
+    ]).slice(0, LABEL_HISTORY_SPEC.maxDocRecords);
+
+    const actor = payloads[0]?.created_by_username || 'store_label_paket';
+    await saveSystemDoc({
+      section_id: LABEL_HISTORY_SPEC.docKey,
+      content: JSON.stringify(mergedAll),
+      updated_by: actor,
+      updated_at: nowIso,
+    });
+
+    // Update cache memori & IDB untuk setiap owner yang tersentuh + 'all' jika sedang aktif
+    for (const ownerKey of touchedOwners) {
+      const ownerScope = `user:${ownerKey}`;
+      const ownerItems = mergedAll.filter((r) => r.created_by_username === ownerKey);
+      labelHistoryCacheMap.set(ownerScope, {
+        items: ownerItems,
+        storageMode: 'system_docs',
+        watermark: nowIso,
+        count: ownerItems.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(getLabelHistoryIdbKey(ownerScope), {
+        items: ownerItems,
+        watermark: nowIso,
+        count: ownerItems.length,
+        storageMode: 'system_docs',
+      }).catch(() => {});
+    }
+
+    if (labelHistoryCacheMap.has('all') || scopeKeyHint === 'all') {
+      labelHistoryCacheMap.set('all', {
+        items: mergedAll,
+        storageMode: 'system_docs',
+        watermark: nowIso,
+        count: mergedAll.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(getLabelHistoryIdbKey('all'), {
+        items: mergedAll,
+        watermark: nowIso,
+        count: mergedAll.length,
+        storageMode: 'system_docs',
+      }).catch(() => {});
+    }
+    return payloads;
+  }
+
+  // Update cache optimis pasca sukses Supabase B
+  for (const ownerKey of touchedOwners) {
+    const ownerScope = `user:${ownerKey}`;
+    const prev = labelHistoryCacheMap.get(ownerScope)?.items || [];
+    const ownerIncoming = payloads.filter((p) => p.created_by_username === ownerKey);
+    const nextList = sortByCreatedDesc([
+      ...ownerIncoming,
+      ...prev.filter((r) => !incomingIds.has(r.id)),
+    ]);
+    labelHistoryCacheMap.set(ownerScope, {
+      items: nextList,
+      storageMode: 'supabase_b',
+      watermark: nowIso,
+      count: nextList.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(getLabelHistoryIdbKey(ownerScope), {
+      items: nextList,
+      watermark: nowIso,
+      count: nextList.length,
+      storageMode: 'supabase_b',
+    }).catch(() => {});
+  }
+
+  if (labelHistoryCacheMap.has('all') || scopeKeyHint === 'all') {
+    const prevAll = labelHistoryCacheMap.get('all')?.items || [];
+    const nextAll = sortByCreatedDesc([
+      ...payloads,
+      ...prevAll.filter((r) => !incomingIds.has(r.id)),
+    ]);
+    labelHistoryCacheMap.set('all', {
+      items: nextAll,
+      storageMode: 'supabase_b',
+      watermark: nowIso,
+      count: nextAll.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(getLabelHistoryIdbKey('all'), {
+      items: nextAll,
+      watermark: nowIso,
+      count: nextAll.length,
+      storageMode: 'supabase_b',
+    }).catch(() => {});
+  }
+
+  return payloads;
+}
+
+export async function deleteStoreLabelPaketRecord(params: {
+  id: string;
+  ownerUsername: string;
+  allowAnyOwner?: boolean;
+}): Promise<void> {
+  const { id } = params;
+  const ownerKey = normalizeOwnerUsername(params.ownerUsername);
+  const allowAnyOwner = Boolean(params.allowAnyOwner);
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('Koneksi offline. Menghapus histori label paket membutuhkan koneksi internet.');
+  }
+
+  const nowIso = new Date().toISOString();
+  let deletedFromSupabaseB = false;
+
+  if (!missingTableSet.has(LABEL_HISTORY_SPEC.table)) {
+    try {
+      const filter = allowAnyOwner
+        ? `id=eq.${encodeURIComponent(id)}`
+        : `id=eq.${encodeURIComponent(id)}&created_by_username=eq.${encodeURIComponent(ownerKey)}`;
+      await fulfilmentSupabaseFetch(LABEL_HISTORY_SPEC.table, 'DELETE', null, filter, false);
+      deletedFromSupabaseB = true;
+    } catch (err) {
+      if (isFulfilmentMissingTableError(err)) {
+        markMissingSupabaseBTable(LABEL_HISTORY_SPEC.table);
+      } else {
+        console.warn('[StoreServices] Delete Supabase B store_label_paket_history fallback:', err);
+      }
+    }
+  }
+
+  if (!deletedFromSupabaseB) {
+    const existingAll = (await readSystemDocListStrict<any>(LABEL_HISTORY_SPEC.docKey)).map(
+      normalizeLabelPaketRecord
+    );
+    const nextAll = existingAll.filter((r) => {
+      if (r.id !== id) return true;
+      if (allowAnyOwner) return false;
+      return r.created_by_username !== ownerKey;
+    });
+    await saveSystemDoc({
+      section_id: LABEL_HISTORY_SPEC.docKey,
+      content: JSON.stringify(nextAll),
+      updated_by: ownerKey || 'store_label_paket',
+      updated_at: nowIso,
+    });
+    invalidateStoreLabelCaches(allowAnyOwner ? undefined : ownerKey);
+    const nextOwner = nextAll.filter((r) => r.created_by_username === ownerKey);
+    labelHistoryCacheMap.set(`user:${ownerKey}`, {
+      items: nextOwner,
+      storageMode: 'system_docs',
+      watermark: nowIso,
+      count: nextOwner.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(getLabelHistoryIdbKey(`user:${ownerKey}`), {
+      items: nextOwner,
+      watermark: nowIso,
+      count: nextOwner.length,
+      storageMode: 'system_docs',
+    }).catch(() => {});
+    if (allowAnyOwner) {
+      labelHistoryCacheMap.set('all', {
+        items: nextAll,
+        storageMode: 'system_docs',
+        watermark: nowIso,
+        count: nextAll.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(getLabelHistoryIdbKey('all'), {
+        items: nextAll,
+        watermark: nowIso,
+        count: nextAll.length,
+        storageMode: 'system_docs',
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  // Update cache optimis pasca delete Supabase B
+  const ownerScope = `user:${ownerKey}`;
+  if (labelHistoryCacheMap.has(ownerScope)) {
+    const prev = labelHistoryCacheMap.get(ownerScope)!.items;
+    const next = prev.filter((r) => r.id !== id);
+    labelHistoryCacheMap.set(ownerScope, {
+      items: next,
+      storageMode: 'supabase_b',
+      watermark: nowIso,
+      count: next.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(getLabelHistoryIdbKey(ownerScope), {
+      items: next,
+      watermark: nowIso,
+      count: next.length,
+      storageMode: 'supabase_b',
+    }).catch(() => {});
+  }
+  if (labelHistoryCacheMap.has('all')) {
+    const prevAll = labelHistoryCacheMap.get('all')!.items;
+    const nextAll = prevAll.filter((r) => r.id !== id);
+    labelHistoryCacheMap.set('all', {
+      items: nextAll,
+      storageMode: 'supabase_b',
+      watermark: nowIso,
+      count: nextAll.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(getLabelHistoryIdbKey('all'), {
+      items: nextAll,
+      watermark: nowIso,
+      count: nextAll.length,
+      storageMode: 'supabase_b',
+    }).catch(() => {});
+  }
+}
+
+export async function fetchStoreLabelAddresses(
+  ownerUsername: string,
+  forceRefresh = false
+): Promise<StoreLabelAddressRecord[]> {
+  const ownerKey = normalizeOwnerUsername(ownerUsername);
+  if (!ownerKey) return [];
+
+  const scopeKey = `addr:${ownerKey}`;
+  const idbKey = getLabelAddrIdbKey(ownerKey);
+  const now = Date.now();
+
+  if (!forceRefresh) {
+    const mem = labelAddressCacheMap.get(scopeKey);
+    if (mem && now - mem.fetchedAt < SWR_TTL_MS) {
+      return mem.items;
+    }
+  }
+
+  const inflight = inflightLabelAddressMap.get(scopeKey);
+  if (inflight && !forceRefresh) {
+    return inflight;
+  }
+
+  const run = (async (): Promise<StoreLabelAddressRecord[]> => {
+    let idbEnvelope: {
+      items: StoreLabelAddressRecord[];
+      watermark: string;
+      count: number;
+      storageMode: 'supabase_b' | 'system_docs';
+    } | null = null;
+    try {
+      const raw = await getLocalDbMeta<any>(idbKey);
+      if (raw && Array.isArray(raw.items)) {
+        const filtered = raw.items
+          .map(normalizeLabelAddressRecord)
+          .filter((a: StoreLabelAddressRecord) => a.owner_username === ownerKey);
+        idbEnvelope = {
+          items: sortByCreatedDesc(filtered),
+          watermark: String(raw.watermark || ''),
+          count: Number(raw.count) || filtered.length,
+          storageMode: raw.storageMode === 'system_docs' ? 'system_docs' : 'supabase_b',
+        };
+      }
+    } catch {}
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineItems = idbEnvelope?.items || [];
+      labelAddressCacheMap.set(scopeKey, {
+        items: offlineItems,
+        storageMode: idbEnvelope?.storageMode || 'system_docs',
+        watermark: idbEnvelope?.watermark || '',
+        count: offlineItems.length,
+        fetchedAt: Date.now(),
+      });
+      return offlineItems;
+    }
+
+    // 1. Primary: Supabase B (selalu ter-scope owner_username)
+    if (!missingTableSet.has(LABEL_ADDR_SPEC.table)) {
+      try {
+        const ownerFilter = `owner_username=eq.${encodeURIComponent(ownerKey)}`;
+        const wm = await fetchFulfilmentWatermark(
+          LABEL_ADDR_SPEC.table,
+          'updated_at',
+          ownerFilter
+        );
+        if (
+          !forceRefresh &&
+          wm &&
+          idbEnvelope &&
+          idbEnvelope.storageMode === 'supabase_b' &&
+          wm.totalCount >= 0 &&
+          wm.totalCount === idbEnvelope.count &&
+          wm.latestMarker === idbEnvelope.watermark
+        ) {
+          labelAddressCacheMap.set(scopeKey, {
+            items: idbEnvelope.items,
+            storageMode: 'supabase_b',
+            watermark: wm.latestMarker,
+            count: wm.totalCount,
+            fetchedAt: Date.now(),
+          });
+          return idbEnvelope.items;
+        }
+
+        const rows = await fulfilmentSupabaseFetch<any[]>(
+          LABEL_ADDR_SPEC.table,
+          'GET',
+          null,
+          `select=id,owner_username,store_name,store_code,nama_penerima,no_telp,alamat,keterangan,jasa_kirim,created_at,updated_at&${ownerFilter}&order=updated_at.desc&limit=500`
+        );
+        const normalized = sortByCreatedDesc(
+          (Array.isArray(rows) ? rows : [])
+            .map(normalizeLabelAddressRecord)
+            .filter((a) => a.owner_username === ownerKey)
+        );
+        const latestWm = wm?.latestMarker || normalized[0]?.updated_at || '';
+        const totalCount = wm && wm.totalCount >= 0 ? wm.totalCount : normalized.length;
+
+        labelAddressCacheMap.set(scopeKey, {
+          items: normalized,
+          storageMode: 'supabase_b',
+          watermark: latestWm,
+          count: totalCount,
+          fetchedAt: Date.now(),
+        });
+        await setLocalDbMeta(idbKey, {
+          items: normalized,
+          watermark: latestWm,
+          count: totalCount,
+          storageMode: 'supabase_b',
+        }).catch(() => {});
+        return normalized;
+      } catch (err) {
+        if (isFulfilmentMissingTableError(err)) {
+          markMissingSupabaseBTable(LABEL_ADDR_SPEC.table);
+        } else {
+          console.warn('[StoreServices] Supabase B store_label_address_book fallback ke system_docs:', err);
+        }
+      }
+    }
+
+    // 2. Fallback: wms_system_docs dengan filter ketat owner_username
+    try {
+      const wmDoc = await fetchSupabaseWatermark(
+        'wms_system_docs',
+        'updated_at',
+        `section_id=eq.${encodeURIComponent(LABEL_ADDR_SPEC.docKey)}`
+      );
+      if (wmDoc && wmDoc.totalCount === 0) {
+        labelAddressCacheMap.set(scopeKey, {
+          items: [],
+          storageMode: 'system_docs',
+          watermark: '',
+          count: 0,
+          fetchedAt: Date.now(),
+        });
+        await setLocalDbMeta(idbKey, {
+          items: [],
+          watermark: '',
+          count: 0,
+          storageMode: 'system_docs',
+        }).catch(() => {});
+        return [];
+      }
+
+      if (
+        !forceRefresh &&
+        wmDoc &&
+        idbEnvelope &&
+        idbEnvelope.storageMode === 'system_docs' &&
+        wmDoc.latestMarker &&
+        wmDoc.latestMarker === idbEnvelope.watermark
+      ) {
+        labelAddressCacheMap.set(scopeKey, {
+          items: idbEnvelope.items,
+          storageMode: 'system_docs',
+          watermark: wmDoc.latestMarker,
+          count: idbEnvelope.items.length,
+          fetchedAt: Date.now(),
+        });
+        return idbEnvelope.items;
+      }
+
+      const docs = await getSystemDocs(LABEL_ADDR_SPEC.docKey, true);
+      const doc = Array.isArray(docs) ? docs[0] : undefined;
+      const allItems = parseJsonArray<any>(doc?.content).map(normalizeLabelAddressRecord);
+      const scopedItems = sortByCreatedDesc(
+        allItems.filter((a) => a.owner_username === ownerKey)
+      );
+      const latestWm = wmDoc?.latestMarker || doc?.updated_at || '';
+
+      labelAddressCacheMap.set(scopeKey, {
+        items: scopedItems,
+        storageMode: 'system_docs',
+        watermark: latestWm,
+        count: scopedItems.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(idbKey, {
+        items: scopedItems,
+        watermark: latestWm,
+        count: scopedItems.length,
+        storageMode: 'system_docs',
+      }).catch(() => {});
+      return scopedItems;
+    } catch (err) {
+      console.warn('[StoreServices] Fallback system_docs alamat auto-fill gagal:', err);
+      return idbEnvelope?.items || [];
+    }
+  })();
+
+  inflightLabelAddressMap.set(scopeKey, run);
+  try {
+    return await run;
+  } finally {
+    if (inflightLabelAddressMap.get(scopeKey) === run) {
+      inflightLabelAddressMap.delete(scopeKey);
+    }
+  }
+}
+
+export async function saveStoreLabelAddressesBatch(params: {
+  ownerUsername: string;
+  storeName: string;
+  storeCode: string;
+  items: Array<{
+    nama_penerima: string;
+    no_telp: string;
+    alamat: string;
+    keterangan?: string;
+    jasa_kirim?: string;
+  }>;
+}): Promise<{ success: boolean; savedCount: number; message: string }> {
+  const ownerKey = normalizeOwnerUsername(params.ownerUsername);
+  if (!ownerKey) {
+    return { success: false, savedCount: 0, message: 'Sesi login tidak ditemukan.' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { success: false, savedCount: 0, message: 'Koneksi offline. Tidak dapat menyimpan alamat Auto-Fill.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const scopeKey = `addr:${ownerKey}`;
+
+  // Ambil daftar existing milik user ini untuk deduplikasi berbasis (owner, nama, alamat)
+  const existingForOwner = await fetchStoreLabelAddresses(ownerKey, false);
+  const existingByKey = new Map<string, StoreLabelAddressRecord>();
+  for (const row of existingForOwner) {
+    const dedupKey = `${row.nama_penerima.toLowerCase()}||${row.alamat.toLowerCase()}`;
+    existingByKey.set(dedupKey, row);
+  }
+
+  const uniqueMap = new Map<string, StoreLabelAddressRecord>();
+  for (const item of params.items || []) {
+    const nama = String(item.nama_penerima || '').trim();
+    const alamat = String(item.alamat || '').trim();
+    if (!nama || !alamat) continue;
+    const dedupKey = `${nama.toLowerCase()}||${alamat.toLowerCase()}`;
+    const prev = existingByKey.get(dedupKey);
+    uniqueMap.set(dedupKey, {
+      id: prev?.id || `saddr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      owner_username: ownerKey,
+      store_name: params.storeName || prev?.store_name || '',
+      store_code: (params.storeCode || prev?.store_code || '').toUpperCase(),
+      nama_penerima: nama,
+      no_telp: String(item.no_telp || '').trim(),
+      alamat,
+      keterangan: String(item.keterangan || '').trim(),
+      jasa_kirim: String(item.jasa_kirim || '').trim(),
+      created_at: prev?.created_at || nowIso,
+      updated_at: nowIso,
+    });
+  }
+
+  const payloads = Array.from(uniqueMap.values());
+  if (payloads.length === 0) {
+    return { success: false, savedCount: 0, message: 'Nama dan alamat penerima wajib diisi.' };
+  }
+
+  try {
+    let savedToSupabaseB = false;
+    if (!missingTableSet.has(LABEL_ADDR_SPEC.table)) {
+      try {
+        await fulfilmentSupabaseFetch(
+          LABEL_ADDR_SPEC.table,
+          'POST',
+          payloads,
+          'on_conflict=id',
+          false
+        );
+        savedToSupabaseB = true;
+      } catch (err) {
+        if (isFulfilmentMissingTableError(err)) {
+          markMissingSupabaseBTable(LABEL_ADDR_SPEC.table);
+        } else {
+          console.warn('[StoreServices] Save Supabase B store_label_address_book fallback:', err);
+        }
+      }
+    }
+
+    const incomingIds = new Set(payloads.map((p) => p.id));
+    if (!savedToSupabaseB) {
+      const existingAll = (await readSystemDocListStrict<any>(LABEL_ADDR_SPEC.docKey)).map(
+        normalizeLabelAddressRecord
+      );
+      const nextAll = sortByCreatedDesc([
+        ...payloads,
+        ...existingAll.filter((a) => !incomingIds.has(a.id)),
+      ]).slice(0, LABEL_ADDR_SPEC.maxDocRecords);
+      await saveSystemDoc({
+        section_id: LABEL_ADDR_SPEC.docKey,
+        content: JSON.stringify(nextAll),
+        updated_by: ownerKey,
+        updated_at: nowIso,
+      });
+      const nextOwner = nextAll.filter((a) => a.owner_username === ownerKey);
+      labelAddressCacheMap.set(scopeKey, {
+        items: nextOwner,
+        storageMode: 'system_docs',
+        watermark: nowIso,
+        count: nextOwner.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(getLabelAddrIdbKey(ownerKey), {
+        items: nextOwner,
+        watermark: nowIso,
+        count: nextOwner.length,
+        storageMode: 'system_docs',
+      }).catch(() => {});
+    } else {
+      const nextOwner = sortByCreatedDesc([
+        ...payloads,
+        ...existingForOwner.filter((a) => !incomingIds.has(a.id)),
+      ]);
+      labelAddressCacheMap.set(scopeKey, {
+        items: nextOwner,
+        storageMode: 'supabase_b',
+        watermark: nowIso,
+        count: nextOwner.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(getLabelAddrIdbKey(ownerKey), {
+        items: nextOwner,
+        watermark: nowIso,
+        count: nextOwner.length,
+        storageMode: 'supabase_b',
+      }).catch(() => {});
+    }
+
+    return {
+      success: true,
+      savedCount: payloads.length,
+      message: `${payloads.length} alamat tersimpan ke Auto-Fill akun @${ownerKey}.`,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      savedCount: 0,
+      message: err?.message || 'Gagal menyimpan alamat Auto-Fill.',
+    };
+  }
+}
+
+export async function deleteStoreLabelAddress(
+  ownerUsername: string,
+  id: string
+): Promise<{ success: boolean; message: string }> {
+  const ownerKey = normalizeOwnerUsername(ownerUsername);
+  if (!ownerKey) {
+    return { success: false, message: 'Sesi login tidak ditemukan.' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { success: false, message: 'Koneksi offline. Tidak dapat menghapus alamat Auto-Fill.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const scopeKey = `addr:${ownerKey}`;
+
+  try {
+    let deletedFromSupabaseB = false;
+    if (!missingTableSet.has(LABEL_ADDR_SPEC.table)) {
+      try {
+        await fulfilmentSupabaseFetch(
+          LABEL_ADDR_SPEC.table,
+          'DELETE',
+          null,
+          `id=eq.${encodeURIComponent(id)}&owner_username=eq.${encodeURIComponent(ownerKey)}`,
+          false
+        );
+        deletedFromSupabaseB = true;
+      } catch (err) {
+        if (isFulfilmentMissingTableError(err)) {
+          markMissingSupabaseBTable(LABEL_ADDR_SPEC.table);
+        } else {
+          console.warn('[StoreServices] Delete Supabase B store_label_address_book fallback:', err);
+        }
+      }
+    }
+
+    if (!deletedFromSupabaseB) {
+      const existingAll = (await readSystemDocListStrict<any>(LABEL_ADDR_SPEC.docKey)).map(
+        normalizeLabelAddressRecord
+      );
+      const nextAll = existingAll.filter(
+        (a) => !(a.id === id && a.owner_username === ownerKey)
+      );
+      await saveSystemDoc({
+        section_id: LABEL_ADDR_SPEC.docKey,
+        content: JSON.stringify(nextAll),
+        updated_by: ownerKey,
+        updated_at: nowIso,
+      });
+      const nextOwner = nextAll.filter((a) => a.owner_username === ownerKey);
+      labelAddressCacheMap.set(scopeKey, {
+        items: nextOwner,
+        storageMode: 'system_docs',
+        watermark: nowIso,
+        count: nextOwner.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(getLabelAddrIdbKey(ownerKey), {
+        items: nextOwner,
+        watermark: nowIso,
+        count: nextOwner.length,
+        storageMode: 'system_docs',
+      }).catch(() => {});
+    } else {
+      const prev = labelAddressCacheMap.get(scopeKey)?.items || [];
+      const nextOwner = prev.filter((a) => a.id !== id);
+      labelAddressCacheMap.set(scopeKey, {
+        items: nextOwner,
+        storageMode: 'supabase_b',
+        watermark: nowIso,
+        count: nextOwner.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(getLabelAddrIdbKey(ownerKey), {
+        items: nextOwner,
+        watermark: nowIso,
+        count: nextOwner.length,
+        storageMode: 'supabase_b',
+      }).catch(() => {});
+    }
+
+    return { success: true, message: 'Alamat dihapus dari Auto-Fill Anda.' };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Gagal menghapus alamat Auto-Fill.' };
+  }
+}
