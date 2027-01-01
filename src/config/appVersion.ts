@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.27.3",
-  "versionCode": 42703,
+  "version": "v4.27.4",
+  "versionCode": 42704,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42703-2132",
-  "releaseTitle": "WMS v4.27.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42704-2150",
+  "releaseTitle": "WMS v4.27.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Optimasi UI Form Manual Shipment (FormSegmentedControl & ResponsiveSelect), standar form Dark/Light Mode, & audit backlog UI-009 lintas modul"
+    "Standardisasi UI form Alteration & Repair (tema standar Light/Dark, anti-slop, FormSegmentedControl, ResponsiveSelect) & kunci pilihan Store untuk akun Store"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.27.3",
+    "versionCode": 42703,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42703-2132",
+    "releaseTitle": "WMS v4.27.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Optimasi UI Form Manual Shipment (FormSegmentedControl & ResponsiveSelect), standar form Dark/Light Mode, & audit backlog UI-009 lintas modul"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.27.2",
     "versionCode": 42702,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.25.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Upgrade Label Paket Store: histori input per user login, field Nama PIC Store non-cetak, cetak ulang/edit/duplikat/export rekap, dan Auto-Fill terisolasi per akun login"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.24.0",
-    "versionCode": 42400,
-    "buildDate": "1 Januari 2027",
-    "buildHash": "wms-270101-v42400-1424",
-    "releaseTitle": "WMS v4.24.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Optimasi tampilan & alur kerja Mode Berdampingan (Split View): panel adaptif bebas gepeng + pembatas geser (30-70%), input Resi & Deskripsi penuh anti-terpotong, serta jembatan pencarian cepat Tagihan JNE <-> Pesanan Saya"
     ],
     "minSupportedVersion": "v2.0.0"
   }

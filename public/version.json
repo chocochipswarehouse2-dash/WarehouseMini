@@ -1,11 +1,11 @@
 {
-  "version": "v4.27.3",
-  "versionCode": 42703,
+  "version": "v4.27.4",
+  "versionCode": 42704,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42703-2132",
-  "releaseTitle": "WMS v4.27.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42704-2150",
+  "releaseTitle": "WMS v4.27.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Optimasi UI Form Manual Shipment (FormSegmentedControl & ResponsiveSelect), standar form Dark/Light Mode, & audit backlog UI-009 lintas modul"
+    "Standardisasi UI form Alteration & Repair (tema standar Light/Dark, anti-slop, FormSegmentedControl, ResponsiveSelect) & kunci pilihan Store untuk akun Store"
   ],
   "minSupportedVersion": "v2.0.0"
 }

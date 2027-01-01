@@ -229,7 +229,7 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
     answer_store: 'Kolom PIC Store / SA sengaja TIDAK diisi otomatis dengan nama toko agar Anda wajib mengetikkan nama asli Anda (nama staf / SA yang sedang menginput). Hal ini memastikan penjahit gudang tahu persis siapa yang harus dihubungi. Untuk estimasi waktu, sistem secara otomatis menetapkan Target Tanggal Selesai ke +14 hari (2 minggu) dari tanggal pendaftaran.',
     action_steps_store: [
       { step: 1, title: 'Ketik Nama Asli di Kolom PIC Store / SA', desc: 'Masukkan nama panggilan / lengkap Anda (contoh: "Siti - SA Shift Pagi") dan nomor WhatsApp aktif Anda.' },
-      { step: 2, title: 'Cek Target Tanggal Selesai', desc: 'Sistem otomatis mengisi tanggal selesai ke +14 hari dari hari ini. Anda bisa menyesuaikan jika ada permintaan khusus.' },
+      { step: 2, title: 'Cek Target Tanggal Selesai', desc: 'Target tanggal selesai dikunci otomatis +14 hari kerja oleh sistem.' },
       { step: 3, title: 'Submit Pendaftaran Tiket', desc: 'Klik Simpan & Daftarkan Tiket. Bukti pendaftaran beserta estimasi selesai akan otomatis terbit.' }
     ],
     button_badges_store: [

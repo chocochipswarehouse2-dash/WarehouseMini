@@ -93,7 +93,7 @@ node tools/wms_ui_audit.cjs scan --target src/components --limit 5000
   - Cek juga pemakaian `MobileExpandingTabs fullWidth` di dalam modal/form (mis. `InternalRequestCreateModal.tsx`, `AgendaView.tsx`, `LemburCutiView.tsx`, `SopInspectorDrawer.tsx`) apakah perlu diganti ke `<FormSegmentedControl>`.
   - Target: `UI-009 = 0` di seluruh `src/components`.
 - **Gelombang 2 — Form Input Operasional Harian (Store & Gudang)**
-  - `AlterationRepairTab.tsx`, `ReturBarangTab.tsx`, `IGLiveTab.tsx`, `CetakCustomQrTab.tsx`, `RekapToolbar.tsx`.
+  - `AlterationRepairTab.tsx` (**✅ Selesai 1 Januari 2027 — `0` temuan `wms_ui_audit.cjs`**, tema standar Light/Dark `indigo-*`/`slate-*`, `<FormSegmentedControl>`, `<ResponsiveSelect>`, dan kunci otomatis Store untuk akun Store), `ReturBarangTab.tsx`, `IGLiveTab.tsx`, `CetakCustomQrTab.tsx`, `RekapToolbar.tsx`.
   - Terapkan `ResponsiveSelect`, `items-start` / `h-5 mb-1.5` label seragam, `h-10` input, dan validasi eksplisit pengganti native `required`.
 - **Gelombang 3 — Modul HR, Tagihan & Pengaturan**
   - `KaryawanView.tsx`, `HrRekapView.tsx`, `RosterShiftView.tsx`, `JneRekapView.tsx`, `SettingsModal.tsx`, `AgendaView.tsx`, `LaporanQcView.tsx`.
