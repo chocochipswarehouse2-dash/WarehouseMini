@@ -6876,7 +6876,7 @@ _WMS Warehouse System_`;
         />
 
         <div className="flex items-center justify-end sm:justify-start gap-1.5 sm:gap-2 flex-wrap">
-          {pengirim && (
+          {pengirim && !(activeTab === 'store_services' && !isStoreUser) && (
             <div className="hidden md:flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800">
               <Store className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
               <span className="font-semibold text-slate-900 dark:text-white">{pengirim}</span>

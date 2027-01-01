@@ -78,6 +78,41 @@ function formatDisplaySize(size?: string): string {
   return clean;
 }
 
+function isGenericOrWarehouseEndpoint(name?: string): boolean {
+  const clean = String(name || '').trim().toLowerCase();
+  if (!clean) return true;
+  return (
+    clean === 'store' ||
+    clean === 'toko' ||
+    clean === 'tujuan' ||
+    clean.includes('warehouse') ||
+    clean.includes('gudang') ||
+    clean.includes('pusat')
+  );
+}
+
+function resolveStoreFromSjGroup(sourceName?: string, destinationName?: string): string {
+  if (!isGenericOrWarehouseEndpoint(destinationName)) {
+    return getFullStoreName(destinationName || '') || String(destinationName || '').trim();
+  }
+  if (!isGenericOrWarehouseEndpoint(sourceName)) {
+    return getFullStoreName(sourceName || '') || String(sourceName || '').trim();
+  }
+  return '';
+}
+
+function shouldShowSeparateStoreLabel(
+  storeName?: string,
+  sourceName?: string,
+  destinationName?: string
+): boolean {
+  const cleanStore = String(storeName || '').trim().toLowerCase();
+  if (!cleanStore) return false;
+  const cleanSource = String(sourceName || '').trim().toLowerCase();
+  const cleanDest = String(destinationName || '').trim().toLowerCase();
+  return cleanStore !== cleanSource && cleanStore !== cleanDest;
+}
+
 function formatTimeShort(): string {
   try {
     return new Date().toLocaleTimeString('id-ID', {
@@ -534,9 +569,11 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   const [searchList, setSearchList] = useState('');
   const deferredSearchList = useDeferredValue(searchList);
   const [storeFilter, setStoreFilter] = useState('ALL');
-  const [selectedImportStore, setSelectedImportStore] = useState<string>(
-    () => userAssignedStore || getFullStoreName(session?.store_name || session?.store_code || '') || DEFAULT_OUTLETS[0]?.nama || ''
-  );
+  const [selectedImportStore, setSelectedImportStore] = useState<string>(() => {
+    if (isStoreUser && userAssignedStore) return userAssignedStore;
+    if (isStoreUser) return getFullStoreName(session?.store_name || session?.store_code || '') || '';
+    return 'AUTO';
+  });
   const [lightboxPhotos, setLightboxPhotos] = useState<{ urls: string[]; index: number } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -671,7 +708,10 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   }, [focusedQuery, focusToken]);
 
   const outletSelectOptions = useMemo<ResponsiveSelectOption[]>(
-    () => DEFAULT_OUTLETS.map((o) => ({ value: o.nama, label: o.nama })),
+    () => [
+      { value: 'AUTO', label: 'Store: Auto dari SJ' },
+      ...DEFAULT_OUTLETS.map((o) => ({ value: o.nama, label: o.nama })),
+    ],
     []
   );
 
@@ -775,11 +815,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    const myStore = (
+    const lockedStoreForUser =
       isStoreUser && userAssignedStore
         ? userAssignedStore
-        : selectedImportStore || session?.store_name || 'Store'
-    ).trim();
+        : isStoreUser
+        ? getFullStoreName(session?.store_name || session?.store_code || '') || 'Store'
+        : '';
 
     setSaving(true);
     setImportProgress({
@@ -792,6 +833,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     await yieldForPaint();
     try {
       const created: StoreSjCheckRecord[] = [];
+      const detectedStores = new Set<string>();
       let queuedCount = 0;
       const queuedIds: string[] = [];
       for (let idx = 0; idx < files.length; idx++) {
@@ -817,16 +859,24 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             step: 3,
             totalSteps: 3,
           });
+          const resolvedOwnerRaw = lockedStoreForUser
+            ? lockedStoreForUser
+            : selectedImportStore && selectedImportStore !== 'AUTO'
+            ? selectedImportStore
+            : resolveStoreFromSjGroup(g.source_name, g.destination_name) || g.destination_name || 'Store';
+          const resolvedOwnerStore = getFullStoreName(resolvedOwnerRaw) || resolvedOwnerRaw.trim();
+          detectedStores.add(resolvedOwnerStore);
+
           const totals = computeStoreSjTotals(g.items);
           const nowIso = new Date().toISOString();
           const rec: StoreSjCheckRecord = {
             id: `ssj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             no_sj: g.no_sj,
             tanggal_sj: g.tanggal_sj,
-            store_name: getFullStoreName(myStore) || myStore,
-            store_code: getStoreCode(myStore) || '',
+            store_name: resolvedOwnerStore,
+            store_code: getStoreCode(resolvedOwnerStore) || '',
             source_name: g.source_name,
-            destination_name: g.destination_name || myStore,
+            destination_name: g.destination_name || resolvedOwnerStore,
             pic_store: session?.name || getUserPersonName(session?.username || '') || session?.username || '',
             created_by_username: session?.username || '',
             status: 'draft',
@@ -869,9 +919,15 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             `${created.length} dokumen SJ berhasil diimpor & tersimpan aman offline (${queuedCount} menunggu sinkronisasi saat internet pulih).`,
             'warning'
           );
-        } else {
+        } else if (detectedStores.size > 1) {
           onShowToast(
-            `${created.length} dokumen Surat Jalan berhasil diimpor dan bersifat private untuk ${getFullStoreName(myStore) || myStore}.`,
+            `${created.length} dokumen Surat Jalan berhasil diimpor (${detectedStores.size} store terdeteksi otomatis).`,
+            'success'
+          );
+        } else {
+          const singleStoreName = Array.from(detectedStores)[0] || 'Store';
+          onShowToast(
+            `${created.length} dokumen Surat Jalan berhasil diimpor dan bersifat private untuk ${singleStoreName}.`,
             'success'
           );
         }
@@ -1515,14 +1571,15 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 min-w-0">
-            {isWarehouseSide && (
-              <div className="w-[155px] sm:w-[195px] min-w-0">
+            {isWarehouseSide && !activeRecord && (
+              <div className="w-[170px] sm:w-[210px] min-w-0">
                 <ResponsiveSelect
                   options={outletSelectOptions}
                   value={selectedImportStore}
                   onChange={setSelectedImportStore}
-                  ariaLabel="Store pemilik file SJ yang diimpor"
-                  title="Pilih Store Pemilik SJ"
+                  defaultValue="AUTO"
+                  ariaLabel="Pilih store tujuan saat impor SJ (default otomatis dari file)"
+                  title="Store Tujuan Impor SJ"
                   size="sm"
                   desktopWidth={260}
                   desktopAlign="right"
@@ -1605,8 +1662,9 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       {/* Active Workspace Detail */}
       {activeRecord ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4 space-y-3.5">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
-            <div className="min-w-[220px] flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
+            <div className="min-w-[240px] flex-1 space-y-1.5">
+              {/* Line 1: Back link + transient status badges */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -1615,10 +1673,6 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                 >
                   ← Kembali ke Daftar
                 </button>
-                <span className="text-slate-300 dark:text-slate-700">/</span>
-                <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white">
-                  {activeRecord.no_sj}
-                </span>
                 {hasUnsavedChanges && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
                     Belum disimpan
@@ -1631,10 +1685,39 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                   </span>
                 )}
               </div>
-              <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 tabular-nums">
-                <span className="font-semibold text-slate-700 dark:text-slate-200">{activeRecord.store_name}</span>
-                <span>· {activeRecord.source_name} → {activeRecord.destination_name}</span>
-                {activeRecord.tanggal_sj && <span>· Tgl SJ: {activeRecord.tanggal_sj}</span>}
+
+              {/* Line 2: Hero No. SJ */}
+              <h4 className="font-mono text-lg sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight leading-tight break-all">
+                {activeRecord.no_sj}
+              </h4>
+
+              {/* Line 3: High-contrast Asal -> Tujuan + Tanggal SJ */}
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums">
+                <div className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Asal:</span>
+                  <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                    {activeRecord.source_name || '-'}
+                  </span>
+                  <span className="text-indigo-600 dark:text-indigo-400 font-black px-0.5" aria-hidden="true">→</span>
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Tujuan:</span>
+                  <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                    {activeRecord.destination_name || '-'}
+                  </span>
+                </div>
+                {shouldShowSeparateStoreLabel(
+                  activeRecord.store_name,
+                  activeRecord.source_name,
+                  activeRecord.destination_name
+                ) && (
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                    Store: {activeRecord.store_name}
+                  </span>
+                )}
+                {activeRecord.tanggal_sj && (
+                  <span className="text-xs font-semibold font-mono text-slate-500 dark:text-slate-400">
+                    · Tgl SJ: {activeRecord.tanggal_sj}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -2217,9 +2300,9 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                     key={rec.id}
                     className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3"
                   >
-                    <div className="min-w-[220px] flex-1">
+                    <div className="min-w-[220px] flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                        <span className="font-mono text-sm sm:text-base font-black text-slate-900 dark:text-white tracking-tight">
                           {rec.no_sj}
                         </span>
                         <span
@@ -2249,9 +2332,19 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                        <span className="font-semibold text-slate-700 dark:text-slate-200">{rec.store_name}</span> ·{' '}
-                        {rec.source_name} → {rec.destination_name} · SJ {rec.total_qty_sj} / Fisik {rec.total_qty_fisik} pcs
+                      <div className="text-xs sm:text-[13px] font-bold text-slate-800 dark:text-slate-100 flex flex-wrap items-center gap-x-1.5">
+                        <span>{rec.source_name || '-'}</span>
+                        <span className="text-indigo-600 dark:text-indigo-400 font-black" aria-hidden="true">→</span>
+                        <span>{rec.destination_name || '-'}</span>
+                        {shouldShowSeparateStoreLabel(rec.store_name, rec.source_name, rec.destination_name) && (
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            · Store: {rec.store_name}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        SJ {rec.total_qty_sj} / Fisik {rec.total_qty_fisik} pcs
+                        {rec.tanggal_sj ? ` · Tgl SJ: ${rec.tanggal_sj}` : ''}
                         {(rec.photo_urls || []).length > 0 ? ` · ${rec.photo_urls.length} foto` : ''}
                       </div>
                     </div>

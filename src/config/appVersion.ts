@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.27.1",
-  "versionCode": 42701,
+  "version": "v4.27.2",
+  "versionCode": 42702,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42701-2111",
-  "releaseTitle": "WMS v4.27.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42702-2114",
+  "releaseTitle": "WMS v4.27.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Optimasi Supabase Log Ingestion: perbaiki 5 query polling HTTP 400/404 (manual_shipment, perijinan_cuti, lembur, izin_pulang_cepat), longgarkan fallback polling foreground & Service Worker saat Realtime aktif, tambah cooldown focus/visibility Live Chat, dan jeda polling halaman Keep-Alive Desktop yang tersembunyi."
+    "Perbaikan Cek SJ Store & Layanan Store: hapus default Gaia Pontianak (ganti Auto dari File SJ untuk Warehouse), hilangkan penanda Store dobel, dan perbesar tampilan No. SJ serta Asal -> Tujuan"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.27.1",
+    "versionCode": 42701,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42701-2111",
+    "releaseTitle": "WMS v4.27.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Optimasi Supabase Log Ingestion: perbaiki 5 query polling HTTP 400/404 (manual_shipment, perijinan_cuti, lembur, izin_pulang_cepat), longgarkan fallback polling foreground & Service Worker saat Realtime aktif, tambah cooldown focus/visibility Live Chat, dan jeda polling halaman Keep-Alive Desktop yang tersembunyi."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.27.0",
     "versionCode": 42700,
@@ -103,19 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Menjadikan 4 kartu ringkasan KPI Cek Surat Jalan Store (Total Qty SJ, Qty Fisik Dicek, Selisih Kurang, Selisih Lebih/Ekstra) interaktif sebagai filter daftar produk termasuk mode Sudah Dicek",
       "Perbaikan bug self-DM tombol Chat Langsung saat login @warehouse pada SJ yang diimpor sendiri dan label dinamis Chat Langsung Store / Chat Store",
       "Perbaikan mapping username store di resolveStoreUsernameHint sesuai data live wms_users (chocolvt, chocolwt, chocoblws, chocobpms, chocopnk, chocoepm, chocopim)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.23.2",
-    "versionCode": 42302,
-    "buildDate": "30 Desember 2026",
-    "buildHash": "wms-261230-v42302-1325",
-    "releaseTitle": "WMS v4.23.2 — Proteksi Offline Mode Penuh (IndexedDB Outbox, Auto-Sync & Anti-Data-Loss) Cek SJ Store",
-    "releaseNotes": [
-      "Perbaikan bug fatal kehilangan data wms_system_docs saat jaringan flaky pada storeServicesHubService",
-      "Penambahan IndexedDB Draft & Offline Sync Outbox untuk Cek Surat Jalan Store: scan, ubah qty, reset, impor CSV/Excel, dan Simpan tetap berjalan 100% offline dengan auto-sync saat online",
-      "Integrasi antrean offline Cek SJ Store ke OfflineProtectionBar global, proteksi beforeunload, serta guard jujur untuk fitur berbasis internet (foto Google Drive & Live Chat)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

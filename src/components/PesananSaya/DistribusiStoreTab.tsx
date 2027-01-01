@@ -3045,7 +3045,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                         <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-indigo-600 text-white shrink-0">
                           SJ Aktif
                         </span>
-                        <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white font-mono truncate">
+                        <h2 className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white font-mono tracking-tight break-all">
                           {activeDraft.no_sj}
                         </h2>
                         {activeDraft.tipe_import && (
@@ -3057,11 +3057,19 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="text-[13px] sm:text-xs font-bold text-slate-800 dark:text-slate-100 mt-1.5">
-                        {activeDraft.source} <span className="text-slate-400 mx-1">→</span> {activeDraft.destination}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Asal:</span>
+                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                          {activeDraft.source}
+                        </span>
+                        <span className="text-indigo-600 dark:text-indigo-400 font-black px-0.5" aria-hidden="true">→</span>
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Tujuan:</span>
+                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                          {activeDraft.destination}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Tanggal: {activeDraft.tanggal_sj} · Tersimpan otomatis
+                      <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                        Tanggal SJ: <span className="font-mono font-semibold">{activeDraft.tanggal_sj}</span> · Tersimpan otomatis
                       </div>
                     </div>
 

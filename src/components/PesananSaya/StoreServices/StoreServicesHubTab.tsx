@@ -241,11 +241,11 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
 
           <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
             {isStoreUser && userAssignedStore ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-medium">
+              <span className="md:hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-medium">
                 <Store className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 <span className="truncate max-w-[200px]">{userAssignedStore}</span>
               </span>
-            ) : userIsAdmin ? (
+            ) : !isStoreUser || userIsAdmin ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300 font-medium">
                 Mode Warehouse · Semua Store
               </span>
