@@ -1803,17 +1803,23 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               return Number(o[k]) || 0;
             });
             const perfClusters = Array.from(new Set((core.outlet_performance || []).map((o: any) => o.cluster).filter(Boolean))).sort();
+            const curYr = core.metadata.current_year || Number((core.metadata.reference_date || '').slice(0, 4)) || 2026;
+            const prvYr = core.metadata.prev_year || curYr - 1;
             return (
               <div className="space-y-4">
                 <MonthlyTrendChart
                   monthlyTrend={core.monthly_trend || []}
                   referenceDate={freshnessInfo.outMax || core.metadata.reference_date}
                   showValue={showValue}
+                  prevYear={prvYr}
+                  currentYear={curYr}
                 />
 
                 <TopOutletsBarCard
                   outletPerformance={core.outlet_performance || []}
                   showValue={showValue}
+                  prevYear={prvYr}
+                  currentYear={curYr}
                 />
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -1821,7 +1827,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     <div>
                       <div className="font-extrabold">Performa Penjualan Outlet &amp; Kesehatan SKU ({perfSorted.length})</div>
                       <div className="text-[11px] text-slate-500">
-                        Angka 2025 adalah setahun penuh (12 bulan), sedangkan 2026 berjalan s/d {formatIsoDateShort(freshnessInfo.outMax)}. Growth dihitung dari kenaikan qty pcs terjual.
+                        Angka {prvYr} adalah setahun penuh (12 bulan), sedangkan {curYr} berjalan s/d {formatIsoDateShort(freshnessInfo.outMax)}. Growth dihitung dari kenaikan qty pcs terjual.
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full lg:w-auto">
@@ -1872,11 +1878,11 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                           </div>
                           <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
                             <div className="flex items-center justify-between">
-                              <span className="text-slate-400">2025</span>
+                              <span className="text-slate-400">{prvYr}</span>
                               <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">{formatNum(o.qty_2025)}</span>
                             </div>
                             <div className="flex items-center justify-between">
-                              <span className="text-slate-400">2026 YTD</span>
+                              <span className="text-slate-400">{curYr} YTD</span>
                               <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">{formatNum(o.qty_2026)}</span>
                             </div>
                           </div>
@@ -1902,8 +1908,8 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
                           <SortableTh label="Outlet" colKey="outlet" sortState={perfSort} defaultDir="asc" onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          <SortableTh label="Jual 2025 (12 Bln)" colKey="qty_2025" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          <SortableTh label="Jual 2026 (YTD)" colKey="qty_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          <SortableTh label={`Jual ${prvYr} (12 Bln)`} colKey="qty_2025" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          <SortableTh label={`Jual ${curYr} (YTD)`} colKey="qty_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Growth Qty" colKey="growth_qty" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Healthy / Fresh" colKey="healthy" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Overstock / Dead" colKey="overstock_dead" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
@@ -2539,7 +2545,7 @@ const RecommendationSection: React.FC<{
                     <div className="min-w-0">
                       <div className="text-[10px] text-slate-400">Sumber (Donor)</div>
                       <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{formatOutletDisplay(r.donor_outlet).main}</div>
-                      <div className="text-[10px] text-slate-500 truncate">{formatOutletDisplay(r.donor_outlet).tag || r.donor_cluster} · {r.donor_days_on_shelf} hr</div>
+                      <div className="text-[10px] text-slate-500 truncate">{formatOutletDisplay(r.donor_outlet).tag || r.donor_cluster} · {r.donor_age_estimated ? `> ${r.donor_days_on_shelf}` : r.donor_days_on_shelf} hr</div>
                     </div>
                     <div className="min-w-0 text-right">
                       <div className="text-[10px] text-slate-400">Tujuan (Receiver)</div>
@@ -2612,7 +2618,7 @@ const RecommendationSection: React.FC<{
                                 ) : (
                                   <span>{r.donor_cluster}</span>
                                 )}
-                                <span>· {r.donor_days_on_shelf} hr</span>
+                                <span title={r.donor_age_basis || undefined}>· {r.donor_age_estimated ? `> ${r.donor_days_on_shelf}` : r.donor_days_on_shelf} hr</span>
                               </div>
                             </>
                           );

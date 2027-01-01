@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.25.1",
-  "versionCode": 42501,
+  "version": "v4.26.0",
+  "versionCode": 42600,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42501-2047",
-  "releaseTitle": "WMS v4.25.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42600-2052",
+  "releaseTitle": "WMS v4.26.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah badge Uji coba pada sub-tab Layanan Store selain Label Paket"
+    "Perbaikan rollover tahun baru 2027 pada mesin Analisa & Balancing (rolling lintas tahun 3 tahun, hapus angka umur rak 285, grafik distribusi 5 periode Harian/Mingguan/2-Mingguan/Bulanan/Tahunan, 4 kartu KPI Dispatched jadi filter aktif, dan riwayat modal Basis SKU fokus outlet terkait)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.25.1",
+    "versionCode": 42501,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42501-2047",
+    "releaseTitle": "WMS v4.25.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tambah badge Uji coba pada sub-tab Layanan Store selain Label Paket"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.25.0",
     "versionCode": 42500,
@@ -107,18 +118,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.22.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Picking Surat Jalan: tambah pilihan Prioritas Warehouse 1 (WH 1 -> WH 2) & Warehouse 2 (WH 2 -> WH 1) sebelum generate lokasi picking (App, WA Grup, Cetak A4) dengan fallback otomatis saat stok kurang/kosong"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.21.0",
-    "versionCode": 42100,
-    "buildDate": "29 Desember 2026",
-    "buildHash": "wms-261229-v42100-0856",
-    "releaseTitle": "WMS v4.21.0 — Filter Store, Ranking PIC Store Manual Shipment & Fix Label Periode Parsial",
-    "releaseNotes": [
-      "Perbaikan deteksi periode parsial (*) pada grafik Bulanan & Mingguan beserta info cakupan tanggal aktual saat terpotong filter rentang (mis. Nov '26* 1/30 hr pada 30 Hari)",
-      "Fitur baru Filter Store (Manual/Alter) & sub-tab PIC Store berisi daftar ranking PIC Store terbanyak input Manual Shipment, ringkasan per Store, drill-down pesanan + CSV, dan Sheet 8 Excel"
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -118,10 +118,10 @@ async function uploadGzipBlob(storagePath, gzBuffer) {
 
   const outboundRowsAll = packRows.filter((r) => r.pack_type === 'outbound');
   const transferRowsAll = packRows.filter((r) => r.pack_type === 'transfer');
-  const outboundRows = outboundRowsAll.filter((r) => Number(String(r.period_key || '').slice(0, 4)) >= maxYear - 1);
-  const transferRows = transferRowsAll.filter((r) => Number(String(r.period_key || '').slice(0, 4)) >= maxYear - 1);
+  const outboundRows = outboundRowsAll.filter((r) => Number(String(r.period_key || '').slice(0, 4)) >= maxYear - 2);
+  const transferRows = transferRowsAll.filter((r) => Number(String(r.period_key || '').slice(0, 4)) >= maxYear - 2);
 
-  console.log(`[RECOMPUTE] Active year window: ${maxYear - 1}..${maxYear} (${outboundRows.length} outbound packs, ${transferRows.length} transfer packs)`);
+  console.log(`[RECOMPUTE] Active year window: ${maxYear - 2}..${maxYear} (${outboundRows.length} outbound packs, ${transferRows.length} transfer packs)`);
 
   const maxTs = (rows) => rows.reduce((best, r) => (r.updated_at && (!best || r.updated_at > best) ? r.updated_at : best), '');
 

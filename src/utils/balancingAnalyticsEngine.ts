@@ -330,6 +330,8 @@ export interface BalancingRecommendation {
   donor_outlet: string;
   donor_cluster: string;
   donor_days_on_shelf: number;
+  donor_age_estimated?: boolean;
+  donor_age_basis?: string;
   donor_inbound_date: string;
   donor_inbound_iso?: string;
   receiver_outlet: string;
@@ -501,6 +503,7 @@ export interface DistributionWeeklyPoint {
   week_start: string;
   week_end: string;
   label: string;
+  year?: number;
   is_partial: boolean;
   supply_qty: number;
   supply_wh_qty: number;
@@ -509,6 +512,33 @@ export interface DistributionWeeklyPoint {
   net_supply_qty: number;
   store_sales_qty: number;
   return_causes: DistributionReturnCauses;
+}
+
+export interface DistributionRollingMonthlyPoint {
+  month_key: string; // YYYY-MM
+  label: string; // e.g. Des 26
+  year: number;
+  month: string;
+  supply_qty: number;
+  supply_wh_qty: number;
+  supply_mp_qty: number;
+  return_qty: number;
+  net_supply_qty: number;
+  store_sales_qty: number;
+  is_partial: boolean;
+}
+
+export interface DistributionYearlyPoint {
+  year: number;
+  label: string;
+  is_partial: boolean;
+  supply_qty: number;
+  supply_wh_qty: number;
+  supply_mp_qty: number;
+  return_qty: number;
+  net_supply_qty: number;
+  return_rate_pct: number;
+  store_sales_qty: number;
 }
 
 export interface DistributionMonthlyPoint {
@@ -680,9 +710,14 @@ export interface DistributionAnalytics {
     forecast_supply_14d_total: number;
     forecast_supply_30d_total: number;
     sku_deficit_total: number;
+    current_year?: number;
+    prev_year?: number;
+    rolling_window_days?: number;
   };
   weekly_series: DistributionWeeklyPoint[];
   monthly_series: DistributionMonthlyPoint[];
+  rolling_monthly_series?: DistributionRollingMonthlyPoint[];
+  yearly_series?: DistributionYearlyPoint[];
   daily_series: DistributionDailyPoint[];
   day_of_week_profile: DistributionDowPoint[];
   supply_by_log_type: DistributionLogTypeRow[];
@@ -701,6 +736,9 @@ export interface BalancingCoreSnapshot {
   metadata: {
     generated_at: string;
     reference_date: string;
+    current_year?: number;
+    prev_year?: number;
+    history_window_start?: string;
     total_sales_2025: { qty: number; amount: number };
     total_sales_2026: { qty: number; amount: number };
     balancing_summary: {
@@ -1692,11 +1730,27 @@ export function computeBalancingAnalytics(params: {
   const currentYear = Math.max(
     2026,
     ...params.outboundPacks.map((p) => p.year || 0),
+    ...params.transferPacks.map((p) => p.year || 0),
     new Date().getFullYear()
   );
   const prevYear = currentYear - 1;
 
-  // 1. Rebuild transfers map + date bounds + Hub<->Store flow events (prevYear & currentYear)
+  // Determine refDate early so cross-year rolling windows stay consistent on Jan 1
+  let preMaxSalesDate = '';
+  let preMinSalesDate = '';
+  for (const op of params.outboundPacks) {
+    if (op.minDate && (!preMinSalesDate || op.minDate < preMinSalesDate)) preMinSalesDate = op.minDate;
+    if (op.maxDate && (!preMaxSalesDate || op.maxDate > preMaxSalesDate)) preMaxSalesDate = op.maxDate;
+    if (!op.maxDate && op.daily?.length) {
+      for (const [dt] of op.daily) {
+        if (dt && (!preMaxSalesDate || dt > preMaxSalesDate)) preMaxSalesDate = dt;
+        if (dt && (!preMinSalesDate || dt < preMinSalesDate)) preMinSalesDate = dt;
+      }
+    }
+  }
+  const refDate = preMaxSalesDate || new Date().toISOString().slice(0, 10);
+
+  // 1. Rebuild transfers map across ALL loaded packs (3-year rolling window safe)
   const retailOutletSet = new Set(effectiveRetailOutlets);
   const onlineChannelSet = new Set(effectiveOnlineChannels);
   const isHubSupplyNode = (name: string) => name === 'Warehouse' || name === 'Marketplace';
@@ -1706,25 +1760,36 @@ export function computeBalancingAnalytics(params: {
   const whToMpBySku = new Map<string, string[]>();
   const supplyEventsPrev: Array<[string, string, string, string, number, string, string]> = [];
   const supplyEventsCurr: Array<[string, string, string, string, number, string, string]> = [];
+  const allSupplyEvents: Array<[string, string, string, string, number, string, string]> = [];
   const returnEventsPrev: Array<[string, string, string, string, number, string]> = [];
   const returnEventsCurr: Array<[string, string, string, string, number, string]> = [];
+  const allReturnEvents: Array<[string, string, string, string, number, string]> = [];
 
   let transferMinDate = '';
   let transferMaxDate = '';
+  let earliestLoadedTransferDate = '';
   for (const tp of params.transferPacks) {
     if (tp.minDate && (!transferMinDate || tp.minDate < transferMinDate)) transferMinDate = tp.minDate;
     if (tp.maxDate && (!transferMaxDate || tp.maxDate > transferMaxDate)) transferMaxDate = tp.maxDate;
-    if (tp.year !== currentYear && tp.year !== prevYear) continue;
+    if (tp.minDate && (!earliestLoadedTransferDate || tp.minDate < earliestLoadedTransferDate)) {
+      earliestLoadedTransferDate = tp.minDate;
+    }
     for (const [evDate, src, dest, sku, qty, logType, status, effDate] of tp.events) {
       if (evDate) {
         if (!transferMinDate || evDate < transferMinDate) transferMinDate = evDate;
         if (!transferMaxDate || evDate > transferMaxDate) transferMaxDate = evDate;
+        if (!earliestLoadedTransferDate || evDate < earliestLoadedTransferDate) {
+          earliestLoadedTransferDate = evDate;
+        }
       }
 
-      if (tp.year === currentYear) {
+      const ageDays = evDate ? diffDaysIso(refDate, evDate) : 9999;
+      if (qty > 0 && effDate && effDate <= refDate) {
         const k = `${sku}::${dest}`;
         const prev = lastInbound.get(k);
         if (!prev || effDate > prev) lastInbound.set(k, effDate);
+      }
+      if (ageDays >= 0 && ageDays <= 400) {
         let list = skuTransferEvents.get(sku);
         if (!list) {
           list = [];
@@ -1744,16 +1809,19 @@ export function computeBalancingAnalytics(params: {
 
       if (qty > 0 && !isNonMerchTransferItem(sku, logType)) {
         const normLt = normalizeTransferLogType(logType);
+        const evYear = evDate ? Number(evDate.slice(0, 4)) : tp.year;
         if (isHubSupplyNode(src) && retailOutletSet.has(dest)) {
-          if (tp.year === currentYear) {
+          allSupplyEvents.push([evDate, src, dest, sku, qty, normLt, status || 'Received']);
+          if (evYear === currentYear) {
             supplyEventsCurr.push([evDate, src, dest, sku, qty, normLt, status || 'Received']);
-          } else {
+          } else if (evYear === prevYear) {
             supplyEventsPrev.push([evDate, src, dest, sku, qty, normLt, status || 'Received']);
           }
         } else if (retailOutletSet.has(src) && isHubSupplyNode(dest)) {
-          if (tp.year === currentYear) {
+          allReturnEvents.push([evDate, src, dest, sku, qty, normLt]);
+          if (evYear === currentYear) {
             returnEventsCurr.push([evDate, src, dest, sku, qty, normLt]);
-          } else {
+          } else if (evYear === prevYear) {
             returnEventsPrev.push([evDate, src, dest, sku, qty, normLt]);
           }
         }
@@ -1761,13 +1829,16 @@ export function computeBalancingAnalytics(params: {
     }
   }
 
-  // 2. Aggregate Outbound metrics
+  // 2. Aggregate Outbound metrics across ALL loaded packs (cross-year rolling safe)
   const skuSalesHistory = new Map<string, Map<string, Array<[string, number]>>>();
   const skuSalesByOutlet = new Map<string, Map<string, number>>();
   const skuLastSale = new Map<string, string>();
   const onlineSalesBySku = new Map<string, Array<[string, number]>>();
   const storeSalesByDateCurr = new Map<string, number>();
-  const storeSalesByOutletDateCurr = new Map<string, Map<string, number>>();
+  const storeSalesByDateAll = new Map<string, number>();
+  const storeSalesByOutletDateAll = new Map<string, Map<string, number>>();
+  const storeSalesMonthlyAll: Record<string, number> = {};
+  const storeSalesByYear: Record<number, number> = {};
   const storeSalesMonthlyPrev: Record<string, number> = {};
   const storeSalesMonthlyCurr: Record<string, number> = {};
   const salesMonthlyPrev: Record<string, { qty: number; amt: number }> = {};
@@ -1778,14 +1849,39 @@ export function computeBalancingAnalytics(params: {
   const allCatSalesCurr: Record<string, number> = {};
   const allColorSalesCurr: Record<string, number> = {};
   const storeCatSalesYtd: Record<string, number> = {};
-  const paperbagUsageCurr: Record<string, { tx_count: number; sales_qty: number }> = {};
-  let totalPbDaysCurr = 0;
+  const paperbagUsageRolling: Record<string, { tx_count: number; sales_qty: number }> = {};
+  const pbStart90 = addDaysIso(refDate, -89);
+  const pbActiveDates = new Set<string>();
+  let pbFallbackDays = 0;
 
-  let minSalesDate = '';
-  let maxSalesDate = '';
+  let minSalesDate = preMinSalesDate;
+  let maxSalesDate = preMaxSalesDate;
   for (const op of params.outboundPacks) {
     if (op.minDate && (!minSalesDate || op.minDate < minSalesDate)) minSalesDate = op.minDate;
     if (op.maxDate && (!maxSalesDate || op.maxDate > maxSalesDate)) maxSalesDate = op.maxDate;
+
+    // Rolling 90-day paperbag usage (uses paperbagDaily when available)
+    if (op.paperbagDaily && Object.keys(op.paperbagDaily).length > 0) {
+      for (const [dt, outMap] of Object.entries(op.paperbagDaily)) {
+        if (!dt || dt < pbStart90 || dt > refDate) continue;
+        pbActiveDates.add(dt);
+        for (const [out, pb] of Object.entries(outMap || {})) {
+          const cur = paperbagUsageRolling[out] || { tx_count: 0, sales_qty: 0 };
+          cur.tx_count += pb.txCount || 0;
+          cur.sales_qty += pb.salesQty || 0;
+          paperbagUsageRolling[out] = cur;
+        }
+      }
+    } else if (!op.maxDate || op.maxDate >= pbStart90) {
+      pbFallbackDays += Math.max(op.activeDays || 0, 1);
+      for (const [out, pb] of Object.entries(op.paperbagTx || {})) {
+        const cur = paperbagUsageRolling[out] || { tx_count: 0, sales_qty: 0 };
+        cur.tx_count += pb.txCount || 0;
+        cur.sales_qty += pb.salesQty || 0;
+        paperbagUsageRolling[out] = cur;
+      }
+    }
+
     if (op.year === prevYear) {
       for (const [m, tot] of Object.entries(op.monthlyTotals || {})) {
         const prev = salesMonthlyPrev[m] || { qty: 0, amt: 0 };
@@ -1799,14 +1895,7 @@ export function computeBalancingAnalytics(params: {
         os.amt_2025 += tot.amt;
         outletSales[out] = os;
       }
-      for (const [dt, out, _sku, qty] of op.daily || []) {
-        if (retailOutletSet.has(out) && dt) {
-          const mStr = dt.slice(5, 7);
-          storeSalesMonthlyPrev[mStr] = (storeSalesMonthlyPrev[mStr] || 0) + qty;
-        }
-      }
     } else if (op.year === currentYear) {
-      totalPbDaysCurr += Math.max(op.activeDays || 0, 1);
       for (const [m, tot] of Object.entries(op.monthlyTotals || {})) {
         const prev = salesMonthlyCurr[m] || { qty: 0, amt: 0 };
         prev.qty += tot.qty;
@@ -1819,42 +1908,53 @@ export function computeBalancingAnalytics(params: {
         os.amt_2026 += tot.amt;
         outletSales[out] = os;
       }
-      for (const [out, pb] of Object.entries(op.paperbagTx || {})) {
-        const cur = paperbagUsageCurr[out] || { tx_count: 0, sales_qty: 0 };
-        cur.tx_count += pb.txCount;
-        cur.sales_qty += pb.salesQty;
-        paperbagUsageCurr[out] = cur;
-      }
-      for (const [dt, out, sku, qty, _amt, macroCat, colorGrp] of op.daily) {
-        if (!minSalesDate || dt < minSalesDate) minSalesDate = dt;
-        if (!maxSalesDate || dt > maxSalesDate) maxSalesDate = dt;
+    }
+
+    for (const [dt, out, sku, qty, _amt, macroCat, colorGrp] of op.daily || []) {
+      if (!dt || dt > refDate) continue;
+      if (!minSalesDate || dt < minSalesDate) minSalesDate = dt;
+      if (!maxSalesDate || dt > maxSalesDate) maxSalesDate = dt;
+      const dtYear = Number(dt.slice(0, 4)) || op.year;
+      const mStr = dt.slice(5, 7);
+      const mKey = dt.slice(0, 7);
+      const age = diffDaysIso(refDate, dt);
+
+      if (dtYear === currentYear) {
         categorySalesCurr[out] = categorySalesCurr[out] || {};
         categorySalesCurr[out][macroCat] = (categorySalesCurr[out][macroCat] || 0) + qty;
         colorSalesCurr[out] = colorSalesCurr[out] || {};
         colorSalesCurr[out][colorGrp] = (colorSalesCurr[out][colorGrp] || 0) + qty;
         allCatSalesCurr[macroCat] = (allCatSalesCurr[macroCat] || 0) + qty;
         allColorSalesCurr[colorGrp] = (allColorSalesCurr[colorGrp] || 0) + qty;
+      }
 
-        if (retailOutletSet.has(out)) {
-          const mStr = dt.slice(5, 7);
+      if (retailOutletSet.has(out)) {
+        storeSalesByDateAll.set(dt, (storeSalesByDateAll.get(dt) || 0) + qty);
+        storeSalesMonthlyAll[mKey] = (storeSalesMonthlyAll[mKey] || 0) + qty;
+        storeSalesByYear[dtYear] = (storeSalesByYear[dtYear] || 0) + qty;
+        let odMap = storeSalesByOutletDateAll.get(out);
+        if (!odMap) {
+          odMap = new Map();
+          storeSalesByOutletDateAll.set(out, odMap);
+        }
+        odMap.set(dt, (odMap.get(dt) || 0) + qty);
+        if (dtYear === prevYear) {
+          storeSalesMonthlyPrev[mStr] = (storeSalesMonthlyPrev[mStr] || 0) + qty;
+        } else if (dtYear === currentYear) {
           storeSalesMonthlyCurr[mStr] = (storeSalesMonthlyCurr[mStr] || 0) + qty;
           storeSalesByDateCurr.set(dt, (storeSalesByDateCurr.get(dt) || 0) + qty);
           storeCatSalesYtd[macroCat] = (storeCatSalesYtd[macroCat] || 0) + qty;
-          let odMap = storeSalesByOutletDateCurr.get(out);
-          if (!odMap) {
-            odMap = new Map();
-            storeSalesByOutletDateCurr.set(out, odMap);
-          }
-          odMap.set(dt, (odMap.get(dt) || 0) + qty);
-        } else if (onlineChannelSet.has(out)) {
-          let onArr = onlineSalesBySku.get(sku);
-          if (!onArr) {
-            onArr = [];
-            onlineSalesBySku.set(sku, onArr);
-          }
-          onArr.push([dt, qty]);
         }
+      } else if (onlineChannelSet.has(out) && age <= 400) {
+        let onArr = onlineSalesBySku.get(sku);
+        if (!onArr) {
+          onArr = [];
+          onlineSalesBySku.set(sku, onArr);
+        }
+        onArr.push([dt, qty]);
+      }
 
+      if (age <= 400) {
         let byOut = skuSalesHistory.get(sku);
         if (!byOut) {
           byOut = new Map();
@@ -1866,27 +1966,31 @@ export function computeBalancingAnalytics(params: {
           byOut.set(out, recList);
         }
         recList.push([dt, qty]);
+      }
 
+      if (age <= 365) {
         let byOutSum = skuSalesByOutlet.get(sku);
         if (!byOutSum) {
           byOutSum = new Map();
           skuSalesByOutlet.set(sku, byOutSum);
         }
         byOutSum.set(out, (byOutSum.get(out) || 0) + qty);
-
-        const lastK = `${sku}::${out}`;
-        const prevDt = skuLastSale.get(lastK);
-        if (!prevDt || dt > prevDt) skuLastSale.set(lastK, dt);
       }
+
+      const lastK = `${sku}::${out}`;
+      const prevDt = skuLastSale.get(lastK);
+      if (!prevDt || dt > prevDt) skuLastSale.set(lastK, dt);
     }
   }
 
-  const refDate = maxSalesDate || new Date().toISOString().slice(0, 10);
+  const historyStartDate = earliestLoadedTransferDate || minSalesDate || `${Math.max(2020, prevYear - 1)}-01-01`;
+  const historySpanDays = Math.max(90, diffDaysIso(refDate, historyStartDate));
+  const yearStartIso = `${currentYear}-01-01`;
   const twStart = addDaysIso(refDate, -6);
   const lwStart = addDaysIso(refDate, -13);
   const lwEnd = addDaysIso(refDate, -7);
   const mtdStart = `${refDate.slice(0, 7)}-01`;
-  const effectivePbDays = Math.max(totalPbDaysCurr, 30);
+  const effectivePbDays = Math.max(pbActiveDates.size + pbFallbackDays, 1);
 
   // 3. Inventory aggregation
   const allCatStock: Record<string, number> = {};
@@ -1947,7 +2051,9 @@ export function computeBalancingAnalytics(params: {
     if (histOutlets) {
       for (const [out, recs] of histOutlets.entries()) {
         for (const [dt, q] of recs) {
-          salesYtd[out] = (salesYtd[out] || 0) + q;
+          if (dt >= yearStartIso && dt <= refDate) {
+            salesYtd[out] = (salesYtd[out] || 0) + q;
+          }
           if (dt >= twStart && dt <= refDate) salesTw[out] = (salesTw[out] || 0) + q;
           else if (dt >= lwStart && dt <= lwEnd) salesLw[out] = (salesLw[out] || 0) + q;
           const age = diffDaysIso(refDate, dt);
@@ -1966,7 +2072,7 @@ export function computeBalancingAnalytics(params: {
     const totL60 = sumVals(salesL60);
     const totMtd = sumVals(salesMtd);
 
-    const relevantOutlets = new Set([...Object.keys(stks), ...Object.keys(salesYtd)]);
+    const relevantOutlets = new Set([...Object.keys(stks), ...Object.keys(salesYtd), ...Object.keys(salesL60)]);
     for (const out of relevantOutlets) {
       const outStk = stks[out] || 0;
       const outVal = outStk * price;
@@ -2490,6 +2596,11 @@ export function computeBalancingAnalytics(params: {
       last_inbound: lastInbound.get(`${sku}::${out}`) || '',
       last_sale: skuLastSale.get(`${sku}::${out}`) || '',
       days_since_movement: m.days_since_movement,
+      age_estimated: Boolean(m.age_estimated),
+      age_anchor_type: m.age_anchor_type || 'no_history',
+      age_anchor_date: m.age_anchor_date || '',
+      age_basis_text: m.age_basis_text || '',
+      history_window_start: historyStartDate,
     };
   };
 
@@ -2555,11 +2666,26 @@ export function computeBalancingAnalytics(params: {
 
     const wh1LastIn = lastInbound.get(`${sku}::${DEALPOS_WH1_ONLINE}`) || '';
     const wh1Anchor = wh1LastIn && onlineLastSale ? (wh1LastIn > onlineLastSale ? wh1LastIn : onlineLastSale) : wh1LastIn || onlineLastSale;
-    const wh1DaysSince = wh1Anchor ? Math.max(1, diffDaysIso(refDate, wh1Anchor)) : 285;
-    const wh1InboundDateStr = wh1LastIn ? formatDateDisplayShort(wh1LastIn) : `Stok Awal ${currentYear}`;
+    const wh1AgeEstimated = !wh1Anchor;
+    const wh1AgeAnchorType = wh1LastIn && (!onlineLastSale || wh1LastIn >= onlineLastSale)
+      ? 'inbound'
+      : onlineLastSale
+        ? 'sale'
+        : 'no_history';
+    const wh1DaysSince = wh1Anchor ? Math.max(1, diffDaysIso(refDate, wh1Anchor)) : historySpanDays;
+    const wh1AgeBasisText = wh1AgeEstimated
+      ? `Tanpa transfer/jual sejak ${formatDateDisplayShort(historyStartDate)}`
+      : wh1AgeAnchorType === 'inbound'
+        ? `Masuk ${formatDateDisplayShort(wh1LastIn)}`
+        : `Terjual ${formatDateDisplayShort(onlineLastSale)}`;
+    const wh1InboundDateStr = wh1LastIn
+      ? formatDateDisplayShort(wh1LastIn)
+      : `Arsip ${formatDateDisplayShort(historyStartDate)}`;
 
     const wh2LastIn = lastInbound.get(`${sku}::${DEALPOS_WH2_BUFFER}`) || '';
-    const wh2InboundDateStr = wh2LastIn ? formatDateDisplayShort(wh2LastIn) : `Stok Awal ${currentYear}`;
+    const wh2InboundDateStr = wh2LastIn
+      ? formatDateDisplayShort(wh2LastIn)
+      : `Arsip ${formatDateDisplayShort(historyStartDate)}`;
 
     const onlineDailyVelocity = 0.6 * (onlineSales30 / 30) + 0.4 * (onlineSalesRecent / 60);
     const targetWh1 = onlineSalesRecent > 0 ? Math.max(5, Math.ceil(onlineDailyVelocity * TARGET_DAYS)) : 0;
@@ -2586,6 +2712,11 @@ export function computeBalancingAnalytics(params: {
       last_inbound: wh1LastIn,
       last_sale: onlineLastSale,
       days_since_movement: wh1DaysSince,
+      age_estimated: wh1AgeEstimated,
+      age_anchor_type: wh1AgeAnchorType,
+      age_anchor_date: wh1Anchor || '',
+      age_basis_text: wh1AgeBasisText,
+      history_window_start: historyStartDate,
       by_channel: onlineByChannel60,
     };
 
@@ -2608,8 +2739,21 @@ export function computeBalancingAnalytics(params: {
       const inDt = lastInbound.get(`${sku}::${out}`) || '';
       const saleDt = skuLastSale.get(`${sku}::${out}`) || '';
       const activeAnchor = inDt && saleDt ? (inDt > saleDt ? inDt : saleDt) : inDt || saleDt;
-      const daysSince = activeAnchor ? Math.max(1, diffDaysIso(refDate, activeAnchor)) : 285;
-      const inboundDateStr = inDt ? formatDateDisplayShort(inDt) : `Stok Awal ${currentYear}`;
+      const ageEstimated = !activeAnchor;
+      const ageAnchorType = inDt && (!saleDt || inDt >= saleDt)
+        ? 'inbound'
+        : saleDt
+          ? 'sale'
+          : 'no_history';
+      const daysSince = activeAnchor ? Math.max(1, diffDaysIso(refDate, activeAnchor)) : historySpanDays;
+      const ageBasisText = ageEstimated
+        ? `Tanpa transfer/jual sejak ${formatDateDisplayShort(historyStartDate)}`
+        : ageAnchorType === 'inbound'
+          ? `Masuk ${formatDateDisplayShort(inDt)}`
+          : `Terjual ${formatDateDisplayShort(saleDt)}`;
+      const inboundDateStr = inDt
+        ? formatDateDisplayShort(inDt)
+        : `Arsip ${formatDateDisplayShort(historyStartDate)}`;
 
       const recs = skuSalesHistory.get(sku)?.get(out) || [];
       let salesRecent = 0;
@@ -2643,6 +2787,10 @@ export function computeBalancingAnalytics(params: {
         effective_stock_initial: effStk,
         received_alloc: 0,
         days_since_movement: daysSince,
+        age_estimated: ageEstimated,
+        age_anchor_type: ageAnchorType,
+        age_anchor_date: activeAnchor || '',
+        age_basis_text: ageBasisText,
         inbound_date_str: inboundDateStr,
         daily_velocity: dailyVel,
         sales_recent: salesRecent,
@@ -3070,14 +3218,18 @@ export function computeBalancingAnalytics(params: {
       if (m.is_broken && m.stock === 1 && m.days_since_movement >= 45 && outCluster === 'Jabodetabek') {
         pullQty = 1;
         priority = 'Medium: Broken Size → WH 2 Buffer';
-        pullReason = `Broken size (sisa 1 pcs varian ${variant} di ${out} selama ${m.days_since_movement} hari). Tarik ke WH 2 (Gudang Buffer) untuk konsolidasi.`;
+        pullReason = m.age_estimated
+          ? `Broken size (sisa 1 pcs varian ${variant} di ${out}, tanpa riwayat mutasi/jual sejak ${formatDateDisplayShort(historyStartDate)}). Tarik ke WH 2 (Gudang Buffer) untuk konsolidasi.`
+          : `Broken size (sisa 1 pcs varian ${variant} di ${out}, tidak bergerak ${m.days_since_movement} hr sejak ${m.age_basis_text}). Tarik ke WH 2 (Gudang Buffer) untuk konsolidasi.`;
         routeType = 'Pull Broken Size → WH 2';
       } else if (m.sales_recent === 0 && m.stock >= 2) {
         const minDeadDays = outCluster !== 'Jabodetabek' ? 90 : 60;
         if (m.days_since_movement >= minDeadDays) {
           pullQty = Math.min(m.stock, 4);
           priority = 'Low: Slow/Dead Stock → WH 2 Buffer';
-          pullReason = `Slow/dead stock di ${out}: 0 penjualan selama ${m.days_since_movement} hari (batas ${minDeadDays} hr). Tarik ${pullQty} pcs ke WH 2 (Gudang Buffer).`;
+          pullReason = m.age_estimated
+            ? `Slow/dead stock di ${out}: 0 penjualan 30 hr & tanpa riwayat mutasi/jual sejak ${formatDateDisplayShort(historyStartDate)} (> ${m.days_since_movement} hr, batas ${minDeadDays} hr). Tarik ${pullQty} pcs ke WH 2 (Gudang Buffer).`
+            : `Slow/dead stock di ${out}: 0 penjualan 30 hr, tidak bergerak ${m.days_since_movement} hr sejak ${m.age_basis_text} (batas ${minDeadDays} hr). Tarik ${pullQty} pcs ke WH 2 (Gudang Buffer).`;
         }
       }
 
@@ -3093,6 +3245,8 @@ export function computeBalancingAnalytics(params: {
           donor_outlet: out,
           donor_cluster: outCluster,
           donor_days_on_shelf: m.days_since_movement,
+          donor_age_estimated: Boolean(m.age_estimated),
+          donor_age_basis: m.age_basis_text || '',
           donor_inbound_date: m.inbound_date_str,
           donor_inbound_iso: lastInbound.get(`${sku}::${out}`) || '',
           basis: { kind: 'pull', source_hub: 'STORE', donor: buildOutletBasis(sku, out, m), online: wh1Basis, wh1: wh1Basis, wh2: wh2Basis },
@@ -3123,6 +3277,8 @@ export function computeBalancingAnalytics(params: {
         donor_outlet: DEALPOS_WH1_ONLINE,
         donor_cluster: 'WH 1 · Online',
         donor_days_on_shelf: wh1DaysSince,
+        donor_age_estimated: wh1AgeEstimated,
+        donor_age_basis: wh1AgeBasisText,
         donor_inbound_date: wh1InboundDateStr,
         donor_inbound_iso: wh1LastIn,
         basis: { kind: 'pull', source_hub: 'WH1', donor: { ...wh1Basis }, online: wh1Basis, wh1: wh1Basis, wh2: wh2Basis },
@@ -3130,7 +3286,9 @@ export function computeBalancingAnalytics(params: {
         receiver_cluster: 'WH 2 · Buffer',
         quantity: pullWh1Qty,
         priority: 'Low: Slow/Dead WH 1 → WH 2 Buffer',
-        reason: `Slow/dead stock di WH 1 (Marketplace): 0 penjualan online 60 hr terakhir & umur ${wh1DaysSince} hr (stok fisik ${wh1RemainingStatic} pcs). Tarik ke WH 2 agar rak fast-moving WH 1 tetap lega.`,
+        reason: wh1AgeEstimated
+          ? `Slow/dead stock di WH 1 (Marketplace): 0 penjualan online 60 hr terakhir & tanpa riwayat mutasi/jual sejak ${formatDateDisplayShort(historyStartDate)} (> ${wh1DaysSince} hr, stok fisik ${wh1RemainingStatic} pcs). Tarik ke WH 2 agar rak fast-moving WH 1 tetap lega.`
+          : `Slow/dead stock di WH 1 (Marketplace): 0 penjualan online 60 hr terakhir, tidak bergerak ${wh1DaysSince} hr sejak ${wh1AgeBasisText} (stok fisik ${wh1RemainingStatic} pcs). Tarik ke WH 2 agar rak fast-moving WH 1 tetap lega.`,
         route_type: 'Pull Slow/Dead WH 1 → WH 2',
       });
       pullToWh2FromWh1Qty += pullWh1Qty;
@@ -3265,7 +3423,7 @@ export function computeBalancingAnalytics(params: {
     const effKecil = stkKecil + otwKecil;
     const effBesar = stkBesar + otwBesar;
     const effTotal = stkTot + otwTotal;
-    const usage = paperbagUsageCurr[out] || { tx_count: 0, sales_qty: 0 };
+    const usage = paperbagUsageRolling[out] || { tx_count: 0, sales_qty: 0 };
     let dailyEst = usage.tx_count > 0 ? usage.tx_count / effectivePbDays : (usage.sales_qty / effectivePbDays) * 0.5;
     if (dailyEst < 0.5 && usage.tx_count > 0) dailyEst = 0.5;
 
@@ -3377,13 +3535,17 @@ export function computeBalancingAnalytics(params: {
         }
       }
     }
-    const tList = (skuTransferEvents.get(s) || []).slice().sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+    const tList = (skuTransferEvents.get(s) || [])
+      .slice()
+      .sort((a, b) => String(b[0]).localeCompare(String(a[0])))
+      .slice(0, 120);
     const sList = Array.from(aggSales.entries())
       .map(([k, q]) => {
         const [dt, o] = k.split('|');
         return [dt, o, q];
       })
-      .sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+      .sort((a, b) => String(b[0]).localeCompare(String(a[0])))
+      .slice(0, 120);
     skuHistory[s] = { t: tList, s: sList };
   }
 
@@ -3406,7 +3568,6 @@ export function computeBalancingAnalytics(params: {
   });
 
   // 10. Warehouse <-> Store Distribution & Return-Cause Analytics (Qty-first)
-  const yearStartIso = `${currentYear}-01-01`;
   const elapsedDays = Math.max(1, diffDaysIso(refDate, yearStartIso) + 1);
   const elapsedWeeks = Math.round((elapsedDays / 7) * 10) / 10;
 
@@ -3454,8 +3615,14 @@ export function computeBalancingAnalytics(params: {
   const weeklyReturnMap = new Map<string, { tot: number; causes: DistributionReturnCauses }>();
   const monthlySupplyCurr: Record<string, { tot: number; wh: number; mp: number }> = {};
   const monthlyReturnCurr: Record<string, number> = {};
+  const rollingMonthlySupply = new Map<string, { tot: number; wh: number; mp: number }>();
+  const rollingMonthlyReturn = new Map<string, number>();
+  const yearlySupplyMap = new Map<number, { tot: number; wh: number; mp: number }>();
+  const yearlyReturnMap = new Map<number, number>();
   const dailyFlowMap = new Map<string, { sup: number; supWh: number; supMp: number; ret: number }>();
   const dowTotals = Array.from({ length: 7 }, () => ({ sup: 0, ret: 0 }));
+  const useRollingDow = elapsedDays < 90;
+  const dowStartIso = useRollingDow ? addDaysIso(refDate, -89) : yearStartIso;
   const logTypeAcc: Record<string, { supply: number; returnQty: number }> = {};
   const catDistAcc: Record<string, { sup: number; supWh: number; supMp: number; ret: number }> = {};
 
@@ -3499,6 +3666,41 @@ export function computeBalancingAnalytics(params: {
   };
   for (const out of effectiveRetailOutlets) ensureStoreDist(out);
 
+  const classifyReturnCause = (evDate: string, src: string, sku: string, logType: string): keyof DistributionReturnCauses => {
+    if (logType === 'Reject') return 'reject_defect';
+    if (closedStores.has(src) || /bazaar/i.test(src)) return 'closed_bazaar';
+    const storeRecs = skuSalesHistory.get(sku)?.get(src) || [];
+    let storeBefore45 = 0;
+    for (const [sdt, sq] of storeRecs) {
+      const d = diffDaysIso(evDate, sdt);
+      if (d >= 0 && d <= 45) storeBefore45 += sq;
+    }
+    const onlineRecs = onlineSalesBySku.get(sku) || [];
+    let onlineWindow60 = 0;
+    let onlineAfter30 = 0;
+    for (const [odt, oq] of onlineRecs) {
+      const d = diffDaysIso(odt, evDate);
+      if (d >= -30 && d <= 30) onlineWindow60 += oq;
+      if (d >= 0 && d <= 30) onlineAfter30 += oq;
+    }
+    const mpFwdDates = whToMpBySku.get(sku) || [];
+    let forwardedToMp = false;
+    for (const mdt of mpFwdDates) {
+      const d = diffDaysIso(mdt, evDate);
+      if (d >= 0 && d <= 14) {
+        forwardedToMp = true;
+        break;
+      }
+    }
+    const isSlowStore = storeBefore45 <= 1;
+    const isOnlineNeeded =
+      logType === 'Request' || onlineWindow60 >= 3 || (forwardedToMp && onlineAfter30 >= 1);
+    if (isSlowStore && isOnlineNeeded) return 'winwin';
+    if (isSlowStore) return 'slow_only';
+    if (isOnlineNeeded) return 'online_only';
+    return 'other';
+  };
+
   let supplyYtdQty = 0;
   let supplyWhYtdQty = 0;
   let supplyMpYtdQty = 0;
@@ -3511,23 +3713,62 @@ export function computeBalancingAnalytics(params: {
   }
   const inTransitActiveQty = activeDispToStoreQty;
 
-  for (const [evDate, src, dest, sku, qty, logType] of supplyEventsCurr) {
+  // Cross-year rolling supply aggregation (daily 90d, weekly 52w, monthly 24m, yearly, store rolling)
+  for (const [evDate, src, dest, _sku, qty] of allSupplyEvents) {
     if (!evDate || evDate > refDate) continue;
     const isWh = src === 'Warehouse';
     const age = diffDaysIso(refDate, evDate);
-    supplyYtdQty += qty;
-    if (isWh) supplyWhYtdQty += qty;
-    else supplyMpYtdQty += qty;
+    const evYear = Number(evDate.slice(0, 4)) || currentYear;
+    const mKey = evDate.slice(0, 7);
+
+    const ys = yearlySupplyMap.get(evYear) || { tot: 0, wh: 0, mp: 0 };
+    ys.tot += qty;
+    if (isWh) ys.wh += qty;
+    else ys.mp += qty;
+    yearlySupplyMap.set(evYear, ys);
+
+    const rm = rollingMonthlySupply.get(mKey) || { tot: 0, wh: 0, mp: 0 };
+    rm.tot += qty;
+    if (isWh) rm.wh += qty;
+    else rm.mp += qty;
+    rollingMonthlySupply.set(mKey, rm);
+
+    if (age <= 375) {
+      const wKey = getIsoMondayStart(evDate);
+      const wk = weeklySupplyMap.get(wKey) || { tot: 0, wh: 0, mp: 0 };
+      wk.tot += qty;
+      if (isWh) wk.wh += qty;
+      else wk.mp += qty;
+      weeklySupplyMap.set(wKey, wk);
+    }
+    if (age < 90) {
+      const df = dailyFlowMap.get(evDate) || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
+      df.sup += qty;
+      if (isWh) df.supWh += qty;
+      else df.supMp += qty;
+      dailyFlowMap.set(evDate, df);
+    }
+    if (evDate >= dowStartIso && evDate <= refDate) {
+      dowTotals[getIsoDow(evDate)].sup += qty;
+    }
+
     if (age < 30) supply30dQty += qty;
     if (evDate >= twStart && evDate <= refDate) supplyTwQty += qty;
     else if (evDate >= lwStart && evDate <= lwEnd) supplyLwQty += qty;
 
-    const wKey = getIsoMondayStart(evDate);
-    const wk = weeklySupplyMap.get(wKey) || { tot: 0, wh: 0, mp: 0 };
-    wk.tot += qty;
-    if (isWh) wk.wh += qty;
-    else wk.mp += qty;
-    weeklySupplyMap.set(wKey, wk);
+    const sd = ensureStoreDist(dest);
+    if (age < 90) sd.supply_90d += qty;
+    if (age < 30) sd.supply_30d += qty;
+    if (evDate >= twStart && evDate <= refDate) sd.supply_tw += qty;
+    else if (evDate >= lwStart && evDate <= lwEnd) sd.supply_lw += qty;
+  }
+
+  for (const [evDate, src, dest, sku, qty, logType] of supplyEventsCurr) {
+    if (!evDate || evDate > refDate) continue;
+    const isWh = src === 'Warehouse';
+    supplyYtdQty += qty;
+    if (isWh) supplyWhYtdQty += qty;
+    else supplyMpYtdQty += qty;
 
     const mStr = evDate.slice(5, 7);
     const ms = monthlySupplyCurr[mStr] || { tot: 0, wh: 0, mp: 0 };
@@ -3535,15 +3776,6 @@ export function computeBalancingAnalytics(params: {
     if (isWh) ms.wh += qty;
     else ms.mp += qty;
     monthlySupplyCurr[mStr] = ms;
-
-    const df = dailyFlowMap.get(evDate) || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
-    df.sup += qty;
-    if (isWh) df.supWh += qty;
-    else df.supMp += qty;
-    dailyFlowMap.set(evDate, df);
-
-    const dow = getIsoDow(evDate);
-    dowTotals[dow].sup += qty;
 
     const ltEntry = logTypeAcc[logType] || { supply: 0, returnQty: 0 };
     ltEntry.supply += qty;
@@ -3560,10 +3792,6 @@ export function computeBalancingAnalytics(params: {
     sd.supply_ytd += qty;
     if (isWh) sd.supply_wh_ytd += qty;
     else sd.supply_mp_ytd += qty;
-    if (age < 90) sd.supply_90d += qty;
-    if (age < 30) sd.supply_30d += qty;
-    if (evDate >= twStart && evDate <= refDate) sd.supply_tw += qty;
-    else if (evDate >= lwStart && evDate <= lwEnd) sd.supply_lw += qty;
   }
 
   let returnYtdQty = 0;
@@ -3575,72 +3803,50 @@ export function computeBalancingAnalytics(params: {
     { qty: number; causes: DistributionReturnCauses; stores: Set<string> }
   >();
 
-  for (const [evDate, src, _dest, sku, qty, logType] of returnEventsCurr) {
+  // Cross-year rolling return aggregation
+  for (const [evDate, src, _dest, sku, qty, logType] of allReturnEvents) {
     if (!evDate || evDate > refDate) continue;
     const age = diffDaysIso(refDate, evDate);
-    returnYtdQty += qty;
+    const evYear = Number(evDate.slice(0, 4)) || currentYear;
+    const mKey = evDate.slice(0, 7);
+
+    yearlyReturnMap.set(evYear, (yearlyReturnMap.get(evYear) || 0) + qty);
+    rollingMonthlyReturn.set(mKey, (rollingMonthlyReturn.get(mKey) || 0) + qty);
+
+    if (age <= 375) {
+      const wKey = getIsoMondayStart(evDate);
+      const wr = weeklyReturnMap.get(wKey) || { tot: 0, causes: emptyReturnCauses() };
+      wr.tot += qty;
+      wr.causes[classifyReturnCause(evDate, src, sku, logType)] += qty;
+      weeklyReturnMap.set(wKey, wr);
+    }
+    if (age < 90) {
+      const df = dailyFlowMap.get(evDate) || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
+      df.ret += qty;
+      dailyFlowMap.set(evDate, df);
+    }
+    if (evDate >= dowStartIso && evDate <= refDate) {
+      dowTotals[getIsoDow(evDate)].ret += qty;
+    }
+
     if (age < 30) return30dQty += qty;
     if (evDate >= twStart && evDate <= refDate) returnTwQty += qty;
 
-    let causeKey: keyof DistributionReturnCauses;
-    if (logType === 'Reject') {
-      causeKey = 'reject_defect';
-    } else if (closedStores.has(src) || /bazaar/i.test(src)) {
-      causeKey = 'closed_bazaar';
-    } else {
-      const storeRecs = skuSalesHistory.get(sku)?.get(src) || [];
-      let storeBefore45 = 0;
-      for (const [sdt, sq] of storeRecs) {
-        const d = diffDaysIso(evDate, sdt);
-        if (d >= 0 && d <= 45) storeBefore45 += sq;
-      }
+    const sd = ensureStoreDist(src);
+    if (age < 90) sd.return_90d += qty;
+    if (age < 30) sd.return_30d += qty;
+    if (evDate >= twStart && evDate <= refDate) sd.return_tw += qty;
+  }
 
-      const onlineRecs = onlineSalesBySku.get(sku) || [];
-      let onlineWindow60 = 0;
-      let onlineAfter30 = 0;
-      for (const [odt, oq] of onlineRecs) {
-        const d = diffDaysIso(odt, evDate);
-        if (d >= -30 && d <= 30) onlineWindow60 += oq;
-        if (d >= 0 && d <= 30) onlineAfter30 += oq;
-      }
-
-      const mpFwdDates = whToMpBySku.get(sku) || [];
-      let forwardedToMp = false;
-      for (const mdt of mpFwdDates) {
-        const d = diffDaysIso(mdt, evDate);
-        if (d >= 0 && d <= 14) {
-          forwardedToMp = true;
-          break;
-        }
-      }
-
-      const isSlowStore = storeBefore45 <= 1;
-      const isOnlineNeeded =
-        logType === 'Request' || onlineWindow60 >= 3 || (forwardedToMp && onlineAfter30 >= 1);
-
-      if (isSlowStore && isOnlineNeeded) causeKey = 'winwin';
-      else if (isSlowStore) causeKey = 'slow_only';
-      else if (isOnlineNeeded) causeKey = 'online_only';
-      else causeKey = 'other';
-    }
-
+  // YTD current-year return causes (invariant: SUM(totalCauses) === returnYtdQty)
+  for (const [evDate, src, _dest, sku, qty, logType] of returnEventsCurr) {
+    if (!evDate || evDate > refDate) continue;
+    returnYtdQty += qty;
+    const causeKey = classifyReturnCause(evDate, src, sku, logType);
     totalCauses[causeKey] += qty;
-
-    const wKey = getIsoMondayStart(evDate);
-    const wr = weeklyReturnMap.get(wKey) || { tot: 0, causes: emptyReturnCauses() };
-    wr.tot += qty;
-    wr.causes[causeKey] += qty;
-    weeklyReturnMap.set(wKey, wr);
 
     const mStr = evDate.slice(5, 7);
     monthlyReturnCurr[mStr] = (monthlyReturnCurr[mStr] || 0) + qty;
-
-    const df = dailyFlowMap.get(evDate) || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
-    df.ret += qty;
-    dailyFlowMap.set(evDate, df);
-
-    const dow = getIsoDow(evDate);
-    dowTotals[dow].ret += qty;
 
     const ltEntry = logTypeAcc[logType] || { supply: 0, returnQty: 0 };
     ltEntry.returnQty += qty;
@@ -3653,9 +3859,6 @@ export function computeBalancingAnalytics(params: {
 
     const sd = ensureStoreDist(src);
     sd.return_ytd += qty;
-    if (age < 90) sd.return_90d += qty;
-    if (age < 30) sd.return_30d += qty;
-    if (evDate >= twStart && evDate <= refDate) sd.return_tw += qty;
     sd.return_causes[causeKey] += qty;
     sd.return_by_cat[macroCat] = (sd.return_by_cat[macroCat] || 0) + qty;
 
@@ -3669,23 +3872,23 @@ export function computeBalancingAnalytics(params: {
     sr.stores.add(src);
   }
 
-  // Weekly series (all Mondays of currentYear up to refDate)
+  // Weekly series: 52 rolling weeks ending at refDate (cross-year safe!)
   const weeklySeries: DistributionWeeklyPoint[] = [];
-  let cursorMon = getIsoMondayStart(yearStartIso);
   const lastMon = getIsoMondayStart(refDate);
+  let cursorMon = addDaysIso(lastMon, -51 * 7);
   while (cursorMon <= lastMon) {
     const rawEnd = addDaysIso(cursorMon, 6);
-    const dispStart = cursorMon < yearStartIso ? yearStartIso : cursorMon;
+    const dispStart = cursorMon;
     const dispEnd = rawEnd > refDate ? refDate : rawEnd;
-    const isPartial = cursorMon < yearStartIso || rawEnd > refDate;
+    const isPartial = rawEnd > refDate;
 
     const ws = weeklySupplyMap.get(cursorMon) || { tot: 0, wh: 0, mp: 0 };
     const wr = weeklyReturnMap.get(cursorMon) || { tot: 0, causes: emptyReturnCauses() };
     let wkSales = 0;
     for (let dOff = 0; dOff < 7; dOff++) {
       const dt = addDaysIso(cursorMon, dOff);
-      if (dt >= yearStartIso && dt <= refDate) {
-        wkSales += storeSalesByDateCurr.get(dt) || 0;
+      if (dt <= refDate) {
+        wkSales += storeSalesByDateAll.get(dt) || 0;
       }
     }
 
@@ -3694,6 +3897,7 @@ export function computeBalancingAnalytics(params: {
       week_start: dispStart,
       week_end: dispEnd,
       label: formatDayMonthShort(dispStart),
+      year: Number(dispStart.slice(0, 4)),
       is_partial: isPartial,
       supply_qty: ws.tot,
       supply_wh_qty: ws.wh,
@@ -3706,8 +3910,9 @@ export function computeBalancingAnalytics(params: {
     cursorMon = addDaysIso(cursorMon, 7);
   }
 
-  // Monthly series (2025 vs 2026)
+  // Monthly series (prevYear vs currentYear)
   const refMonthStr = refDate.slice(5, 7);
+  const refMonthKey = refDate.slice(0, 7);
   const refDayNum = Number(refDate.slice(8, 10)) || 31;
   const distMonthlySeries: DistributionMonthlyPoint[] = MONTH_NAMES.map((mName, idx) => {
     const mStr = String(idx + 1).padStart(2, '0');
@@ -3732,9 +3937,63 @@ export function computeBalancingAnalytics(params: {
     };
   });
 
-  // Daily series (last 60 days ending at refDate)
+  // Rolling 24-month series (cross-year safe!)
+  const rollingMonthlySeries: DistributionRollingMonthlyPoint[] = [];
+  const refYearNum = Number(refDate.slice(0, 4)) || currentYear;
+  const refMonthNum = Number(refDate.slice(5, 7)) || 1;
+  for (let back = 23; back >= 0; back--) {
+    const totalM = refYearNum * 12 + (refMonthNum - 1) - back;
+    const y = Math.floor(totalM / 12);
+    const mIdx = totalM % 12;
+    const mStr = String(mIdx + 1).padStart(2, '0');
+    const mKey = `${y}-${mStr}`;
+    const sup = rollingMonthlySupply.get(mKey) || { tot: 0, wh: 0, mp: 0 };
+    const ret = rollingMonthlyReturn.get(mKey) || 0;
+    rollingMonthlySeries.push({
+      month_key: mKey,
+      label: `${MONTH_NAMES[mIdx]} ${String(y).slice(-2)}`,
+      year: y,
+      month: mStr,
+      supply_qty: sup.tot,
+      supply_wh_qty: sup.wh,
+      supply_mp_qty: sup.mp,
+      return_qty: ret,
+      net_supply_qty: sup.tot - ret,
+      store_sales_qty: storeSalesMonthlyAll[mKey] || 0,
+      is_partial: mKey === refMonthKey && refDayNum < 28,
+    });
+  }
+
+  // Yearly series (all loaded years, e.g. 2025, 2026, 2027*)
+  const yearSet = new Set<number>([
+    ...Array.from(yearlySupplyMap.keys()),
+    ...Array.from(yearlyReturnMap.keys()),
+    ...Object.keys(storeSalesByYear).map(Number),
+  ]);
+  const yearlySeries: DistributionYearlyPoint[] = Array.from(yearSet)
+    .filter((y) => Number.isFinite(y) && y > 2000)
+    .sort((a, b) => a - b)
+    .map((y) => {
+      const sup = yearlySupplyMap.get(y) || { tot: 0, wh: 0, mp: 0 };
+      const ret = yearlyReturnMap.get(y) || 0;
+      const isPart = y === currentYear && refDate.slice(5) < '12-28';
+      return {
+        year: y,
+        label: String(y),
+        is_partial: isPart,
+        supply_qty: sup.tot,
+        supply_wh_qty: sup.wh,
+        supply_mp_qty: sup.mp,
+        return_qty: ret,
+        net_supply_qty: sup.tot - ret,
+        return_rate_pct: sup.tot > 0 ? Math.round((ret / sup.tot) * 1000) / 10 : 0,
+        store_sales_qty: storeSalesByYear[y] || 0,
+      };
+    });
+
+  // Daily series (last 90 days ending at refDate, cross-year safe!)
   const dailySeries: DistributionDailyPoint[] = [];
-  for (let back = 59; back >= 0; back--) {
+  for (let back = 89; back >= 0; back--) {
     const dt = addDaysIso(refDate, -back);
     const df = dailyFlowMap.get(dt) || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
     dailySeries.push({
@@ -3745,15 +4004,16 @@ export function computeBalancingAnalytics(params: {
       supply_wh_qty: df.supWh,
       supply_mp_qty: df.supMp,
       return_qty: df.ret,
-      store_sales_qty: storeSalesByDateCurr.get(dt) || 0,
+      store_sales_qty: storeSalesByDateAll.get(dt) || 0,
     });
   }
 
-  // Day-of-week profile across currentYear
+  // Day-of-week profile (rolling 90d when YTD < 90d so early Jan stays meaningful)
   const DOW_LABELS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
   const dowActiveDays = [0, 0, 0, 0, 0, 0, 0];
-  for (let dOff = 0; dOff < elapsedDays; dOff++) {
-    const dt = addDaysIso(yearStartIso, dOff);
+  const dowSpan = Math.max(1, diffDaysIso(refDate, dowStartIso) + 1);
+  for (let dOff = 0; dOff < dowSpan; dOff++) {
+    const dt = addDaysIso(dowStartIso, dOff);
     dowActiveDays[getIsoDow(dt)] += 1;
   }
   const dayOfWeekProfile: DistributionDowPoint[] = DOW_LABELS.map((label, dow) => {
@@ -3886,7 +4146,7 @@ export function computeBalancingAnalytics(params: {
     { ytd: number; d90: number; d30: number; d14: number; tw: number; lw: number }
   > = {};
   for (const out of effectiveRetailOutlets) {
-    const odMap = storeSalesByOutletDateCurr.get(out);
+    const odMap = storeSalesByOutletDateAll.get(out);
     let d90 = 0;
     let d30 = 0;
     let d14 = 0;
@@ -3896,7 +4156,7 @@ export function computeBalancingAnalytics(params: {
     if (odMap) {
       for (const [dt, q] of odMap.entries()) {
         if (dt > refDate) continue;
-        ytd += q;
+        if (dt >= yearStartIso) ytd += q;
         const age = diffDaysIso(refDate, dt);
         if (age < 90) d90 += q;
         if (age < 30) d30 += q;
@@ -4096,9 +4356,14 @@ export function computeBalancingAnalytics(params: {
       forecast_supply_14d_total: forecastSupply14dTotal,
       forecast_supply_30d_total: forecastSupply30dTotal,
       sku_deficit_total: skuDeficitTotal,
+      current_year: currentYear,
+      prev_year: prevYear,
+      rolling_window_days: 90,
     },
     weekly_series: weeklySeries,
     monthly_series: distMonthlySeries,
+    rolling_monthly_series: rollingMonthlySeries,
+    yearly_series: yearlySeries,
     daily_series: dailySeries,
     day_of_week_profile: dayOfWeekProfile,
     supply_by_log_type: supplyByLogType,
@@ -4288,6 +4553,9 @@ export function computeBalancingAnalytics(params: {
     metadata: {
       generated_at: new Date().toISOString(),
       reference_date: refDate,
+      current_year: currentYear,
+      prev_year: prevYear,
+      history_window_start: historyStartDate,
       total_sales_2025: { qty: tot25Qty, amount: tot25Amt },
       total_sales_2026: { qty: tot26Qty, amount: tot26Amt },
       balancing_summary: {

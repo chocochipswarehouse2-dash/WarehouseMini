@@ -1,11 +1,11 @@
 {
-  "version": "v4.25.1",
-  "versionCode": 42501,
+  "version": "v4.26.0",
+  "versionCode": 42600,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42501-2047",
-  "releaseTitle": "WMS v4.25.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42600-2052",
+  "releaseTitle": "WMS v4.26.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah badge Uji coba pada sub-tab Layanan Store selain Label Paket"
+    "Perbaikan rollover tahun baru 2027 pada mesin Analisa & Balancing (rolling lintas tahun 3 tahun, hapus angka umur rak 285, grafik distribusi 5 periode Harian/Mingguan/2-Mingguan/Bulanan/Tahunan, 4 kartu KPI Dispatched jadi filter aktif, dan riwayat modal Basis SKU fokus outlet terkait)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

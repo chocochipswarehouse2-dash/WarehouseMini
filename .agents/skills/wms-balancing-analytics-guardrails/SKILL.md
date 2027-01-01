@@ -85,8 +85,27 @@ Wajib dibaca setiap kali mengubah modul `Analisa & Balancing Stok` (`src/utils/b
 
 ---
 
-## 5. Regression Checklist Sebelum Rilis
+## 5. Cross-Year Rolling Engine, Umur Rak Transparan & Multi-Period UX (`v4.26.0`)
+1. **Rolling 3-Tahun (Anti-Collapse 1 Januari)**:
+   - `filterActiveYearPackRows` (`balancingAnalyticsService.ts`) dan `tools/recompute_analytics_supabase_c.cjs` **WAJIB** memuat **`maxYear - 2`** (3 tahun terakhir, mis. `2025..2027`).
+   - `lastInbound`, `skuLastSale`, `skuSalesHistory` (`<= 400 hr`), `skuTransferEvents` (`<= 400 hr`, cap 120 baris/SKU), `skuSalesByOutlet` (`<= 365 hr`), `onlineSalesBySku` (`<= 400 hr`), serta metrik rolling `store_ranking` (`90d`/`30d`/`14d`/`tw`/`lw`) dan `paperbagUsageRolling` (`90 hr`) **DILARANG** dikunci `if (tp.year === currentYear)` / `if (op.year === currentYear)` — wajib berjalan mulus lintas pergantian 31 Des → 1 Jan.
+   - `salesYtd`, `supply_ytd`, `return_ytd`, dan ringkasan `return_causes` tetap murni `currentYear` YTD agar invarian `SUM(return_causes.buckets) === return_ytd_qty` selalu tepat.
+2. **Larangan Angka Hardcode Umur Rak (`285`)**:
+   - **DILARANG** memberi fallback angka misterius seperti `285` saat `lastInbound` & `skuLastSale` kosong. Wajib pakai `historySpanDays` (`refDate - historyStartDate`) dengan flag eksplisit `age_estimated: true`, `age_basis_text: 'Tanpa transfer/jual sejak <tgl>'`, dan tampilkan `> X hr` di UI.
+   - Jika ada riwayat nyata, tampilkan asal tanggalnya (`Masuk <tgl>` / `Terjual <tgl>`).
+3. **Grafik Distribusi 5 Periode & Label Tahun Dinamis**:
+   - `WeeklyDistributionChart` menyajikan pemilih granularitas terpadu **Harian (`7/14/30/60/90 Hr`) · Mingguan (`4/12/26/52 Mgg`) · 2 Mingguan (`6/13/26×2 Mgg`) · Bulanan (`12/24 Bln` dari `rolling_monthly_series`) · Tahunan (`yearly_series`)**.
+   - Seluruh label tahun di `DistributionCharts`, `MonthlyTrendChart`, `TopOutletsBarCard`, dan `BalancingAnalyticsView` **WAJIB** dinamis dari `prev_year`/`current_year` (dilarang hardcode `2025`/`2026`).
+4. **4 Kartu KPI Interaktif di Tab `Dispatched (OTW)`**:
+   - Keempat kartu ringkasan (`Dispatched Aktif ≤21 hr`, `Menuju Store Fisik`, `Menuju Gudang Pusat` [`HUB_ALL`], `Tertunda 22–30 Hr`) **WAJIB** berupa `<button>` filter interaktif dengan `aria-pressed` dan indikator aktif jelas.
+5. **Riwayat Modal Basis SKU Fokus Outlet (`BalancingSkuBasisModal`)**:
+   - Default tampilan riwayat mutasi & penjualan adalah **`Fokus Outlet Terkait`** (`donor_outlet`, plus `receiver_outlet` bila bukan `Warehouse`), lengkap dengan badge arah (`Masuk Sumber` / `Keluar Sumber` / `Tujuan`) dan pesan eksplisit bila 0 transaksi di outlet tersebut + tombol beralih ke **`Semua Outlet (Global)`**.
+
+---
+
+## 6. Regression Checklist Sebelum Rilis
 - [ ] Jalankan `node tools/recompute_analytics_supabase_c.cjs --dry-run` -> cek `ReturnCauseSum === ReturnYTD`, `Anti-Roundtrip WH 1: supplyOverlap=0, pullOverlap=0`, `core_bytes < 180 KB`, dan angka `Dispatched Active (<=21d)` / `Pass 1..4` masuk akal.
+- [ ] Cek lintas pergantian tahun: `pull_285_count === 0`, `weekly_series.length === 52`, `daily_series.length === 90`, `rolling_monthly_series.length === 24`, dan `yearly_series.length >= 3`.
 - [ ] Pastikan nama `donor_outlet` / `receiver_outlet` di ekspor CSV tetap kanonik DealPOS (`Warehouse`, `Marketplace`, nama Store) sementara badge UI menampilkan `WH 2 · Buffer` / `WH 1 · Online`.
 - [ ] Pastikan saat `showValue = false` tidak ada simbol `Rp` bocor di ringkasan, tabel, sort dropdown, grafik, atau modal Basis SKU.
 - [ ] Jalankan `node tools/bump_version.cjs verify-release`, `npm run lint`, dan `npm run build`.

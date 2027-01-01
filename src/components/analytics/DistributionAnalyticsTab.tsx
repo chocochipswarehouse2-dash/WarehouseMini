@@ -201,7 +201,12 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>
               Cakupan Qty murni (Warehouse + Marketplace ↔ Store Fisik) · Acuan s/d{' '}
-              <b className="font-mono text-slate-800 dark:text-slate-100">{s.reference_date}</b> ({s.elapsed_weeks} minggu)
+              <b className="font-mono text-slate-800 dark:text-slate-100">{s.reference_date}</b> ({s.elapsed_weeks} minggu YTD)
+              {s.elapsed_weeks < 4 && (
+                <span className="ml-1.5 text-indigo-600 dark:text-indigo-400 font-semibold">
+                  · 30 hr terakhir: Supply {formatNum(s.supply_30d_qty)}, Retur {formatNum(s.return_30d_qty)}, Jual {formatNum(s.store_sales_30d_qty)} pcs
+                </span>
+              )}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]">
@@ -315,8 +320,22 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
       {/* ===================================================================== */}
       {subView === 'trends' && (
         <div className="space-y-3">
-          <WeeklyDistributionChart weeklySeries={data.weekly_series} />
-          <MonthlyDistributionChart monthlySeries={data.monthly_series} referenceDate={s.reference_date} />
+          <WeeklyDistributionChart
+            weeklySeries={data.weekly_series}
+            dailySeries={data.daily_series}
+            rollingMonthlySeries={data.rolling_monthly_series}
+            yearlySeries={data.yearly_series}
+            monthlySeries={data.monthly_series}
+            referenceDate={s.reference_date}
+            prevYear={s.prev_year}
+            currentYear={s.current_year}
+          />
+          <MonthlyDistributionChart
+            monthlySeries={data.monthly_series}
+            referenceDate={s.reference_date}
+            prevYear={s.prev_year}
+            currentYear={s.current_year}
+          />
           <DailyDistributionChart dailySeries={data.daily_series} dayOfWeekProfile={data.day_of_week_profile} />
 
           {/* Source & Category Breakdown */}

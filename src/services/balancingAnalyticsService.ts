@@ -544,7 +544,7 @@ function filterActiveYearPackRows(rows: AnalyticsSourcePackRow[]): AnalyticsSour
   const maxYear = Math.max(...years);
   return rows.filter((r) => {
     const y = Number(String(r.period_key || '').slice(0, 4));
-    return !y || y >= maxYear - 1;
+    return !y || y >= maxYear - 2;
   });
 }
 

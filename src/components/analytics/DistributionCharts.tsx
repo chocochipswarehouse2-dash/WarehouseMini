@@ -5,8 +5,10 @@ import {
   DistributionDowPoint,
   DistributionMonthlyPoint,
   DistributionReturnCauses,
+  DistributionRollingMonthlyPoint,
   DistributionStoreRankingRow,
   DistributionWeeklyPoint,
+  DistributionYearlyPoint,
 } from '../../utils/balancingAnalyticsEngine';
 
 const formatNum = (v: number) => Math.round(v || 0).toLocaleString('id-ID');
@@ -32,44 +34,278 @@ function niceCeilQty(rawMax: number): number {
 }
 
 // =============================================================================
-// 1. WEEKLY DISTRIBUTION CHART (Gudang -> Store Supply vs Return vs Sales)
+// 1. MULTI-PERIOD DISTRIBUTION CHART (Harian / Mingguan / 2-Mingguan / Bulanan / Tahunan)
 // =============================================================================
+type DistGranularity = 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+
+interface UnifiedDistPoint {
+  key: string;
+  label: string;
+  detailLabel: string;
+  is_partial: boolean;
+  supply_qty: number;
+  supply_wh_qty: number;
+  supply_mp_qty: number;
+  return_qty: number;
+  net_supply_qty: number;
+  store_sales_qty: number;
+}
+
 export const WeeklyDistributionChart: React.FC<{
   weeklySeries: DistributionWeeklyPoint[];
-}> = ({ weeklySeries = [] }) => {
-  const [range, setRange] = useState<'12w' | '26w' | 'ytd'>('26w');
+  dailySeries?: DistributionDailyPoint[];
+  rollingMonthlySeries?: DistributionRollingMonthlyPoint[];
+  yearlySeries?: DistributionYearlyPoint[];
+  monthlySeries?: DistributionMonthlyPoint[];
+  referenceDate?: string;
+  prevYear?: number;
+  currentYear?: number;
+}> = ({
+  weeklySeries = [],
+  dailySeries = [],
+  rollingMonthlySeries = [],
+  yearlySeries = [],
+  monthlySeries = [],
+  referenceDate = '',
+  prevYear,
+  currentYear,
+}) => {
+  const [granularity, setGranularity] = useState<DistGranularity>('weekly');
+  const [subRange, setSubRange] = useState<string>('12w');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const sliced = useMemo(() => {
-    if (range === '12w') return weeklySeries.slice(-12);
-    if (range === '26w') return weeklySeries.slice(-26);
-    return weeklySeries;
-  }, [weeklySeries, range]);
+  const curYr = currentYear || (Number(referenceDate.slice(0, 4)) || new Date().getFullYear());
+  const prvYr = prevYear || curYr - 1;
+
+  const handleGranularityChange = (next: DistGranularity) => {
+    setGranularity(next);
+    setHoverIdx(null);
+    if (next === 'daily') setSubRange('30d');
+    else if (next === 'weekly') setSubRange('12w');
+    else if (next === 'biweekly') setSubRange('13p');
+    else if (next === 'monthly') setSubRange('12m');
+    else setSubRange('all');
+  };
+
+  const subOptions = useMemo(() => {
+    if (granularity === 'daily') {
+      return [
+        { id: '7d', label: '7 Hr' },
+        { id: '14d', label: '14 Hr' },
+        { id: '30d', label: '30 Hr' },
+        { id: '60d', label: '60 Hr' },
+        { id: '90d', label: '90 Hr' },
+      ];
+    }
+    if (granularity === 'weekly') {
+      return [
+        { id: '4w', label: '4 Mgg' },
+        { id: '12w', label: '12 Mgg' },
+        { id: '26w', label: '26 Mgg' },
+        { id: '52w', label: '52 Mgg' },
+      ];
+    }
+    if (granularity === 'biweekly') {
+      return [
+        { id: '6p', label: '6×2 Mgg' },
+        { id: '13p', label: '13×2 Mgg' },
+        { id: '26p', label: '26×2 Mgg' },
+      ];
+    }
+    if (granularity === 'monthly') {
+      return [
+        { id: '12m', label: '12 Bln' },
+        { id: '24m', label: '24 Bln' },
+      ];
+    }
+    return [];
+  }, [granularity]);
+
+  const sliced = useMemo<UnifiedDistPoint[]>(() => {
+    if (granularity === 'daily') {
+      const n = Number(subRange.replace('d', '')) || 30;
+      return dailySeries.slice(-n).map((d) => ({
+        key: d.date,
+        label: d.label,
+        detailLabel: `${d.label} (${d.date})`,
+        is_partial: false,
+        supply_qty: d.supply_qty,
+        supply_wh_qty: d.supply_wh_qty,
+        supply_mp_qty: d.supply_mp_qty,
+        return_qty: d.return_qty,
+        net_supply_qty: d.supply_qty - d.return_qty,
+        store_sales_qty: d.store_sales_qty,
+      }));
+    }
+    if (granularity === 'biweekly') {
+      const count = Number(subRange.replace('p', '')) || 13;
+      const ws = weeklySeries.slice();
+      const pairs: UnifiedDistPoint[] = [];
+      for (let i = ws.length; i > 0; i -= 2) {
+        const chunk = ws.slice(Math.max(0, i - 2), i);
+        if (chunk.length === 0) continue;
+        const first = chunk[0];
+        const last = chunk[chunk.length - 1];
+        const sup = chunk.reduce((s, x) => s + x.supply_qty, 0);
+        const supWh = chunk.reduce((s, x) => s + x.supply_wh_qty, 0);
+        const supMp = chunk.reduce((s, x) => s + x.supply_mp_qty, 0);
+        const ret = chunk.reduce((s, x) => s + x.return_qty, 0);
+        const sls = chunk.reduce((s, x) => s + x.store_sales_qty, 0);
+        pairs.unshift({
+          key: `${first.week_start}_${last.week_end}`,
+          label: first.label,
+          detailLabel: `2 Mgg ${first.week_start.slice(5)} s/d ${last.week_end.slice(5)}${last.is_partial ? ' (Parsial)' : ''}`,
+          is_partial: last.is_partial,
+          supply_qty: sup,
+          supply_wh_qty: supWh,
+          supply_mp_qty: supMp,
+          return_qty: ret,
+          net_supply_qty: sup - ret,
+          store_sales_qty: sls,
+        });
+      }
+      return pairs.slice(-count);
+    }
+    if (granularity === 'monthly') {
+      const n = Number(subRange.replace('m', '')) || 12;
+      if (rollingMonthlySeries.length > 0) {
+        return rollingMonthlySeries.slice(-n).map((m) => ({
+          key: m.month_key,
+          label: m.label,
+          detailLabel: `${m.label}${m.is_partial ? ' (Berjalan)' : ''}`,
+          is_partial: m.is_partial,
+          supply_qty: m.supply_qty,
+          supply_wh_qty: m.supply_wh_qty,
+          supply_mp_qty: m.supply_mp_qty,
+          return_qty: m.return_qty,
+          net_supply_qty: m.net_supply_qty,
+          store_sales_qty: m.store_sales_qty,
+        }));
+      }
+      return monthlySeries.slice(-n).map((m) => ({
+        key: `${curYr}-${m.month}`,
+        label: m.month_name,
+        detailLabel: `${m.month_name} ${curYr}${m.is_partial ? ' (Berjalan)' : ''}`,
+        is_partial: m.is_partial,
+        supply_qty: m.supply_2026,
+        supply_wh_qty: m.supply_wh_2026,
+        supply_mp_qty: m.supply_mp_2026,
+        return_qty: m.return_2026,
+        net_supply_qty: m.net_2026,
+        store_sales_qty: m.store_sales_2026,
+      }));
+    }
+    if (granularity === 'yearly') {
+      if (yearlySeries.length > 0) {
+        return yearlySeries.map((y) => ({
+          key: String(y.year),
+          label: y.label,
+          detailLabel: `Tahun ${y.year}${y.is_partial ? ' (YTD Berjalan)' : ' (Penuh)'}`,
+          is_partial: y.is_partial,
+          supply_qty: y.supply_qty,
+          supply_wh_qty: y.supply_wh_qty,
+          supply_mp_qty: y.supply_mp_qty,
+          return_qty: y.return_qty,
+          net_supply_qty: y.net_supply_qty,
+          store_sales_qty: y.store_sales_qty,
+        }));
+      }
+      const supPrev = monthlySeries.reduce((s, m) => s + m.supply_2025, 0);
+      const retPrev = monthlySeries.reduce((s, m) => s + m.return_2025, 0);
+      const slsPrev = monthlySeries.reduce((s, m) => s + m.store_sales_2025, 0);
+      const supCurr = monthlySeries.reduce((s, m) => s + m.supply_2026, 0);
+      const supWhCurr = monthlySeries.reduce((s, m) => s + m.supply_wh_2026, 0);
+      const supMpCurr = monthlySeries.reduce((s, m) => s + m.supply_mp_2026, 0);
+      const retCurr = monthlySeries.reduce((s, m) => s + m.return_2026, 0);
+      const slsCurr = monthlySeries.reduce((s, m) => s + m.store_sales_2026, 0);
+      return [
+        {
+          key: String(prvYr),
+          label: String(prvYr),
+          detailLabel: `Tahun ${prvYr} (Penuh)`,
+          is_partial: false,
+          supply_qty: supPrev,
+          supply_wh_qty: 0,
+          supply_mp_qty: 0,
+          return_qty: retPrev,
+          net_supply_qty: supPrev - retPrev,
+          store_sales_qty: slsPrev,
+        },
+        {
+          key: String(curYr),
+          label: String(curYr),
+          detailLabel: `Tahun ${curYr} (YTD Berjalan)`,
+          is_partial: true,
+          supply_qty: supCurr,
+          supply_wh_qty: supWhCurr,
+          supply_mp_qty: supMpCurr,
+          return_qty: retCurr,
+          net_supply_qty: supCurr - retCurr,
+          store_sales_qty: slsCurr,
+        },
+      ];
+    }
+    const n = Number(subRange.replace('w', '')) || 12;
+    return weeklySeries.slice(-n).map((w) => ({
+      key: w.week_key,
+      label: w.label,
+      detailLabel: `Mgg ${w.week_start.slice(5)} s/d ${w.week_end.slice(5)}${w.is_partial ? ' (Parsial)' : ''}`,
+      is_partial: w.is_partial,
+      supply_qty: w.supply_qty,
+      supply_wh_qty: w.supply_wh_qty,
+      supply_mp_qty: w.supply_mp_qty,
+      return_qty: w.return_qty,
+      net_supply_qty: w.net_supply_qty,
+      store_sales_qty: w.store_sales_qty,
+    }));
+  }, [granularity, subRange, dailySeries, weeklySeries, rollingMonthlySeries, yearlySeries, monthlySeries, curYr, prvYr]);
 
   const stats = useMemo(() => {
     let maxVal = 0;
     let totalSup = 0;
     let totalRet = 0;
     let totalSales = 0;
-    let fullWeeks = 0;
+    let fullCount = 0;
     let fullSup = 0;
-    for (const w of sliced) {
-      if (w.supply_qty > maxVal) maxVal = w.supply_qty;
-      if (w.return_qty > maxVal) maxVal = w.return_qty;
-      if (w.store_sales_qty > maxVal) maxVal = w.store_sales_qty;
-      totalSup += w.supply_qty;
-      totalRet += w.return_qty;
-      totalSales += w.store_sales_qty;
-      if (!w.is_partial) {
-        fullWeeks++;
-        fullSup += w.supply_qty;
+    for (const p of sliced) {
+      if (p.supply_qty > maxVal) maxVal = p.supply_qty;
+      if (p.return_qty > maxVal) maxVal = p.return_qty;
+      if (p.store_sales_qty > maxVal) maxVal = p.store_sales_qty;
+      totalSup += p.supply_qty;
+      totalRet += p.return_qty;
+      totalSales += p.store_sales_qty;
+      if (!p.is_partial) {
+        fullCount++;
+        fullSup += p.supply_qty;
       }
     }
     const yMax = niceCeilQty(maxVal);
-    const avgSup = fullWeeks > 0 ? Math.round(fullSup / fullWeeks) : Math.round(totalSup / Math.max(1, sliced.length));
+    const avgSup = fullCount > 0 ? Math.round(fullSup / fullCount) : Math.round(totalSup / Math.max(1, sliced.length));
     const retRate = totalSup > 0 ? Math.round((totalRet / totalSup) * 1000) / 10 : 0;
     return { yMax, totalSup, totalRet, totalSales, avgSup, retRate };
   }, [sliced]);
+
+  const periodUnit =
+    granularity === 'daily'
+      ? 'hr'
+      : granularity === 'weekly'
+        ? 'mgg'
+        : granularity === 'biweekly'
+          ? '2-mgg'
+          : granularity === 'monthly'
+            ? 'bln'
+            : 'thn';
+
+  const chartTitle =
+    granularity === 'daily'
+      ? 'Tren Distribusi Harian: Supply Gudang vs Retur & Jual Store'
+      : granularity === 'biweekly'
+        ? 'Tren Distribusi 2-Mingguan: Supply Gudang vs Retur & Jual Store'
+        : granularity === 'monthly'
+          ? 'Tren Distribusi Bulanan: Supply Gudang vs Retur & Jual Store'
+          : granularity === 'yearly'
+            ? 'Tren Distribusi Tahunan: Supply Gudang vs Retur & Jual Store'
+            : 'Tren Distribusi Mingguan: Supply Gudang vs Retur & Jual Store';
 
   const W = 940;
   const H = 268;
@@ -80,8 +316,8 @@ export const WeeklyDistributionChart: React.FC<{
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const slotW = plotW / Math.max(1, sliced.length);
-  const barW = Math.min(18, Math.max(3.5, slotW * 0.34));
-  const barGap = Math.min(3, Math.max(1, slotW * 0.08));
+  const barW = Math.min(granularity === 'yearly' ? 42 : 20, Math.max(3, slotW * 0.34));
+  const barGap = Math.min(5, Math.max(1, slotW * 0.08));
   const yPos = (v: number) => padT + plotH - Math.min(1, Math.max(0, v / stats.yMax)) * plotH;
 
   const salesPts = useMemo(() => {
@@ -94,23 +330,20 @@ export const WeeklyDistributionChart: React.FC<{
   }, [sliced, slotW, stats.yMax]);
 
   const ticks = [0, 0.25, 0.5, 0.75, 1];
-  const labelEvery = sliced.length > 36 ? 4 : sliced.length > 18 ? 2 : 1;
+  const labelEvery = sliced.length > 48 ? 6 : sliced.length > 36 ? 4 : sliced.length > 18 ? 2 : 1;
   const active = hoverIdx !== null ? sliced[hoverIdx] : null;
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-      <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-            Tren Distribusi Mingguan: Supply Gudang vs Retur &amp; Jual Store
-          </h3>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            Total kiriman (Warehouse + Marketplace → Store) dibanding pengembalian ke pusat dan realisasi penjualan toko (pcs/minggu).
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="hidden md:flex items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+      <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">{chartTitle}</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Total kiriman (Warehouse + Marketplace → Store) dibanding pengembalian ke pusat dan realisasi penjualan toko (pcs/{periodUnit}).
+            </p>
+          </div>
+          <div className="hidden md:flex items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300 pt-0.5">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" />
               Supply
@@ -124,23 +357,24 @@ export const WeeklyDistributionChart: React.FC<{
               Jual Store
             </span>
           </div>
+        </div>
 
-          <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold overflow-x-auto no-scrollbar max-w-full">
             {([
-              { id: '12w', label: '12 Mgg' },
-              { id: '26w', label: '26 Mgg' },
-              { id: 'ytd', label: 'YTD' },
+              { id: 'daily', label: 'Harian' },
+              { id: 'weekly', label: 'Mingguan' },
+              { id: 'biweekly', label: '2 Mingguan' },
+              { id: 'monthly', label: 'Bulanan' },
+              { id: 'yearly', label: 'Tahunan' },
             ] as const).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => {
-                  setRange(opt.id);
-                  setHoverIdx(null);
-                }}
-                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                  range === opt.id
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                onClick={() => handleGranularityChange(opt.id)}
+                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors shrink-0 ${
+                  granularity === opt.id
+                    ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
@@ -148,12 +382,34 @@ export const WeeklyDistributionChart: React.FC<{
               </button>
             ))}
           </div>
+
+          {subOptions.length > 0 && (
+            <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold overflow-x-auto no-scrollbar max-w-full">
+              {subOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setSubRange(opt.id);
+                    setHoverIdx(null);
+                  }}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors shrink-0 ${
+                    subRange === opt.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
       <div className="px-3 pt-3 pb-2">
         <div className="overflow-x-auto">
-          <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[640px] h-auto select-none" role="img" aria-label="Grafik Distribusi Mingguan">
+          <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[640px] h-auto select-none" role="img" aria-label={chartTitle}>
             {ticks.map((t) => {
               const val = stats.yMax * t;
               const y = yPos(val);
@@ -190,7 +446,7 @@ export const WeeklyDistributionChart: React.FC<{
 
               return (
                 <g
-                  key={w.week_key}
+                  key={w.key}
                   onMouseEnter={() => setHoverIdx(idx)}
                   onMouseLeave={() => setHoverIdx(null)}
                   onClick={() => setHoverIdx((prev) => (prev === idx ? null : idx))}
@@ -256,7 +512,7 @@ export const WeeklyDistributionChart: React.FC<{
               const cx = padL + idx * slotW + slotW / 2;
               return (
                 <circle
-                  key={`pt-${w.week_key}`}
+                  key={`pt-${w.key}`}
                   cx={cx}
                   cy={yPos(w.store_sales_qty)}
                   r={hoverIdx === idx ? 4 : sliced.length <= 26 ? 2.5 : 1.75}
@@ -272,12 +528,12 @@ export const WeeklyDistributionChart: React.FC<{
           {active ? (
             <>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span className="font-extrabold text-slate-900 dark:text-white">
-                  Mgg {active.week_start.slice(5)} s/d {active.week_end.slice(5)}{active.is_partial ? ' (Parsial)' : ''}
-                </span>
+                <span className="font-extrabold text-slate-900 dark:text-white">{active.detailLabel}</span>
                 <span>
                   Supply: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatNum(active.supply_qty)} pcs</b>{' '}
-                  <span className="text-slate-500 font-mono">(WH {formatNum(active.supply_wh_qty)} + MP {formatNum(active.supply_mp_qty)})</span>
+                  {(active.supply_wh_qty > 0 || active.supply_mp_qty > 0) && (
+                    <span className="text-slate-500 font-mono">(WH {formatNum(active.supply_wh_qty)} + MP {formatNum(active.supply_mp_qty)})</span>
+                  )}
                 </span>
                 <span>
                   Retur: <b className="font-mono text-amber-600 dark:text-amber-400">{formatNum(active.return_qty)} pcs</b>
@@ -294,9 +550,9 @@ export const WeeklyDistributionChart: React.FC<{
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full">
               <div>
-                <span className="text-slate-500">Supply Periode ({sliced.length} mgg): </span>
+                <span className="text-slate-500">Supply Periode ({sliced.length} {periodUnit}): </span>
                 <b className="font-mono text-slate-900 dark:text-white">{formatNum(stats.totalSup)} pcs</b>
-                <span className="text-slate-500 ml-1">(rata-rata {formatNum(stats.avgSup)}/mgg)</span>
+                <span className="text-slate-500 ml-1">(rata-rata {formatNum(stats.avgSup)}/{periodUnit})</span>
               </div>
               <div>
                 <span className="text-slate-500">Retur Periode: </span>
@@ -316,15 +572,19 @@ export const WeeklyDistributionChart: React.FC<{
 };
 
 // =============================================================================
-// 2. MONTHLY DISTRIBUTION CHART (2025 vs 2026)
+// 2. MONTHLY DISTRIBUTION CHART (prevYear vs currentYear)
 // =============================================================================
 export const MonthlyDistributionChart: React.FC<{
   monthlySeries: DistributionMonthlyPoint[];
   referenceDate?: string;
-}> = ({ monthlySeries = [], referenceDate = '' }) => {
+  prevYear?: number;
+  currentYear?: number;
+}> = ({ monthlySeries = [], referenceDate = '', prevYear, currentYear }) => {
   const [mode, setMode] = useState<'supply' | 'return' | 'net' | 'vs_sales'>('supply');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const refDay = Number(referenceDate.slice(8, 10)) || 31;
+  const curYr = currentYear || Number(referenceDate.slice(0, 4)) || 2026;
+  const prvYr = prevYear || curYr - 1;
 
   const stats = useMemo(() => {
     const pairVals = (r: DistributionMonthlyPoint): [number, number] => {
@@ -377,8 +637,8 @@ export const MonthlyDistributionChart: React.FC<{
   const ticks = [0, 0.25, 0.5, 0.75, 1];
   const active = hoverIdx !== null ? monthlySeries[hoverIdx] : null;
 
-  const legendLeft = mode === 'vs_sales' ? 'Jual Store 2026' : '2025';
-  const legendRight = mode === 'return' ? 'Retur 2026' : mode === 'net' ? 'Net Supply 2026' : 'Supply 2026';
+  const legendLeft = mode === 'vs_sales' ? `Jual Store ${curYr}` : String(prvYr);
+  const legendRight = mode === 'return' ? `Retur ${curYr}` : mode === 'net' ? `Net Supply ${curYr}` : `Supply ${curYr}`;
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -563,15 +823,15 @@ export const MonthlyDistributionChart: React.FC<{
                 {active.month_name}{active.is_partial ? ` (s/d tgl ${refDay})` : ''}
               </span>
               <span>
-                Supply 2026: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatNum(active.supply_2026)} pcs</b>{' '}
-                <span className="text-slate-500 font-mono">(2025: {formatNum(active.supply_2025)} pcs)</span>
+                Supply {curYr}: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatNum(active.supply_2026)} pcs</b>{' '}
+                <span className="text-slate-500 font-mono">({prvYr}: {formatNum(active.supply_2025)} pcs)</span>
               </span>
               <span>
-                Retur 2026: <b className="font-mono text-amber-600 dark:text-amber-400">{formatNum(active.return_2026)} pcs</b>{' '}
-                <span className="text-slate-500 font-mono">(2025: {formatNum(active.return_2025)} pcs)</span>
+                Retur {curYr}: <b className="font-mono text-amber-600 dark:text-amber-400">{formatNum(active.return_2026)} pcs</b>{' '}
+                <span className="text-slate-500 font-mono">({prvYr}: {formatNum(active.return_2025)} pcs)</span>
               </span>
               <span>
-                Jual Store 2026: <b className="font-mono text-emerald-600 dark:text-emerald-400">{formatNum(active.store_sales_2026)} pcs</b>
+                Jual Store {curYr}: <b className="font-mono text-emerald-600 dark:text-emerald-400">{formatNum(active.store_sales_2026)} pcs</b>
               </span>
             </div>
           ) : (
@@ -603,7 +863,7 @@ export const DailyDistributionChart: React.FC<{
   dailySeries: DistributionDailyPoint[];
   dayOfWeekProfile: DistributionDowPoint[];
 }> = ({ dailySeries = [], dayOfWeekProfile = [] }) => {
-  const [daysRange, setDaysRange] = useState<14 | 30 | 60>(30);
+  const [daysRange, setDaysRange] = useState<14 | 30 | 60 | 90>(30);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const sliced = useMemo(() => dailySeries.slice(-daysRange), [dailySeries, daysRange]);
@@ -638,7 +898,7 @@ export const DailyDistributionChart: React.FC<{
   const barW = Math.min(14, Math.max(2.5, slotW * 0.36));
   const barGap = Math.max(1, slotW * 0.08);
   const yPos = (v: number) => padT + plotH - Math.min(1, Math.max(0, v / stats.yMax)) * plotH;
-  const labelEvery = daysRange === 14 ? 2 : daysRange === 30 ? 5 : 10;
+  const labelEvery = daysRange === 14 ? 2 : daysRange === 30 ? 5 : daysRange === 60 ? 10 : 15;
   const active = hoverIdx !== null ? sliced[hoverIdx] : null;
   const dowMax = Math.max(1, ...dayOfWeekProfile.map((d) => Math.max(d.avg_supply_qty, d.avg_return_qty)));
 
@@ -656,7 +916,7 @@ export const DailyDistributionChart: React.FC<{
             </p>
           </div>
           <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold">
-            {([14, 30, 60] as const).map((d) => (
+            {([14, 30, 60, 90] as const).map((d) => (
               <button
                 key={d}
                 type="button"
@@ -809,7 +1069,7 @@ export const DailyDistributionChart: React.FC<{
           </div>
         </div>
         <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 text-[10.5px] text-slate-500">
-          Dihitung dari rata-rata seluruh minggu tahun berjalan agar bebas bias libur tanggal tertentu.
+          Dihitung dari rata-rata 90 hari terakhir agar tetap akurat di awal tahun dan bebas bias libur tanggal tertentu.
         </div>
       </div>
     </div>
@@ -925,13 +1185,13 @@ const CAUSE_SERIES: Array<{ key: keyof DistributionReturnCauses; label: string; 
 export const WeeklyReturnCauseChart: React.FC<{
   weeklySeries: DistributionWeeklyPoint[];
 }> = ({ weeklySeries = [] }) => {
-  const [range, setRange] = useState<'12w' | '26w' | 'ytd'>('26w');
+  const [range, setRange] = useState<'12w' | '26w' | '52w'>('26w');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const sliced = useMemo(() => {
     if (range === '12w') return weeklySeries.slice(-12);
     if (range === '26w') return weeklySeries.slice(-26);
-    return weeklySeries;
+    return weeklySeries.slice(-52);
   }, [weeklySeries, range]);
 
   const yMax = useMemo(() => {
@@ -969,7 +1229,7 @@ export const WeeklyReturnCauseChart: React.FC<{
           {([
             { id: '12w', label: '12 Mgg' },
             { id: '26w', label: '26 Mgg' },
-            { id: 'ytd', label: 'YTD' },
+            { id: '52w', label: '52 Mgg' },
           ] as const).map((opt) => (
             <button
               key={opt.id}

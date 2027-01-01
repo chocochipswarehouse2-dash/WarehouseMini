@@ -111,7 +111,11 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
       if (groupFilter !== 'all' && rGroup !== groupFilter) return false;
       if (windowFilter === 'active' && !r.is_active_window) return false;
       if (windowFilter === 'overdue' && r.is_active_window) return false;
-      if (destTypeFilter !== 'ALL' && r.destination_type !== destTypeFilter) return false;
+      if (destTypeFilter === 'HUB_ALL') {
+        if (r.destination_type !== 'WH1_Online' && r.destination_type !== 'WH2_Buffer') return false;
+      } else if (destTypeFilter !== 'ALL' && r.destination_type !== destTypeFilter) {
+        return false;
+      }
       if (destFilter !== 'ALL' && r.destination !== destFilter) return false;
       if (srcFilter !== 'ALL' && r.source !== srcFilter) return false;
       if (catFilter !== 'ALL' && r.macro_category !== catFilter) return false;
@@ -224,41 +228,129 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
         </div>
       </div>
 
-      {/* 4-Column Mini KPI Strip */}
+      {/* 4-Column Interactive Filter KPI Strip */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
-          <div className="p-3.5">
-            <div className="text-[11px] font-semibold text-slate-500">Dispatched Aktif (&le; {winDays} hr)</div>
+          <button
+            type="button"
+            aria-pressed={windowFilter === 'active' && destTypeFilter === 'ALL' && destFilter === 'ALL' && groupFilter === 'merch'}
+            onClick={() => {
+              setGroupFilter('merch');
+              setWindowFilter('active');
+              setDestTypeFilter('ALL');
+              setDestFilter('ALL');
+              setPage(1);
+            }}
+            className={`p-3.5 text-left transition-colors cursor-pointer ${
+              windowFilter === 'active' && destTypeFilter === 'ALL' && destFilter === 'ALL' && groupFilter === 'merch'
+                ? 'ring-2 ring-inset ring-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30'
+                : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+            }`}
+          >
+            <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between gap-1">
+              <span>Dispatched Aktif (&le; {winDays} hr)</span>
+              {windowFilter === 'active' && destTypeFilter === 'ALL' && destFilter === 'ALL' && groupFilter === 'merch' && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white shrink-0">Aktif</span>
+              )}
+            </div>
             <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums font-mono">
               {formatNum(summary.active_total_qty)} pcs{' '}
               <span className="text-xs font-semibold text-slate-400 font-sans">/ {formatNum(summary.active_total_skus)} SKU</span>
             </div>
-            <div className="text-[11px] text-slate-500">Masuk ke stok efektif tujuan</div>
-          </div>
-          <div className="p-3.5">
-            <div className="text-[11px] font-semibold text-slate-500">Menuju Store Fisik</div>
+            <div className="text-[11px] text-slate-500">Klik tampilkan semua aktif</div>
+          </button>
+          <button
+            type="button"
+            aria-pressed={windowFilter === 'active' && destTypeFilter === 'Fisik'}
+            onClick={() => {
+              if (windowFilter === 'active' && destTypeFilter === 'Fisik') {
+                setDestTypeFilter('ALL');
+              } else {
+                setGroupFilter('merch');
+                setWindowFilter('active');
+                setDestTypeFilter('Fisik');
+                setDestFilter('ALL');
+              }
+              setPage(1);
+            }}
+            className={`p-3.5 text-left transition-colors cursor-pointer ${
+              windowFilter === 'active' && destTypeFilter === 'Fisik'
+                ? 'ring-2 ring-inset ring-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30'
+                : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+            }`}
+          >
+            <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between gap-1">
+              <span>Menuju Store Fisik</span>
+              {windowFilter === 'active' && destTypeFilter === 'Fisik' && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white shrink-0">Filter</span>
+              )}
+            </div>
             <div className="text-lg font-black text-indigo-600 dark:text-indigo-400 mt-0.5 tabular-nums font-mono">
               {formatNum(summary.active_to_store_qty)} pcs
             </div>
-            <div className="text-[11px] text-slate-500">Mencegah supply ganda ke toko</div>
-          </div>
-          <div className="p-3.5">
-            <div className="text-[11px] font-semibold text-slate-500">Menuju Gudang Pusat</div>
+            <div className="text-[11px] text-slate-500">Klik untuk filter tujuan toko</div>
+          </button>
+          <button
+            type="button"
+            aria-pressed={windowFilter === 'active' && destTypeFilter === 'HUB_ALL'}
+            onClick={() => {
+              if (windowFilter === 'active' && destTypeFilter === 'HUB_ALL') {
+                setDestTypeFilter('ALL');
+              } else {
+                setGroupFilter('merch');
+                setWindowFilter('active');
+                setDestTypeFilter('HUB_ALL');
+                setDestFilter('ALL');
+              }
+              setPage(1);
+            }}
+            className={`p-3.5 text-left transition-colors cursor-pointer ${
+              windowFilter === 'active' && destTypeFilter === 'HUB_ALL'
+                ? 'ring-2 ring-inset ring-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30'
+                : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+            }`}
+          >
+            <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between gap-1">
+              <span>Menuju Gudang Pusat</span>
+              {windowFilter === 'active' && destTypeFilter === 'HUB_ALL' && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white shrink-0">Filter</span>
+              )}
+            </div>
             <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums font-mono">
               {formatNum(summary.active_to_wh1_qty + summary.active_to_wh2_qty)} pcs
             </div>
             <div className="text-[11px] font-mono text-slate-500">
-              WH 2: {formatNum(summary.active_to_wh2_qty)} · WH 1: {formatNum(summary.active_to_wh1_qty)}
+              WH 2: {formatNum(summary.active_to_wh2_qty)} · WH 1: {formatNum(summary.active_to_wh1_qty)} · Klik filter
             </div>
-          </div>
+          </button>
           <button
             type="button"
-            onClick={() => { setWindowFilter(windowFilter === 'overdue' ? 'active' : 'overdue'); setPage(1); }}
-            className="p-3.5 text-left hover:bg-amber-50/50 dark:hover:bg-amber-950/20 transition-colors cursor-pointer"
+            aria-pressed={windowFilter === 'overdue'}
+            onClick={() => {
+              if (windowFilter === 'overdue') {
+                setWindowFilter('active');
+              } else {
+                setGroupFilter('merch');
+                setWindowFilter('overdue');
+                setDestTypeFilter('ALL');
+                setDestFilter('ALL');
+              }
+              setPage(1);
+            }}
+            className={`p-3.5 text-left transition-colors cursor-pointer ${
+              windowFilter === 'overdue'
+                ? 'ring-2 ring-inset ring-amber-500 bg-amber-50/70 dark:bg-amber-950/40'
+                : 'hover:bg-amber-50/50 dark:hover:bg-amber-950/20'
+            }`}
           >
             <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 flex items-center justify-between gap-1">
               <span>Tertunda 22–30 Hr</span>
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span className="inline-flex items-center gap-1 shrink-0">
+                {windowFilter === 'overdue' && (
+                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-600 text-white">Filter</span>
+                )}
+                <AlertTriangle className="w-3.5 h-3.5" />
+              </span>
             </div>
             <div className="text-lg font-black text-amber-700 dark:text-amber-300 mt-0.5 tabular-nums font-mono">
               {formatNum(summary.overdue_total_qty)} pcs{' '}
@@ -508,6 +600,7 @@ export const DispatchedInventoryTab: React.FC<DispatchedInventoryTabProps> = ({
             options={[
               { value: 'ALL', label: 'Semua Tipe Tujuan' },
               { value: 'Fisik', label: 'Store Fisik' },
+              { value: 'HUB_ALL', label: 'Gudang Pusat (WH 1 + WH 2)' },
               { value: 'WH1_Online', label: 'WH 1 · Marketplace' },
               { value: 'WH2_Buffer', label: 'WH 2 · Warehouse' },
             ]}

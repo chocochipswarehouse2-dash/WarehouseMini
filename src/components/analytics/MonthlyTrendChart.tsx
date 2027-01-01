@@ -14,6 +14,8 @@ interface MonthlyTrendChartProps {
   monthlyTrend: MonthlyTrendRow[];
   referenceDate?: string;
   showValue?: boolean;
+  prevYear?: number;
+  currentYear?: number;
 }
 
 type ChartMetric = 'amt' | 'qty';
@@ -53,15 +55,19 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
   monthlyTrend = [],
   referenceDate = '',
   showValue = false,
+  prevYear,
+  currentYear,
 }) => {
   const [metric, setMetric] = useState<ChartMetric>('qty');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const activeMetric: ChartMetric = showValue ? metric : 'qty';
 
+  const curYr = currentYear || Number(referenceDate.slice(0, 4)) || 2026;
+  const prvYr = prevYear || curYr - 1;
   const refYear = referenceDate.slice(0, 4);
   const refMonth = referenceDate.slice(5, 7);
   const refDay = Number(referenceDate.slice(8, 10)) || 31;
-  const isPartialCurrentMonth = Boolean(refYear === '2026' && refMonth && refDay < 28);
+  const isPartialCurrentMonth = Boolean(refYear === String(curYr) && refMonth && refDay < 28);
 
   const stats = useMemo(() => {
     const getVal = (row: MonthlyTrendRow, yr: '2025' | '2026') =>
@@ -143,7 +149,7 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-              Tren Penjualan Bulanan (2025 vs 2026)
+              Tren Penjualan Bulanan ({prvYr} vs {curYr})
             </h3>
             {stats.yoyFullMonthsPct !== 0 && (
               <span
@@ -172,11 +178,11 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
           <div className="hidden sm:flex items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-slate-300 dark:bg-slate-600 inline-block" />
-              2025
+              {prvYr}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 dark:bg-indigo-500 inline-block" />
-              2026
+              {curYr}
             </span>
           </div>
 
@@ -216,7 +222,7 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
             viewBox={`0 0 ${W} ${H}`}
             className="w-full min-w-[620px] h-auto select-none"
             role="img"
-            aria-label="Grafik Penjualan Bulanan 2025 vs 2026"
+            aria-label={`Grafik Penjualan Bulanan ${prvYr} vs ${curYr}`}
           >
             {/* Horizontal Gridlines & Y-Axis Labels */}
             {ticks.map((t) => {
@@ -386,21 +392,21 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
                   {showValue ? (
                     <>
                       <span>
-                        2026: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatIdr(activeRow.amt_2026)}</b>{' '}
+                        {curYr}: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatIdr(activeRow.amt_2026)}</b>{' '}
                         <span className="text-slate-500 font-mono">({formatNum(activeRow.qty_2026)} pcs)</span>
                       </span>
                       <span>
-                        2025: <b className="font-mono text-slate-700 dark:text-slate-200">{formatIdr(activeRow.amt_2025)}</b>{' '}
+                        {prvYr}: <b className="font-mono text-slate-700 dark:text-slate-200">{formatIdr(activeRow.amt_2025)}</b>{' '}
                         <span className="text-slate-500 font-mono">({formatNum(activeRow.qty_2025)} pcs)</span>
                       </span>
                     </>
                   ) : (
                     <>
                       <span>
-                        2026: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatNum(activeRow.qty_2026)} pcs</b>
+                        {curYr}: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatNum(activeRow.qty_2026)} pcs</b>
                       </span>
                       <span>
-                        2025: <b className="font-mono text-slate-700 dark:text-slate-200">{formatNum(activeRow.qty_2025)} pcs</b>
+                        {prvYr}: <b className="font-mono text-slate-700 dark:text-slate-200">{formatNum(activeRow.qty_2025)} pcs</b>
                       </span>
                     </>
                   )}
@@ -425,7 +431,7 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
           })() : (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full">
               <div>
-                <span className="text-slate-500">Total 2026: </span>
+                <span className="text-slate-500">Total {curYr}: </span>
                 <b className="font-mono text-slate-900 dark:text-white">
                   {activeMetric === 'amt' ? formatIdr(stats.total2026) : `${formatNum(stats.total2026)} pcs`}
                 </b>
@@ -437,7 +443,7 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
                 </b>
               </div>
               <div>
-                <span className="text-slate-500">Puncak 2026: </span>
+                <span className="text-slate-500">Puncak {curYr}: </span>
                 <b className="font-mono text-indigo-600 dark:text-indigo-400">
                   {stats.peakRow
                     ? `${stats.peakRow.month_name} (${activeMetric === 'amt' ? formatIdr(stats.peakVal) : `${formatNum(stats.peakVal)} pcs`})`
@@ -455,9 +461,13 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
 export const TopOutletsBarCard: React.FC<{
   outletPerformance: any[];
   showValue?: boolean;
-}> = ({ outletPerformance = [], showValue = false }) => {
+  prevYear?: number;
+  currentYear?: number;
+}> = ({ outletPerformance = [], showValue = false, prevYear, currentYear }) => {
   const [sortBy, setSortBy] = useState<'amt' | 'qty'>('qty');
   const activeSort: 'amt' | 'qty' = showValue ? sortBy : 'qty';
+  const curYr = currentYear || 2026;
+  const prvYr = prevYear || curYr - 1;
 
   const topRows = useMemo(() => {
     return outletPerformance
@@ -479,10 +489,10 @@ export const TopOutletsBarCard: React.FC<{
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-            Kontribusi Penjualan Outlet Teratas (2026)
+            Kontribusi Penjualan Outlet Teratas ({curYr})
           </h3>
           <p className="text-[11px] text-slate-500">
-            Peringkat 8 outlet &amp; channel penjualan terbesar beserta pertumbuhan {activeSort === 'amt' ? 'omzet' : 'qty'} vs 2025.
+            Peringkat 8 outlet &amp; channel penjualan terbesar beserta pertumbuhan {activeSort === 'amt' ? 'omzet' : 'qty'} vs {prvYr}.
           </p>
         </div>
         {showValue && (
