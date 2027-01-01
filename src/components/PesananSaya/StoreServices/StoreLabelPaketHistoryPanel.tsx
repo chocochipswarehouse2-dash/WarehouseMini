@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
   CheckCircle2,
+  CloudUpload,
   Copy,
   Download,
   Edit2,
@@ -36,6 +37,7 @@ interface StoreLabelPaketHistoryPanelProps {
   records: StoreLabelPaketRecord[];
   loading: boolean;
   printingBusy: boolean;
+  pendingOutboxIds?: Set<string>;
   session: UserSession | null;
   isStoreUser: boolean;
   userIsAdmin: boolean;
@@ -81,6 +83,7 @@ export const StoreLabelPaketHistoryPanel: React.FC<StoreLabelPaketHistoryPanelPr
   records,
   loading,
   printingBusy,
+  pendingOutboxIds,
   session,
   isStoreUser,
   userIsAdmin,
@@ -881,7 +884,7 @@ export const StoreLabelPaketHistoryPanel: React.FC<StoreLabelPaketHistoryPanelPr
                             {rec.pic_store || '-'}
                           </span>
                         </div>
-                        <div className="mt-1">
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
                           {isPrinted ? (
                             <span className="inline-flex max-w-full items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[9.5px] font-bold">
                               <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
@@ -890,6 +893,12 @@ export const StoreLabelPaketHistoryPanel: React.FC<StoreLabelPaketHistoryPanelPr
                           ) : (
                             <span className="inline-flex max-w-full items-center px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[9.5px] font-bold">
                               Belum Dicetak
+                            </span>
+                          )}
+                          {pendingOutboxIds?.has(rec.id) && (
+                            <span className="inline-flex max-w-full items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[9.5px] font-bold">
+                              <CloudUpload className="w-2.5 h-2.5 shrink-0" />
+                              <span>Antre Sync</span>
                             </span>
                           )}
                         </div>
@@ -940,15 +949,23 @@ export const StoreLabelPaketHistoryPanel: React.FC<StoreLabelPaketHistoryPanelPr
                       <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
                         {rec.penerima_nama}
                       </span>
-                      {isPrinted ? (
-                        <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[9.5px] font-bold">
-                          {rec.print_count}x
-                        </span>
-                      ) : (
-                        <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[9.5px] font-bold">
-                          Baru
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {pendingOutboxIds?.has(rec.id) && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[9px] font-bold">
+                            <CloudUpload className="w-2.5 h-2.5 shrink-0" />
+                            <span>Antre</span>
+                          </span>
+                        )}
+                        {isPrinted ? (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[9.5px] font-bold">
+                            {rec.print_count}x
+                          </span>
+                        ) : (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[9.5px] font-bold">
+                            Baru
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
@@ -1010,16 +1027,24 @@ export const StoreLabelPaketHistoryPanel: React.FC<StoreLabelPaketHistoryPanelPr
                       </div>
                     </div>
                   </div>
-                  {isPrinted ? (
-                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold">
-                      <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
-                      Dicetak {rec.print_count}x
-                    </span>
-                  ) : (
-                    <span className="shrink-0 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-bold">
-                      Belum Dicetak
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {pendingOutboxIds?.has(rec.id) && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[9.5px] font-bold">
+                        <CloudUpload className="w-2.5 h-2.5 shrink-0" />
+                        <span>Antre Sync</span>
+                      </span>
+                    )}
+                    {isPrinted ? (
+                      <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold">
+                        <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                        Dicetak {rec.print_count}x
+                      </span>
+                    ) : (
+                      <span className="shrink-0 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-bold">
+                        Belum Dicetak
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Lapis 2: Subjek & Rute */}
@@ -1256,8 +1281,16 @@ export const StoreLabelPaketHistoryPanel: React.FC<StoreLabelPaketHistoryPanelPr
             </div>
             <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
-                <div className="text-sm font-extrabold text-slate-900 dark:text-white font-mono truncate">
-                  {detailRecord.id_paket}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="text-sm font-extrabold text-slate-900 dark:text-white font-mono truncate">
+                    {detailRecord.id_paket}
+                  </div>
+                  {pendingOutboxIds?.has(detailRecord.id) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/80 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[10px] font-bold">
+                      <CloudUpload className="w-3 h-3 shrink-0" />
+                      <span>Antre Sync (Offline)</span>
+                    </span>
+                  )}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
                   Input: {formatDateTimeShort(detailRecord.created_at)}

@@ -14,6 +14,9 @@ import {
 import {
   getPendingStoreSjOfflineCount,
   syncPendingStoreSjOfflineOutbox,
+  getPendingStoreLabelOfflineCount,
+  syncPendingStoreLabelOfflineOutbox,
+  STORE_LABEL_OFFLINE_EVENT,
 } from '../services/storeServicesHubService';
 
 interface OfflineProtectionBarProps {
@@ -31,6 +34,7 @@ export const OfflineProtectionBar: React.FC<OfflineProtectionBarProps> = ({ onNo
   const [pendingRecountCount, setPendingRecountCount] = useState<number>(0);
   const [pendingPickingCount, setPendingPickingCount] = useState<number>(0);
   const [pendingStoreSjCount, setPendingStoreSjCount] = useState<number>(0);
+  const [pendingStoreLabelCount, setPendingStoreLabelCount] = useState<number>(0);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   const checkPendingCounts = () => {
@@ -41,6 +45,7 @@ export const OfflineProtectionBar: React.FC<OfflineProtectionBarProps> = ({ onNo
     const recountOutboxCount = getPendingRecountOutboxCount();
     const pickingOutboxCount = getPendingPickingOutboxCount();
     const storeSjOutboxCount = getPendingStoreSjOfflineCount();
+    const storeLabelOutboxCount = getPendingStoreLabelOfflineCount();
     setPendingSJCount(sjList.length);
     setPendingPeminjamanCount(pemList.length);
     setPendingProduksiCount(prodCount);
@@ -48,6 +53,7 @@ export const OfflineProtectionBar: React.FC<OfflineProtectionBarProps> = ({ onNo
     setPendingRecountCount(recountOutboxCount);
     setPendingPickingCount(pickingOutboxCount);
     setPendingStoreSjCount(storeSjOutboxCount);
+    setPendingStoreLabelCount(storeLabelOutboxCount);
   };
 
   const syncAllOfflineData = async () => {
@@ -97,6 +103,10 @@ export const OfflineProtectionBar: React.FC<OfflineProtectionBarProps> = ({ onNo
       const storeSjResult = await syncPendingStoreSjOfflineOutbox();
       totalSynced += storeSjResult.synced;
 
+      // 7. Sync Label Paket Store Offline Outbox (Histori & Auto-Fill IndexedDB Durable)
+      const storeLabelResult = await syncPendingStoreLabelOfflineOutbox();
+      totalSynced += storeLabelResult.synced;
+
       checkPendingCounts();
 
       if (totalSynced > 0) {
@@ -139,6 +149,7 @@ export const OfflineProtectionBar: React.FC<OfflineProtectionBarProps> = ({ onNo
     window.addEventListener('wms_putaway_outbox_updated', handleOutboxUpdated);
     window.addEventListener('wms_penerimaan_produksi_updated', handleOutboxUpdated);
     window.addEventListener('wms_store_sj_offline_queue_updated', handleOutboxUpdated);
+    window.addEventListener(STORE_LABEL_OFFLINE_EVENT, handleOutboxUpdated);
     window.addEventListener('storage', handleOutboxUpdated);
 
     // Fallback polling 20 detik saat tab terlihat (seluruh perubahan lokal sudah dipicu via event instan)
@@ -156,12 +167,13 @@ export const OfflineProtectionBar: React.FC<OfflineProtectionBarProps> = ({ onNo
       window.removeEventListener('wms_putaway_outbox_updated', handleOutboxUpdated);
       window.removeEventListener('wms_penerimaan_produksi_updated', handleOutboxUpdated);
       window.removeEventListener('wms_store_sj_offline_queue_updated', handleOutboxUpdated);
+      window.removeEventListener(STORE_LABEL_OFFLINE_EVENT, handleOutboxUpdated);
       window.removeEventListener('storage', handleOutboxUpdated);
       clearInterval(interval);
     };
   }, []);
 
-  const totalPending = pendingSJCount + pendingPeminjamanCount + pendingProduksiCount + pendingScannerCount + pendingRecountCount + pendingPickingCount + pendingStoreSjCount;
+  const totalPending = pendingSJCount + pendingPeminjamanCount + pendingProduksiCount + pendingScannerCount + pendingRecountCount + pendingPickingCount + pendingStoreSjCount + pendingStoreLabelCount;
 
   // If online and no pending items, remain completely invisible (zero-clutter UI)
   if (isOnline && totalPending === 0) {

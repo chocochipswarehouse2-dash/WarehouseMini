@@ -41,7 +41,14 @@ import {
   deleteDataAlamatItem,
   AddressData,
 } from '../../services/gasDataAlamat';
-import type { StoreLabelPaketRecord } from '../../services/storeServicesHubService';
+import {
+  clearStoreLabelDraft,
+  getStoreLabelDraftSync,
+  loadStoreLabelDraftAsync,
+  saveStoreLabelDraft,
+  type StoreLabelDraftItem,
+  type StoreLabelPaketRecord,
+} from '../../services/storeServicesHubService';
 import {
   claimPrintSession,
   subscribePrintSessionClaim,
@@ -98,6 +105,7 @@ export interface LabelPaketTabProps {
   onSaveQueueOnly?: (items: LabelItem[]) => Promise<boolean>;
   onSaveAndPrintQueue?: (items: LabelItem[]) => Promise<boolean>;
   isSubmittingQueue?: boolean;
+  enableLocalDraft?: boolean;
   onShowToast?: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -122,6 +130,7 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
   onSaveQueueOnly,
   onSaveAndPrintQueue,
   isSubmittingQueue = false,
+  enableLocalDraft = false,
   onShowToast,
 }) => {
   const isStoreMode = mode === 'store';
@@ -308,6 +317,180 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
     setConfirmDeleteAddrId(null);
     void loadAddressBook(false);
   }, [ownerUsername]);
+
+  // Durable local draft restore & auto-save per ownerUsername (aman saat reload & pindah tab HP)
+  const draftHydratedForRef = useRef<string>('');
+  const skipNextDraftSaveRef = useRef<boolean>(false);
+  const editingHistoryRecordRef = useRef(editingHistoryRecord);
+  editingHistoryRecordRef.current = editingHistoryRecord;
+
+  useEffect(() => {
+    if (!enableLocalDraft || !ownerUsername) return;
+    const ownerKey = ownerUsername.trim().toLowerCase();
+    if (!ownerKey) return;
+    draftHydratedForRef.current = '';
+    let cancelled = false;
+
+    const applyDraftEnvelope = (draft: {
+      labels: StoreLabelDraftItem[];
+      form: {
+        idPaket: string;
+        picStore: string;
+        penerimaNama: string;
+        penerimaTelp: string;
+        penerimaAlamat: string;
+        deskripsi: string;
+        selectedJasaKirim: string;
+        isCustomJasaKirim: boolean;
+        customJasaKirim: string;
+        qty: number | '';
+      };
+    }) => {
+      skipNextDraftSaveRef.current = true;
+      setLabels(
+        draft.labels.map((item) => ({
+          ...item,
+          qr_data_url: undefined,
+        }))
+      );
+      if (!editingHistoryRecordRef.current) {
+        setIdPaket(draft.form.idPaket || '');
+        setPicStore(draft.form.picStore || '');
+        setPenerimaNama(draft.form.penerimaNama || '');
+        setPenerimaTelp(draft.form.penerimaTelp || '');
+        setPenerimaAlamat(draft.form.penerimaAlamat || '');
+        setDeskripsi(draft.form.deskripsi || '');
+        if (draft.form.selectedJasaKirim) setSelectedJasaKirim(draft.form.selectedJasaKirim);
+        setIsCustomJasaKirim(Boolean(draft.form.isCustomJasaKirim));
+        setCustomJasaKirim(draft.form.customJasaKirim || '');
+        setQty(draft.form.qty === '' ? '' : Math.max(1, Number(draft.form.qty) || 1));
+      }
+    };
+
+    const syncDraft = getStoreLabelDraftSync(ownerKey);
+    if (syncDraft) {
+      applyDraftEnvelope(syncDraft);
+    } else {
+      skipNextDraftSaveRef.current = true;
+      setLabels([]);
+      if (!editingHistoryRecordRef.current) {
+        setIdPaket(isStoreMode ? '' : generatePackageId());
+        setPicStore('');
+        setPenerimaNama('');
+        setPenerimaTelp('');
+        setPenerimaAlamat('');
+        setDeskripsi('');
+        setQty(1);
+      }
+    }
+    draftHydratedForRef.current = ownerKey;
+
+    void loadStoreLabelDraftAsync(ownerKey).then((idbDraft) => {
+      if (cancelled || !idbDraft) return;
+      const syncTs = syncDraft?.savedAt ? new Date(syncDraft.savedAt).getTime() : 0;
+      const idbTs = idbDraft.savedAt ? new Date(idbDraft.savedAt).getTime() : 0;
+      if (!syncDraft || idbTs > syncTs) {
+        applyDraftEnvelope(idbDraft);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enableLocalDraft, ownerUsername, isStoreMode]);
+
+  useEffect(() => {
+    if (!enableLocalDraft || !ownerUsername || editingHistoryRecord) return;
+    const ownerKey = ownerUsername.trim().toLowerCase();
+    if (!ownerKey || draftHydratedForRef.current !== ownerKey) return;
+    if (skipNextDraftSaveRef.current) {
+      skipNextDraftSaveRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const hasAnyData =
+        labels.length > 0 ||
+        Boolean(
+          idPaket.trim() ||
+            picStore.trim() ||
+            penerimaNama.trim() ||
+            penerimaTelp.trim() ||
+            penerimaAlamat.trim() ||
+            deskripsi.trim()
+        );
+      if (!hasAnyData) {
+        void clearStoreLabelDraft(ownerKey);
+        return;
+      }
+      const slimLabels: StoreLabelDraftItem[] = labels.map((l) => ({
+        id: l.id,
+        pengirim_nama: l.pengirim_nama,
+        pengirim_telp: l.pengirim_telp,
+        penerima_nama: l.penerima_nama,
+        penerima_telp: l.penerima_telp,
+        penerima_alamat: l.penerima_alamat,
+        deskripsi: l.deskripsi,
+        ekspedisi: l.ekspedisi,
+        resi: l.resi,
+        invoice_no: l.invoice_no,
+        qr_content: l.qr_content,
+        pic_store: l.pic_store,
+        source_mode: l.source_mode,
+      }));
+      void saveStoreLabelDraft({
+        ownerUsername: ownerKey,
+        labels: slimLabels,
+        form: {
+          idPaket,
+          picStore,
+          penerimaNama,
+          penerimaTelp,
+          penerimaAlamat,
+          deskripsi,
+          selectedJasaKirim,
+          isCustomJasaKirim,
+          customJasaKirim,
+          qty,
+        },
+        savedAt: new Date().toISOString(),
+      });
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    enableLocalDraft,
+    ownerUsername,
+    editingHistoryRecord,
+    labels,
+    idPaket,
+    picStore,
+    penerimaNama,
+    penerimaTelp,
+    penerimaAlamat,
+    deskripsi,
+    selectedJasaKirim,
+    isCustomJasaKirim,
+    customJasaKirim,
+    qty,
+  ]);
+
+  // Guard beforeunload saat ada antrean atau input penerima yang belum disimpan
+  useEffect(() => {
+    if (!enableLocalDraft) return;
+    const hasPending =
+      !editingHistoryRecord &&
+      (labels.length > 0 || Boolean(penerimaNama.trim() || penerimaAlamat.trim()));
+    if (!hasPending) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue =
+        'Masih ada label/data yang belum disimpan ke histori. Yakin ingin menutup halaman?';
+      return e.returnValue;
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [enableLocalDraft, editingHistoryRecord, labels.length, penerimaNama, penerimaAlamat]);
 
   useEffect(() => {
     void loadJasaKirim();
@@ -1848,6 +2031,12 @@ export const LabelPaketTab: React.FC<LabelPaketTabProps> = ({
                     : `Cetak ${labels.length} Label A6`}
                 </span>
               </button>
+
+              {enableLocalDraft && labels.length > 0 && (
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400 text-center">
+                  Draft antrean tersimpan otomatis di perangkat · aman saat reload atau pindah tab.
+                </p>
+              )}
             </div>
 
             {/* Quick Bulk Apply PIC Store Bar (bila ada hasil CSV tanpa PIC) */}

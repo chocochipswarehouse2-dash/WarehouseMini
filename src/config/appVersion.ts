@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.26.0",
-  "versionCode": 42600,
+  "version": "v4.26.1",
+  "versionCode": 42601,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42600-2052",
-  "releaseTitle": "WMS v4.26.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42601-2059",
+  "releaseTitle": "WMS v4.26.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Perbaikan rollover tahun baru 2027 pada mesin Analisa & Balancing (rolling lintas tahun 3 tahun, hapus angka umur rak 285, grafik distribusi 5 periode Harian/Mingguan/2-Mingguan/Bulanan/Tahunan, 4 kartu KPI Dispatched jadi filter aktif, dan riwayat modal Basis SKU fokus outlet terkait)"
+    "Tambah proteksi penuh offline outbox, auto-save draft per akun login, dan beforeunload guard pada Label Paket Store"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.26.0",
+    "versionCode": 42600,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42600-2052",
+    "releaseTitle": "WMS v4.26.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Perbaikan rollover tahun baru 2027 pada mesin Analisa & Balancing (rolling lintas tahun 3 tahun, hapus angka umur rak 285, grafik distribusi 5 periode Harian/Mingguan/2-Mingguan/Bulanan/Tahunan, 4 kartu KPI Dispatched jadi filter aktif, dan riwayat modal Basis SKU fokus outlet terkait)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.25.1",
     "versionCode": 42501,
@@ -107,17 +118,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.23.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Perbaikan kalkulasi periode berjalan HR (batasi evaluasi s/d hari ini, proteksi Sedang Bekerja tanpa false-bolos, mode Akrual Berjalan vs Proyeksi Akhir Periode pada gaji, serta perbaikan edge case KPI & guard Publish/BBK)."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.22.0",
-    "versionCode": 42200,
-    "buildDate": "29 Desember 2026",
-    "buildHash": "wms-261229-v42200-0917",
-    "releaseTitle": "WMS v4.22.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Picking Surat Jalan: tambah pilihan Prioritas Warehouse 1 (WH 1 -> WH 2) & Warehouse 2 (WH 2 -> WH 1) sebelum generate lokasi picking (App, WA Grup, Cetak A4) dengan fallback otomatis saat stok kurang/kosong"
     ],
     "minSupportedVersion": "v2.0.0"
   }

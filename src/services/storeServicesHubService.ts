@@ -2964,3 +2964,727 @@ export async function deleteStoreLabelAddress(
     return { success: false, message: err?.message || 'Gagal menghapus alamat Auto-Fill.' };
   }
 }
+
+// =============================================================================
+// 5B. LABEL PAKET STORE — DURABLE DRAFT & OFFLINE SYNC OUTBOX (INDEXEDDB)
+// =============================================================================
+
+export const STORE_LABEL_OFFLINE_EVENT = 'wms_store_label_offline_queue_updated';
+const STORE_LABEL_DRAFT_LS_PREFIX = 'wms_store_label_draft_v1_';
+const STORE_LABEL_DRAFTS_IDB_KEY = 'wms_idb_store_label_drafts_v1';
+const STORE_LABEL_HISTORY_OUTBOX_IDB_KEY = 'wms_idb_store_label_history_outbox_v1';
+const STORE_LABEL_ADDR_OUTBOX_IDB_KEY = 'wms_idb_store_label_addr_outbox_v1';
+const STORE_LABEL_OUTBOX_IDS_LS_KEY = 'wms_store_label_outbox_ids_v1';
+
+export interface StoreLabelDraftItem {
+  id: string;
+  pengirim_nama: string;
+  pengirim_telp: string;
+  penerima_nama: string;
+  penerima_telp: string;
+  penerima_alamat: string;
+  deskripsi: string;
+  ekspedisi: string;
+  resi: string;
+  invoice_no: string;
+  qr_content: string;
+  pic_store?: string;
+  source_mode?: 'manual' | 'csv_import';
+}
+
+export interface StoreLabelDraftEnvelope {
+  ownerUsername: string;
+  labels: StoreLabelDraftItem[];
+  form: {
+    idPaket: string;
+    picStore: string;
+    penerimaNama: string;
+    penerimaTelp: string;
+    penerimaAlamat: string;
+    deskripsi: string;
+    selectedJasaKirim: string;
+    isCustomJasaKirim: boolean;
+    customJasaKirim: string;
+    qty: number | '';
+  };
+  savedAt: string;
+}
+
+let inflightStoreLabelOutboxSync: Promise<{
+  synced: number;
+  failed: number;
+  remaining: number;
+}> | null = null;
+
+function dispatchStoreLabelOfflineEvent(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(STORE_LABEL_OFFLINE_EVENT));
+  } catch {}
+}
+
+function writeStoreLabelOutboxIdsMirror(historyIds: string[], addressIds: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const tokens = Array.from(
+      new Set([
+        ...historyIds.filter(Boolean).map((id) => `h:${id}`),
+        ...addressIds.filter(Boolean).map((id) => `a:${id}`),
+      ])
+    );
+    if (tokens.length === 0) {
+      window.localStorage.removeItem(STORE_LABEL_OUTBOX_IDS_LS_KEY);
+    } else {
+      window.localStorage.setItem(STORE_LABEL_OUTBOX_IDS_LS_KEY, JSON.stringify(tokens));
+    }
+  } catch {}
+}
+
+export function getPendingStoreLabelOfflineCount(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(STORE_LABEL_OUTBOX_IDS_LS_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((t): t is string => typeof t === 'string' && t.length > 0).length
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function getStoreLabelDraftSync(ownerUsername: string): StoreLabelDraftEnvelope | null {
+  const ownerKey = normalizeOwnerUsername(ownerUsername);
+  if (typeof window === 'undefined' || !ownerKey) return null;
+  try {
+    const raw = window.localStorage.getItem(`${STORE_LABEL_DRAFT_LS_PREFIX}${ownerKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoreLabelDraftEnvelope;
+    if (
+      parsed &&
+      normalizeOwnerUsername(parsed.ownerUsername) === ownerKey &&
+      Array.isArray(parsed.labels) &&
+      parsed.form &&
+      parsed.savedAt
+    ) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+export async function loadStoreLabelDraftAsync(
+  ownerUsername: string
+): Promise<StoreLabelDraftEnvelope | null> {
+  const ownerKey = normalizeOwnerUsername(ownerUsername);
+  if (!ownerKey) return null;
+
+  const lsDraft = getStoreLabelDraftSync(ownerKey);
+  let idbDraft: StoreLabelDraftEnvelope | null = null;
+  try {
+    const allDrafts = await getLocalDbMeta<Record<string, StoreLabelDraftEnvelope>>(
+      STORE_LABEL_DRAFTS_IDB_KEY
+    );
+    const candidate = allDrafts?.[ownerKey];
+    if (
+      candidate &&
+      normalizeOwnerUsername(candidate.ownerUsername) === ownerKey &&
+      Array.isArray(candidate.labels) &&
+      candidate.form &&
+      candidate.savedAt
+    ) {
+      idbDraft = candidate;
+    }
+  } catch {}
+
+  if (!lsDraft && !idbDraft) return null;
+  if (lsDraft && !idbDraft) return lsDraft;
+  if (!lsDraft && idbDraft) return idbDraft;
+  const lsTs = new Date(lsDraft!.savedAt).getTime() || 0;
+  const idbTs = new Date(idbDraft!.savedAt).getTime() || 0;
+  return idbTs > lsTs ? idbDraft : lsDraft;
+}
+
+export async function saveStoreLabelDraft(draft: StoreLabelDraftEnvelope): Promise<void> {
+  const ownerKey = normalizeOwnerUsername(draft.ownerUsername);
+  if (!ownerKey) return;
+
+  const normalized: StoreLabelDraftEnvelope = {
+    ...draft,
+    ownerUsername: ownerKey,
+    savedAt: draft.savedAt || new Date().toISOString(),
+  };
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(
+        `${STORE_LABEL_DRAFT_LS_PREFIX}${ownerKey}`,
+        JSON.stringify(normalized)
+      );
+    } catch {
+      // Fallback ke IndexedDB bila localStorage penuh
+    }
+  }
+
+  try {
+    const existing =
+      (await getLocalDbMeta<Record<string, StoreLabelDraftEnvelope>>(STORE_LABEL_DRAFTS_IDB_KEY)) ||
+      {};
+    await setLocalDbMeta(STORE_LABEL_DRAFTS_IDB_KEY, {
+      ...existing,
+      [ownerKey]: normalized,
+    });
+  } catch {}
+}
+
+export async function clearStoreLabelDraft(ownerUsername: string): Promise<void> {
+  const ownerKey = normalizeOwnerUsername(ownerUsername);
+  if (!ownerKey) return;
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(`${STORE_LABEL_DRAFT_LS_PREFIX}${ownerKey}`);
+    } catch {}
+  }
+
+  try {
+    const existing =
+      (await getLocalDbMeta<Record<string, StoreLabelDraftEnvelope>>(STORE_LABEL_DRAFTS_IDB_KEY)) ||
+      {};
+    if (existing && ownerKey in existing) {
+      const nextMap = { ...existing };
+      delete nextMap[ownerKey];
+      await setLocalDbMeta(STORE_LABEL_DRAFTS_IDB_KEY, nextMap);
+    }
+  } catch {}
+}
+
+export async function getPendingStoreLabelHistoryOutboxMapAsync(): Promise<
+  Map<string, StoreLabelPaketRecord>
+> {
+  const map = new Map<string, StoreLabelPaketRecord>();
+  try {
+    const rows = await getLocalDbMeta<StoreLabelPaketRecord[]>(STORE_LABEL_HISTORY_OUTBOX_IDB_KEY);
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        if (r && r.id) map.set(r.id, normalizeLabelPaketRecord(r));
+      }
+    }
+  } catch {}
+  return map;
+}
+
+export async function getPendingStoreLabelAddressOutboxMapAsync(): Promise<
+  Map<string, StoreLabelAddressRecord>
+> {
+  const map = new Map<string, StoreLabelAddressRecord>();
+  try {
+    const rows = await getLocalDbMeta<StoreLabelAddressRecord[]>(STORE_LABEL_ADDR_OUTBOX_IDB_KEY);
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        if (r && r.id) map.set(r.id, normalizeLabelAddressRecord(r));
+      }
+    }
+  } catch {}
+  return map;
+}
+
+async function refreshStoreLabelOutboxMirrorAsync(): Promise<{
+  historyIds: string[];
+  addressIds: string[];
+}> {
+  const [hMap, aMap] = await Promise.all([
+    getPendingStoreLabelHistoryOutboxMapAsync(),
+    getPendingStoreLabelAddressOutboxMapAsync(),
+  ]);
+  const historyIds = Array.from(hMap.keys());
+  const addressIds = Array.from(aMap.keys());
+  writeStoreLabelOutboxIdsMirror(historyIds, addressIds);
+  return { historyIds, addressIds };
+}
+
+async function enqueueStoreLabelHistoryOutboxAsync(
+  records: StoreLabelPaketRecord[],
+  scopeKeyHint?: string
+): Promise<StoreLabelPaketRecord[]> {
+  const nowIso = new Date().toISOString();
+  const payloads = records.map((r) =>
+    normalizeLabelPaketRecord({
+      ...r,
+      created_at: r.created_at || nowIso,
+      updated_at: nowIso,
+    })
+  );
+
+  // 1. Tulis ke IndexedDB outbox
+  const [hMap, aMap] = await Promise.all([
+    getPendingStoreLabelHistoryOutboxMapAsync(),
+    getPendingStoreLabelAddressOutboxMapAsync(),
+  ]);
+  for (const p of payloads) {
+    hMap.set(p.id, p);
+  }
+  const nextOutbox = sortByCreatedDesc(Array.from(hMap.values()));
+  await setLocalDbMeta(STORE_LABEL_HISTORY_OUTBOX_IDB_KEY, nextOutbox);
+  writeStoreLabelOutboxIdsMirror(
+    nextOutbox.map((r) => r.id),
+    Array.from(aMap.keys())
+  );
+
+  // 2. Optimistically merge ke cache memori & IndexedDB per scope agar aman saat refresh offline
+  const incomingIds = new Set(payloads.map((p) => p.id));
+  const touchedOwners = new Set(payloads.map((p) => p.created_by_username).filter(Boolean));
+  for (const ownerKey of touchedOwners) {
+    const scopeKey = `user:${ownerKey}`;
+    const idbKey = getLabelHistoryIdbKey(scopeKey);
+    const cachedMem = labelHistoryCacheMap.get(scopeKey);
+    let baseList = cachedMem?.items || [];
+    let storageMode: 'supabase_b' | 'system_docs' = cachedMem?.storageMode || 'system_docs';
+    let watermark = cachedMem?.watermark || '';
+    if (baseList.length === 0) {
+      try {
+        const raw = await getLocalDbMeta<any>(idbKey);
+        if (raw && Array.isArray(raw.items)) {
+          baseList = raw.items.map(normalizeLabelPaketRecord);
+          storageMode = raw.storageMode === 'supabase_b' ? 'supabase_b' : 'system_docs';
+          watermark = String(raw.watermark || '');
+        }
+      } catch {}
+    }
+    const ownerIncoming = payloads.filter((p) => p.created_by_username === ownerKey);
+    const nextList = sortByCreatedDesc([
+      ...ownerIncoming,
+      ...baseList.filter((r) => !incomingIds.has(r.id) && r.created_by_username === ownerKey),
+    ]);
+    labelHistoryCacheMap.set(scopeKey, {
+      items: nextList,
+      storageMode,
+      watermark,
+      count: nextList.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(idbKey, {
+      items: nextList,
+      watermark,
+      count: nextList.length,
+      storageMode,
+    }).catch(() => {});
+  }
+
+  if (labelHistoryCacheMap.has('all') || scopeKeyHint === 'all') {
+    const idbKeyAll = getLabelHistoryIdbKey('all');
+    const cachedAll = labelHistoryCacheMap.get('all');
+    let baseAll = cachedAll?.items || [];
+    let storageModeAll: 'supabase_b' | 'system_docs' = cachedAll?.storageMode || 'system_docs';
+    let watermarkAll = cachedAll?.watermark || '';
+    if (baseAll.length === 0) {
+      try {
+        const raw = await getLocalDbMeta<any>(idbKeyAll);
+        if (raw && Array.isArray(raw.items)) {
+          baseAll = raw.items.map(normalizeLabelPaketRecord);
+          storageModeAll = raw.storageMode === 'supabase_b' ? 'supabase_b' : 'system_docs';
+          watermarkAll = String(raw.watermark || '');
+        }
+      } catch {}
+    }
+    const nextAll = sortByCreatedDesc([
+      ...payloads,
+      ...baseAll.filter((r) => !incomingIds.has(r.id)),
+    ]);
+    labelHistoryCacheMap.set('all', {
+      items: nextAll,
+      storageMode: storageModeAll,
+      watermark: watermarkAll,
+      count: nextAll.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(idbKeyAll, {
+      items: nextAll,
+      watermark: watermarkAll,
+      count: nextAll.length,
+      storageMode: storageModeAll,
+    }).catch(() => {});
+  }
+
+  dispatchStoreLabelOfflineEvent();
+  return payloads;
+}
+
+export async function saveStoreLabelPaketBatchOfflineSafe(
+  records: StoreLabelPaketRecord[],
+  scopeKeyHint?: string
+): Promise<{ records: StoreLabelPaketRecord[]; mode: 'cloud' | 'offline_queued' }> {
+  if (!Array.isArray(records) || records.length === 0) {
+    return { records: [], mode: 'cloud' };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const queued = await enqueueStoreLabelHistoryOutboxAsync(records, scopeKeyHint);
+    return { records: queued, mode: 'offline_queued' };
+  }
+
+  try {
+    const saved = await saveStoreLabelPaketBatch(records, scopeKeyHint);
+    // Bersihkan ID yang baru saja sukses disimpan dari outbox bila sebelumnya antre offline
+    const hMap = await getPendingStoreLabelHistoryOutboxMapAsync();
+    let changed = false;
+    for (const r of saved) {
+      if (hMap.delete(r.id)) changed = true;
+    }
+    if (changed) {
+      const nextOutbox = sortByCreatedDesc(Array.from(hMap.values()));
+      await setLocalDbMeta(STORE_LABEL_HISTORY_OUTBOX_IDB_KEY, nextOutbox);
+      const aMap = await getPendingStoreLabelAddressOutboxMapAsync();
+      writeStoreLabelOutboxIdsMirror(
+        nextOutbox.map((r) => r.id),
+        Array.from(aMap.keys())
+      );
+      dispatchStoreLabelOfflineEvent();
+    }
+    return { records: saved, mode: 'cloud' };
+  } catch (err) {
+    if (isLikelyOfflineOrNetworkError(err)) {
+      const queued = await enqueueStoreLabelHistoryOutboxAsync(records, scopeKeyHint);
+      return { records: queued, mode: 'offline_queued' };
+    }
+    throw err;
+  }
+}
+
+export async function fetchStoreLabelPaketHistoryWithOfflineOverlay(params: {
+  ownerUsername: string;
+  includeAllStores?: boolean;
+  forceRefresh?: boolean;
+}): Promise<{
+  items: StoreLabelPaketRecord[];
+  storageMode: 'supabase_b' | 'system_docs';
+  pendingOutboxIds: Set<string>;
+}> {
+  const ownerKey = normalizeOwnerUsername(params.ownerUsername);
+  const includeAllStores = Boolean(params.includeAllStores);
+
+  const [{ items: serverItems, storageMode }, hMap] = await Promise.all([
+    fetchStoreLabelPaketHistory(params),
+    getPendingStoreLabelHistoryOutboxMapAsync(),
+  ]);
+
+  const scopedPendingIds = new Set<string>();
+  const mergedMap = new Map<string, StoreLabelPaketRecord>();
+  for (const r of serverItems) {
+    mergedMap.set(r.id, r);
+  }
+  for (const [id, queued] of hMap.entries()) {
+    if (!includeAllStores && queued.created_by_username !== ownerKey) continue;
+    scopedPendingIds.add(id);
+    const existing = mergedMap.get(id);
+    const serverTs = existing?.updated_at ? new Date(existing.updated_at).getTime() : 0;
+    const queuedTs = queued?.updated_at ? new Date(queued.updated_at).getTime() : 0;
+    if (!existing || queuedTs >= serverTs) {
+      mergedMap.set(id, queued);
+    }
+  }
+
+  return {
+    items: sortByCreatedDesc(Array.from(mergedMap.values())),
+    storageMode,
+    pendingOutboxIds: scopedPendingIds,
+  };
+}
+
+export async function fetchStoreLabelAddressesWithOfflineOverlay(
+  ownerUsername: string,
+  forceRefresh = false
+): Promise<StoreLabelAddressRecord[]> {
+  const ownerKey = normalizeOwnerUsername(ownerUsername);
+  if (!ownerKey) return [];
+
+  const [serverItems, aMap] = await Promise.all([
+    fetchStoreLabelAddresses(ownerKey, forceRefresh),
+    getPendingStoreLabelAddressOutboxMapAsync(),
+  ]);
+
+  const mergedByKey = new Map<string, StoreLabelAddressRecord>();
+  for (const row of serverItems) {
+    const key = `${row.nama_penerima.toLowerCase()}||${row.alamat.toLowerCase()}`;
+    mergedByKey.set(key, row);
+  }
+  for (const queued of aMap.values()) {
+    if (queued.owner_username !== ownerKey) continue;
+    const key = `${queued.nama_penerima.toLowerCase()}||${queued.alamat.toLowerCase()}`;
+    const existing = mergedByKey.get(key);
+    const serverTs = existing?.updated_at ? new Date(existing.updated_at).getTime() : 0;
+    const queuedTs = queued?.updated_at ? new Date(queued.updated_at).getTime() : 0;
+    if (!existing || queuedTs >= serverTs) {
+      mergedByKey.set(key, queued);
+    }
+  }
+  return sortByCreatedDesc(Array.from(mergedByKey.values()));
+}
+
+async function enqueueStoreLabelAddressesOutboxAsync(params: {
+  ownerUsername: string;
+  storeName: string;
+  storeCode: string;
+  items: Array<{
+    nama_penerima: string;
+    no_telp: string;
+    alamat: string;
+    keterangan?: string;
+    jasa_kirim?: string;
+  }>;
+}): Promise<{ success: boolean; savedCount: number; offlineQueued: boolean; message: string }> {
+  const ownerKey = normalizeOwnerUsername(params.ownerUsername);
+  if (!ownerKey) {
+    return {
+      success: false,
+      savedCount: 0,
+      offlineQueued: false,
+      message: 'Sesi login tidak ditemukan.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const [hMap, aMap, existingOwner] = await Promise.all([
+    getPendingStoreLabelHistoryOutboxMapAsync(),
+    getPendingStoreLabelAddressOutboxMapAsync(),
+    fetchStoreLabelAddressesWithOfflineOverlay(ownerKey, false),
+  ]);
+
+  const existingByKey = new Map<string, StoreLabelAddressRecord>();
+  for (const row of existingOwner) {
+    existingByKey.set(`${row.nama_penerima.toLowerCase()}||${row.alamat.toLowerCase()}`, row);
+  }
+
+  const payloads: StoreLabelAddressRecord[] = [];
+  const seen = new Set<string>();
+  for (const item of params.items || []) {
+    const nama = String(item.nama_penerima || '').trim();
+    const alamat = String(item.alamat || '').trim();
+    if (!nama || !alamat) continue;
+    const dedupKey = `${nama.toLowerCase()}||${alamat.toLowerCase()}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    const prev = existingByKey.get(dedupKey);
+    const rec: StoreLabelAddressRecord = {
+      id: prev?.id || `saddr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      owner_username: ownerKey,
+      store_name: params.storeName || prev?.store_name || '',
+      store_code: (params.storeCode || prev?.store_code || '').toUpperCase(),
+      nama_penerima: nama,
+      no_telp: String(item.no_telp || '').trim(),
+      alamat,
+      keterangan: String(item.keterangan || '').trim(),
+      jasa_kirim: String(item.jasa_kirim || '').trim(),
+      created_at: prev?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+    payloads.push(rec);
+    aMap.set(rec.id, rec);
+  }
+
+  if (payloads.length === 0) {
+    return {
+      success: false,
+      savedCount: 0,
+      offlineQueued: false,
+      message: 'Nama dan alamat penerima wajib diisi.',
+    };
+  }
+
+  const nextOutbox = sortByCreatedDesc(Array.from(aMap.values()));
+  await setLocalDbMeta(STORE_LABEL_ADDR_OUTBOX_IDB_KEY, nextOutbox);
+  writeStoreLabelOutboxIdsMirror(
+    Array.from(hMap.keys()),
+    nextOutbox.map((a) => a.id)
+  );
+
+  // Merge optimis ke cache addr:<owner> agar langsung bisa dipilih offline & pasca refresh
+  const scopeKey = `addr:${ownerKey}`;
+  const idbKey = getLabelAddrIdbKey(ownerKey);
+  const incomingIds = new Set(payloads.map((p) => p.id));
+  const cachedAddr = labelAddressCacheMap.get(scopeKey);
+  const nextOwner = sortByCreatedDesc([
+    ...payloads,
+    ...existingOwner.filter((a) => !incomingIds.has(a.id)),
+  ]);
+  labelAddressCacheMap.set(scopeKey, {
+    items: nextOwner,
+    storageMode: cachedAddr?.storageMode || 'system_docs',
+    watermark: cachedAddr?.watermark || '',
+    count: nextOwner.length,
+    fetchedAt: Date.now(),
+  });
+  await setLocalDbMeta(idbKey, {
+    items: nextOwner,
+    watermark: cachedAddr?.watermark || '',
+    count: nextOwner.length,
+    storageMode: cachedAddr?.storageMode || 'system_docs',
+  }).catch(() => {});
+
+  dispatchStoreLabelOfflineEvent();
+  return {
+    success: true,
+    savedCount: payloads.length,
+    offlineQueued: true,
+    message: `${payloads.length} alamat tersimpan offline di perangkat & akan sinkron saat online.`,
+  };
+}
+
+export async function saveStoreLabelAddressesBatchOfflineSafe(params: {
+  ownerUsername: string;
+  storeName: string;
+  storeCode: string;
+  items: Array<{
+    nama_penerima: string;
+    no_telp: string;
+    alamat: string;
+    keterangan?: string;
+    jasa_kirim?: string;
+  }>;
+}): Promise<{ success: boolean; savedCount: number; offlineQueued: boolean; message: string }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return enqueueStoreLabelAddressesOutboxAsync(params);
+  }
+
+  try {
+    const res = await saveStoreLabelAddressesBatch(params);
+    if (!res.success && isLikelyOfflineOrNetworkError(res.message)) {
+      return enqueueStoreLabelAddressesOutboxAsync(params);
+    }
+    if (res.success) {
+      // Hapus entri yang sama dari address outbox bila sebelumnya antre offline
+      const ownerKey = normalizeOwnerUsername(params.ownerUsername);
+      const aMap = await getPendingStoreLabelAddressOutboxMapAsync();
+      const savedKeys = new Set(
+        (params.items || []).map(
+          (it) =>
+            `${String(it.nama_penerima || '').trim().toLowerCase()}||${String(it.alamat || '').trim().toLowerCase()}`
+        )
+      );
+      let changed = false;
+      for (const [id, queued] of aMap.entries()) {
+        if (queued.owner_username !== ownerKey) continue;
+        const k = `${queued.nama_penerima.toLowerCase()}||${queued.alamat.toLowerCase()}`;
+        if (savedKeys.has(k)) {
+          aMap.delete(id);
+          changed = true;
+        }
+      }
+      if (changed) {
+        await setLocalDbMeta(
+          STORE_LABEL_ADDR_OUTBOX_IDB_KEY,
+          sortByCreatedDesc(Array.from(aMap.values()))
+        );
+        await refreshStoreLabelOutboxMirrorAsync();
+        dispatchStoreLabelOfflineEvent();
+      }
+    }
+    return { ...res, offlineQueued: false };
+  } catch (err) {
+    if (isLikelyOfflineOrNetworkError(err)) {
+      return enqueueStoreLabelAddressesOutboxAsync(params);
+    }
+    return {
+      success: false,
+      savedCount: 0,
+      offlineQueued: false,
+      message: (err as any)?.message || 'Gagal menyimpan alamat Auto-Fill.',
+    };
+  }
+}
+
+export async function syncPendingStoreLabelOfflineOutbox(): Promise<{
+  synced: number;
+  failed: number;
+  remaining: number;
+}> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const { historyIds, addressIds } = await refreshStoreLabelOutboxMirrorAsync();
+    return { synced: 0, failed: 0, remaining: historyIds.length + addressIds.length };
+  }
+
+  if (inflightStoreLabelOutboxSync) {
+    return inflightStoreLabelOutboxSync;
+  }
+
+  const run = (async () => {
+    let synced = 0;
+    let failed = 0;
+
+    // 1. Sinkronkan seluruh histori label dalam 1 batch upsert
+    const hMap = await getPendingStoreLabelHistoryOutboxMapAsync();
+    if (hMap.size > 0) {
+      const pendingHist = sortByCreatedDesc(Array.from(hMap.values()));
+      try {
+        await saveStoreLabelPaketBatch(pendingHist);
+        synced += pendingHist.length;
+        for (const r of pendingHist) {
+          hMap.delete(r.id);
+        }
+      } catch (err) {
+        console.warn('[StoreServices] Sync offline histori label paket gagal:', err);
+        failed += pendingHist.length;
+      }
+      await setLocalDbMeta(
+        STORE_LABEL_HISTORY_OUTBOX_IDB_KEY,
+        sortByCreatedDesc(Array.from(hMap.values()))
+      );
+    }
+
+    // 2. Sinkronkan alamat Auto-Fill dikelompokkan per owner_username
+    const aMap = await getPendingStoreLabelAddressOutboxMapAsync();
+    if (aMap.size > 0) {
+      const byOwner = new Map<string, StoreLabelAddressRecord[]>();
+      for (const rec of aMap.values()) {
+        const list = byOwner.get(rec.owner_username) || [];
+        list.push(rec);
+        byOwner.set(rec.owner_username, list);
+      }
+      for (const [ownerKey, list] of byOwner.entries()) {
+        try {
+          const res = await saveStoreLabelAddressesBatch({
+            ownerUsername: ownerKey,
+            storeName: list[0]?.store_name || '',
+            storeCode: list[0]?.store_code || '',
+            items: list.map((a) => ({
+              nama_penerima: a.nama_penerima,
+              no_telp: a.no_telp,
+              alamat: a.alamat,
+              keterangan: a.keterangan,
+              jasa_kirim: a.jasa_kirim,
+            })),
+          });
+          if (res.success) {
+            synced += list.length;
+            for (const a of list) {
+              aMap.delete(a.id);
+            }
+          } else {
+            failed += list.length;
+          }
+        } catch (err) {
+          console.warn('[StoreServices] Sync offline alamat label gagal:', err);
+          failed += list.length;
+        }
+      }
+      await setLocalDbMeta(
+        STORE_LABEL_ADDR_OUTBOX_IDB_KEY,
+        sortByCreatedDesc(Array.from(aMap.values()))
+      );
+    }
+
+    writeStoreLabelOutboxIdsMirror(Array.from(hMap.keys()), Array.from(aMap.keys()));
+    dispatchStoreLabelOfflineEvent();
+    return { synced, failed, remaining: hMap.size + aMap.size };
+  })();
+
+  inflightStoreLabelOutboxSync = run;
+  try {
+    return await run;
+  } finally {
+    if (inflightStoreLabelOutboxSync === run) {
+      inflightStoreLabelOutboxSync = null;
+    }
+  }
+}

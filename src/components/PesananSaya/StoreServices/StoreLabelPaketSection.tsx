@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, History, Store } from 'lucide-react';
+import { CloudUpload, FileText, History, RefreshCw, Store, WifiOff } from 'lucide-react';
 import { UserSession } from '../../../types';
 import {
   LabelPaketTab,
@@ -20,13 +20,16 @@ import {
   getStoreContact,
 } from '../../../services/gasManualShipment';
 import {
+  STORE_LABEL_OFFLINE_EVENT,
   StoreLabelPaketRecord,
   deleteStoreLabelAddress,
   deleteStoreLabelPaketRecord,
-  fetchStoreLabelAddresses,
-  fetchStoreLabelPaketHistory,
-  saveStoreLabelAddressesBatch,
-  saveStoreLabelPaketBatch,
+  fetchStoreLabelAddressesWithOfflineOverlay,
+  fetchStoreLabelPaketHistoryWithOfflineOverlay,
+  getPendingStoreLabelOfflineCount,
+  saveStoreLabelAddressesBatchOfflineSafe,
+  saveStoreLabelPaketBatchOfflineSafe,
+  syncPendingStoreLabelOfflineOutbox,
 } from '../../../services/storeServicesHubService';
 import { supabaseFetch } from '../../../services/supabase';
 import { getStoreCode } from '../../../utils/transactionGenerator';
@@ -72,6 +75,17 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
   const [editingHistoryRecord, setEditingHistoryRecord] =
     useState<StoreLabelPaketRecord | null>(null);
   const [prefillDraft, setPrefillDraft] = useState<LabelPaketPrefillDraft | null>(null);
+
+  // Offline protection state
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [pendingOutboxIds, setPendingOutboxIds] = useState<Set<string>>(() => new Set());
+  const [pendingTotalOfflineCount, setPendingTotalOfflineCount] = useState<number>(() =>
+    getPendingStoreLabelOfflineCount()
+  );
+  const [isSyncingOffline, setIsSyncingOffline] = useState(false);
+  const didAutoSyncOnMountRef = useRef(false);
 
   // Single Print Area Owner (dipakai bersama oleh tab Buat Label & Cetak Ulang Histori)
   const [printLabels, setPrintLabels] = useState<LabelItem[]>([]);
@@ -168,21 +182,25 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
     };
   }, [isStoreUser, resolvedStoreName, session?.no_hp, session?.username, contactsVersion]);
 
-  // Load histori terisolasi per user login (anti-leakage saat ganti login)
+  // Load histori terisolasi per user login + overlay antrean offline (anti-leakage saat ganti login)
   const loadHistory = useCallback(
     async (forceRefresh = false) => {
       if (!ownerUsername && !(userIsAdmin && adminViewAllStores)) {
         setHistoryRecords([]);
+        setPendingOutboxIds(new Set());
         return;
       }
       setHistoryLoading(true);
       try {
-        const { items } = await fetchStoreLabelPaketHistory({
-          ownerUsername,
-          includeAllStores: userIsAdmin && adminViewAllStores,
-          forceRefresh,
-        });
+        const { items, pendingOutboxIds: pendingIds } =
+          await fetchStoreLabelPaketHistoryWithOfflineOverlay({
+            ownerUsername,
+            includeAllStores: userIsAdmin && adminViewAllStores,
+            forceRefresh,
+          });
         setHistoryRecords(items);
+        setPendingOutboxIds(pendingIds);
+        setPendingTotalOfflineCount(getPendingStoreLabelOfflineCount());
       } catch {
         onShowToast('Gagal memuat histori label paket.', 'error');
       } finally {
@@ -198,12 +216,89 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
     void loadHistory(false);
   }, [loadHistory]);
 
-  // Auto-Fill terisolasi ketat per user login (semua login: Store, Warehouse, Admin)
+  const handleSyncOfflineQueue = useCallback(
+    async (silent = false) => {
+      if (isSyncingOffline) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (!silent) {
+          onShowToast('Koneksi masih offline. Data tetap aman di perangkat.', 'warning');
+        }
+        return;
+      }
+      setIsSyncingOffline(true);
+      try {
+        const res = await syncPendingStoreLabelOfflineOutbox();
+        setPendingTotalOfflineCount(res.remaining);
+        await loadHistory(true);
+        if (!silent) {
+          if (res.synced > 0) {
+            onShowToast(
+              `Berhasil menyinkronkan ${res.synced} data label paket ke server.`,
+              'success'
+            );
+          } else if (res.remaining > 0) {
+            onShowToast(
+              `Masih ada ${res.remaining} data menunggu koneksi stabil.`,
+              'warning'
+            );
+          } else {
+            onShowToast('Semua data label paket sudah tersinkron.', 'info');
+          }
+        } else if (res.synced > 0) {
+          onShowToast(
+            `${res.synced} data label paket offline berhasil disinkronkan.`,
+            'success'
+          );
+        }
+      } finally {
+        setIsSyncingOffline(false);
+      }
+    },
+    [isSyncingOffline, loadHistory, onShowToast]
+  );
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      if (getPendingStoreLabelOfflineCount() > 0) {
+        void handleSyncOfflineQueue(true);
+      }
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setPendingTotalOfflineCount(getPendingStoreLabelOfflineCount());
+    };
+    const onQueueUpdated = () => {
+      setPendingTotalOfflineCount(getPendingStoreLabelOfflineCount());
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener(STORE_LABEL_OFFLINE_EVENT, onQueueUpdated);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener(STORE_LABEL_OFFLINE_EVENT, onQueueUpdated);
+    };
+  }, [handleSyncOfflineQueue]);
+
+  useEffect(() => {
+    if (didAutoSyncOnMountRef.current) return;
+    didAutoSyncOnMountRef.current = true;
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.onLine &&
+      getPendingStoreLabelOfflineCount() > 0
+    ) {
+      void handleSyncOfflineQueue(true);
+    }
+  }, [handleSyncOfflineQueue]);
+
+  // Auto-Fill terisolasi ketat per user login (semua login: Store, Warehouse, Admin) + overlay offline
   const addressBookAdapter = useMemo<AddressBookAdapter>(
     () => ({
       scopeLabel: ownerUsername ? `Khusus akun @${ownerUsername}` : 'Terisolasi per akun login',
       fetchList: async (forceRefresh = false) => {
-        const rows = await fetchStoreLabelAddresses(ownerUsername, forceRefresh);
+        const rows = await fetchStoreLabelAddressesWithOfflineOverlay(ownerUsername, forceRefresh);
         return rows.map((r) => ({
           id: r.id,
           nama_penerima: r.nama_penerima,
@@ -215,7 +310,7 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
         }));
       },
       saveItems: async (items) => {
-        const res = await saveStoreLabelAddressesBatch({
+        const res = await saveStoreLabelAddressesBatchOfflineSafe({
           ownerUsername,
           storeName: effectiveStoreName,
           storeCode: effectiveStoreCode,
@@ -372,7 +467,7 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
           };
         });
 
-        const saved = await saveStoreLabelPaketBatch(
+        const { records: saved, mode } = await saveStoreLabelPaketBatchOfflineSafe(
           recordsToSave,
           userIsAdmin && adminViewAllStores ? 'all' : `user:${ownerUsername}`
         );
@@ -382,16 +477,29 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
           return [...saved, ...prev.filter((r) => !ids.has(r.id))];
         });
 
+        if (mode === 'offline_queued') {
+          setPendingOutboxIds((prev) => {
+            const next = new Set(prev);
+            saved.forEach((s) => next.add(s.id));
+            return next;
+          });
+          setPendingTotalOfflineCount(getPendingStoreLabelOfflineCount());
+        }
+
         if (andPrint) {
           onShowToast(
-            `${saved.length} label tersimpan ke histori & membuka cetak A6.`,
-            'success'
+            mode === 'offline_queued'
+              ? `${saved.length} label tersimpan offline di perangkat & membuka cetak A6.`
+              : `${saved.length} label tersimpan ke histori & membuka cetak A6.`,
+            mode === 'offline_queued' ? 'warning' : 'success'
           );
           await triggerStoreA6Print(items);
         } else {
           onShowToast(
-            `${saved.length} label tersimpan ke Histori Label (belum dicetak).`,
-            'success'
+            mode === 'offline_queued'
+              ? `${saved.length} label tersimpan offline (siap sinkron saat kembali online).`
+              : `${saved.length} label tersimpan ke Histori Label (belum dicetak).`,
+            mode === 'offline_queued' ? 'warning' : 'success'
           );
         }
         return true;
@@ -434,16 +542,26 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
           qr_content: `Manual paket + ID: ${updated.invoice_no.trim()}`,
           updated_at: nowIso,
         };
-        const [saved] = await saveStoreLabelPaketBatch(
+        const { records: savedList, mode } = await saveStoreLabelPaketBatchOfflineSafe(
           [patched],
           userIsAdmin && adminViewAllStores ? 'all' : `user:${ownerUsername}`
         );
+        const saved = savedList[0];
         if (saved) {
           setHistoryRecords((prev) => prev.map((r) => (r.id === saved.id ? saved : r)));
+          if (mode === 'offline_queued') {
+            setPendingOutboxIds((prev) => new Set(prev).add(saved.id));
+            setPendingTotalOfflineCount(getPendingStoreLabelOfflineCount());
+          }
         }
         setEditingHistoryRecord(null);
         setActiveView('history');
-        onShowToast(`Perubahan histori ${patched.id_paket} tersimpan.`, 'success');
+        onShowToast(
+          mode === 'offline_queued'
+            ? `Perubahan ${patched.id_paket} tersimpan offline & akan disinkronkan saat online.`
+            : `Perubahan histori ${patched.id_paket} tersimpan.`,
+          mode === 'offline_queued' ? 'warning' : 'success'
+        );
         return true;
       } catch (err: any) {
         onShowToast(err?.message || 'Gagal memperbarui data histori.', 'error');
@@ -469,14 +587,22 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
           updated_at: nowIso,
         }));
 
-        // Update histori print_count dalam 1 batch upsert (tetap cetak walau offline bila gagal?)
+        // Update histori print_count dalam 1 batch upsert (tetap aman walau offline)
         try {
-          const saved = await saveStoreLabelPaketBatch(
+          const { records: saved, mode } = await saveStoreLabelPaketBatchOfflineSafe(
             updatedRecords,
             userIsAdmin && adminViewAllStores ? 'all' : `user:${ownerUsername}`
           );
           const map = new Map(saved.map((s) => [s.id, s]));
           setHistoryRecords((prev) => prev.map((r) => map.get(r.id) || r));
+          if (mode === 'offline_queued') {
+            setPendingOutboxIds((prev) => {
+              const next = new Set(prev);
+              saved.forEach((s) => next.add(s.id));
+              return next;
+            });
+            setPendingTotalOfflineCount(getPendingStoreLabelOfflineCount());
+          }
         } catch (err: any) {
           onShowToast(
             err?.message || 'Gagal memperbarui jumlah cetak, melanjutkan pratinjau cetak.',
@@ -523,7 +649,7 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
 
   const handleSaveRecipientToAutoFill = useCallback(
     async (record: StoreLabelPaketRecord) => {
-      const res = await saveStoreLabelAddressesBatch({
+      const res = await saveStoreLabelAddressesBatchOfflineSafe({
         ownerUsername,
         storeName: record.store_name || effectiveStoreName,
         storeCode: record.store_code || effectiveStoreCode,
@@ -537,7 +663,10 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
           },
         ],
       });
-      onShowToast(res.message, res.success ? 'success' : 'error');
+      onShowToast(
+        res.message,
+        !res.success ? 'error' : res.offlineQueued ? 'warning' : 'success'
+      );
     },
     [ownerUsername, effectiveStoreName, effectiveStoreCode, onShowToast]
   );
@@ -607,6 +736,41 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
 
   return (
     <div className="space-y-3">
+      {/* Banner Status Offline / Antre Sinkron */}
+      {(!isOnline || pendingTotalOfflineCount > 0) && (
+        <div
+          className={`print:hidden px-3 py-2 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+            !isOnline
+              ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+              : 'bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {!isOnline ? (
+              <WifiOff className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            ) : (
+              <CloudUpload className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400" />
+            )}
+            <span className="font-medium leading-snug">
+              {!isOnline
+                ? `Mode Offline — Simpan, Cetak A6, dan Auto-Fill tetap jalan di perangkat${pendingTotalOfflineCount > 0 ? ` (${pendingTotalOfflineCount} antre sync).` : '.'}`
+                : `${pendingTotalOfflineCount} data label paket offline siap disinkronkan ke server.`}
+            </span>
+          </div>
+          {isOnline && pendingTotalOfflineCount > 0 && (
+            <button
+              type="button"
+              disabled={isSyncingOffline}
+              onClick={() => void handleSyncOfflineQueue(false)}
+              className="h-7 px-2.5 rounded-lg bg-white dark:bg-slate-800 border border-sky-200 dark:border-sky-700 text-sky-700 dark:text-sky-300 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3 h-3 ${isSyncingOffline ? 'animate-spin' : ''}`} />
+              <span>{isSyncingOffline ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Sub-Tab Switcher: Buat Label | Histori Label */}
       <div className="print:hidden flex flex-wrap items-center justify-between gap-2">
         <MobileExpandingTabs<StoreLabelViewMode>
@@ -654,6 +818,7 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
           onSaveQueueOnly={(items) => handlePersistQueue(items, false)}
           onSaveAndPrintQueue={(items) => handlePersistQueue(items, true)}
           isSubmittingQueue={submittingQueue}
+          enableLocalDraft={true}
           onShowToast={onShowToast}
         />
       </div>
@@ -664,6 +829,7 @@ export const StoreLabelPaketSection: React.FC<StoreLabelPaketSectionProps> = ({
           records={historyRecords}
           loading={historyLoading}
           printingBusy={printingBusy}
+          pendingOutboxIds={pendingOutboxIds}
           session={session}
           isStoreUser={isStoreUser}
           userIsAdmin={userIsAdmin}
