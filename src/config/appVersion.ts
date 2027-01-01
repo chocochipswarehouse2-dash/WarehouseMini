@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.28.0",
-  "versionCode": 42800,
-  "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42800-2158",
-  "releaseTitle": "WMS v4.28.0 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v4.28.1",
+  "versionCode": 42801,
+  "buildDate": "2 Januari 2027",
+  "buildHash": "wms-270102-v42801-0622",
+  "releaseTitle": "WMS v4.28.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Sistem Log Aktivitas Terpadu lintas seluruh modul WMS (Drawer per halaman, Timeline Siklus Pesanan, Pusat Audit Global, Detail Snapshot Purge/Hapus/SO + Export CSV, default akses ketat Warehouse & Admin Warehouse, 0 egress idle di Supabase B + fallback)"
+    "Perbaikan akurasi Analisa & Balancing Stok: anti-hapus transfer lintas bulan, batas umur rak sesuai tanggal rilis SKU, basis rolling 90 hr awal tahun, SPLY YoY growth, perbaikan kesehatan SKU, sinkronisasi stok antar tab, dan pemulihan 3.696 transfer lintas bulan Supabase C"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.28.0",
+    "versionCode": 42800,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42800-2158",
+    "releaseTitle": "WMS v4.28.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Sistem Log Aktivitas Terpadu lintas seluruh modul WMS (Drawer per halaman, Timeline Siklus Pesanan, Pusat Audit Global, Detail Snapshot Purge/Hapus/SO + Export CSV, default akses ketat Warehouse & Admin Warehouse, 0 egress idle di Supabase B + fallback)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.27.4",
     "versionCode": 42704,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.26.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Perbaikan rollover tahun baru 2027 pada mesin Analisa & Balancing (rolling lintas tahun 3 tahun, hapus angka umur rak 285, grafik distribusi 5 periode Harian/Mingguan/2-Mingguan/Bulanan/Tahunan, 4 kartu KPI Dispatched jadi filter aktif, dan riwayat modal Basis SKU fokus outlet terkait)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.25.1",
-    "versionCode": 42501,
-    "buildDate": "1 Januari 2027",
-    "buildHash": "wms-270101-v42501-2047",
-    "releaseTitle": "WMS v4.25.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah badge Uji coba pada sub-tab Layanan Store selain Label Paket"
     ],
     "minSupportedVersion": "v2.0.0"
   }

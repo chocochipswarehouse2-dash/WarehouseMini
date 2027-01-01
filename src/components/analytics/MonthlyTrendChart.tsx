@@ -463,23 +463,27 @@ export const TopOutletsBarCard: React.FC<{
   showValue?: boolean;
   prevYear?: number;
   currentYear?: number;
-}> = ({ outletPerformance = [], showValue = false, prevYear, currentYear }) => {
+  useRolling90d?: boolean;
+}> = ({ outletPerformance = [], showValue = false, prevYear, currentYear, useRolling90d = false }) => {
   const [sortBy, setSortBy] = useState<'amt' | 'qty'>('qty');
-  const activeSort: 'amt' | 'qty' = showValue ? sortBy : 'qty';
+  const activeSort: 'amt' | 'qty' = showValue && !useRolling90d ? sortBy : 'qty';
   const curYr = currentYear || 2026;
   const prvYr = prevYear || curYr - 1;
 
+  const getQtyVal = (o: any) =>
+    useRolling90d ? Number(o.qty_90d ?? o.qty_2026) || 0 : Number(o.qty_2026) || 0;
+
   const topRows = useMemo(() => {
     return outletPerformance
-      .filter((o) => (Number(o.qty_2026) || 0) > 0 || (showValue && (Number(o.amt_2026) || 0) > 0))
+      .filter((o) => (useRolling90d ? Number(o.qty_90d ?? o.qty_2026) || 0 : Number(o.qty_2026) || 0) > 0 || (showValue && !useRolling90d && (Number(o.amt_2026) || 0) > 0))
       .slice()
-      .sort((a, b) => (activeSort === 'amt' ? (b.amt_2026 || 0) - (a.amt_2026 || 0) : (b.qty_2026 || 0) - (a.qty_2026 || 0)))
+      .sort((a, b) => (activeSort === 'amt' ? (b.amt_2026 || 0) - (a.amt_2026 || 0) : getQtyVal(b) - getQtyVal(a)))
       .slice(0, 8);
-  }, [outletPerformance, activeSort, showValue]);
+  }, [outletPerformance, activeSort, showValue, useRolling90d]);
 
   const maxVal = Math.max(
     1,
-    ...topRows.map((o) => (activeSort === 'amt' ? Number(o.amt_2026) || 0 : Number(o.qty_2026) || 0))
+    ...topRows.map((o) => (activeSort === 'amt' ? Number(o.amt_2026) || 0 : getQtyVal(o)))
   );
 
   if (topRows.length === 0) return null;
@@ -489,13 +493,13 @@ export const TopOutletsBarCard: React.FC<{
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-            Kontribusi Penjualan Outlet Teratas ({curYr})
+            Kontribusi Penjualan Outlet Teratas ({useRolling90d ? '90 Hr Terakhir' : curYr})
           </h3>
           <p className="text-[11px] text-slate-500">
-            Peringkat 8 outlet &amp; channel penjualan terbesar beserta pertumbuhan {activeSort === 'amt' ? 'omzet' : 'qty'} vs {prvYr}.
+            Peringkat 8 outlet &amp; channel penjualan terbesar ({useRolling90d ? 'rolling 90 hari' : 'YTD'}) beserta pertumbuhan YoY periode sama vs {prvYr}.
           </p>
         </div>
-        {showValue && (
+        {showValue && !useRolling90d && (
           <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold">
             <button
               type="button"
@@ -525,7 +529,7 @@ export const TopOutletsBarCard: React.FC<{
 
       <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3">
         {topRows.map((o, idx) => {
-          const val = activeSort === 'amt' ? Number(o.amt_2026) || 0 : Number(o.qty_2026) || 0;
+          const val = activeSort === 'amt' ? Number(o.amt_2026) || 0 : getQtyVal(o);
           const pct = Math.max(4, Math.round((val / maxVal) * 100));
           const growth = activeSort === 'amt' ? Number(o.growth_amt) || 0 : Number(o.growth_qty) || 0;
           return (

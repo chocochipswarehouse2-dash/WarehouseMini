@@ -722,13 +722,24 @@ export async function uploadDealposCsvsAndRecalculate(
     overrides.set(id, { meta: rowMeta, data: merged });
   }
 
+  let batchMinOrderDate = '';
+  let batchMaxOrderDate = '';
+  for (const tp of transferByPeriod.values()) {
+    if (tp.minOrderDate && (!batchMinOrderDate || tp.minOrderDate < batchMinOrderDate)) batchMinOrderDate = tp.minOrderDate;
+    if (tp.maxOrderDate && (!batchMaxOrderDate || tp.maxOrderDate > batchMaxOrderDate)) batchMaxOrderDate = tp.maxOrderDate;
+  }
+  const incomingOrderWindow =
+    batchMinOrderDate && batchMaxOrderDate
+      ? { min: batchMinOrderDate, max: batchMaxOrderDate }
+      : undefined;
+
   for (const [period, incomingPack] of transferByPeriod.entries()) {
     const id = `transfer_${period}`;
     const existingRow = existingById.get(id);
     const existingPack = existingRow
       ? await fetchOrReadCachedSourcePack<CompactTransferPack>(existingRow).catch(() => null)
       : null;
-    const { merged, replacedDates, addedDates } = mergeTransferPacks(existingPack, incomingPack);
+    const { merged, replacedDates, addedDates } = mergeTransferPacks(existingPack, incomingPack, incomingOrderWindow);
     totalReplacedDates += replacedDates;
     totalAddedDates += addedDates;
 
@@ -749,6 +760,8 @@ export async function uploadDealposCsvsAndRecalculate(
       summary_json: {
         minDate: merged.minDate || '',
         maxDate: merged.maxDate || '',
+        minOrderDate: merged.minOrderDate || '',
+        maxOrderDate: merged.maxOrderDate || '',
         replacedDates,
         addedDates,
       },

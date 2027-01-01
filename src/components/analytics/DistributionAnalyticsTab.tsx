@@ -119,8 +119,21 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
   }
 
   const s = data.summary;
-  const whSharePct = s.supply_ytd_qty > 0 ? Math.round((s.supply_wh_ytd_qty / s.supply_ytd_qty) * 100) : 0;
+  const isRolling90 = s.ranking_basis === 'rolling_90d';
+  const periodShortLabel = isRolling90 ? '90 Hr Terakhir' : 'YTD';
+  const supplyDisplayTotal = isRolling90 ? (s.supply_90d_qty ?? s.supply_ytd_qty) : s.supply_ytd_qty;
+  const supplyDisplayWh = isRolling90 ? (s.supply_wh_90d_qty ?? s.supply_wh_ytd_qty) : s.supply_wh_ytd_qty;
+  const supplyDisplayMp = isRolling90 ? (s.supply_mp_90d_qty ?? s.supply_mp_ytd_qty) : s.supply_mp_ytd_qty;
+  const returnDisplayTotal = isRolling90 ? (s.return_90d_qty ?? s.return_ytd_qty) : s.return_ytd_qty;
+  const netDisplayTotal = supplyDisplayTotal - returnDisplayTotal;
+  const whSharePct = supplyDisplayTotal > 0 ? Math.round((supplyDisplayWh / supplyDisplayTotal) * 100) : 0;
   const mpSharePct = Math.max(0, 100 - whSharePct);
+
+  const getRowSupply = (r: DistributionStoreRankingRow) => (isRolling90 ? r.supply_90d : r.supply_ytd);
+  const getRowSupplyWh = (r: DistributionStoreRankingRow) => (isRolling90 ? (r.supply_wh_90d ?? r.supply_wh_ytd) : r.supply_wh_ytd);
+  const getRowSupplyMp = (r: DistributionStoreRankingRow) => (isRolling90 ? (r.supply_mp_90d ?? r.supply_mp_ytd) : r.supply_mp_ytd);
+  const getRowSales = (r: DistributionStoreRankingRow) => (isRolling90 ? r.sales_90d : r.sales_ytd);
+  const getRowReturn = (r: DistributionStoreRankingRow) => (isRolling90 ? r.return_90d : r.return_ytd);
 
   const clusterOptions = useMemo(() => {
     const set = new Set<string>();
@@ -138,21 +151,27 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
       return true;
     });
     const mult = rankSort.dir === 'asc' ? 1 : -1;
-    return list.slice().sort((a: any, b: any) => {
-      const va = a[rankSort.key];
-      const vb = b[rankSort.key];
+    const resolveSortVal = (r: DistributionStoreRankingRow, key: string) => {
+      if (key === 'supply_ytd') return getRowSupply(r);
+      if (key === 'sales_ytd') return getRowSales(r);
+      if (key === 'return_ytd') return getRowReturn(r);
+      return (r as any)[key];
+    };
+    return list.slice().sort((a, b) => {
+      const va = resolveSortVal(a, rankSort.key);
+      const vb = resolveSortVal(b, rankSort.key);
       if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * mult;
       return String(va ?? '').localeCompare(String(vb ?? ''), 'id') * mult;
     });
-  }, [data.store_ranking, rankSearch, rankCluster, rankStatus, rankHideClosed, rankSort]);
+  }, [data.store_ranking, rankSearch, rankCluster, rankStatus, rankHideClosed, rankSort, isRolling90]);
 
   const rankingTotals = useMemo(() => {
     return filteredRanking.reduce(
       (acc, r) => {
-        acc.supply += r.supply_ytd;
-        acc.sales += r.sales_ytd;
+        acc.supply += getRowSupply(r);
+        acc.sales += getRowSales(r);
         acc.stock += r.current_stock;
-        acc.ret += r.return_ytd;
+        acc.ret += getRowReturn(r);
         acc.f7 += r.forecast_supply_7d;
         acc.f14 += r.forecast_supply_14d;
         acc.f30 += r.forecast_supply_30d;
@@ -161,15 +180,15 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
       },
       { supply: 0, sales: 0, stock: 0, ret: 0, f7: 0, f14: 0, f30: 0, deficit: 0 }
     );
-  }, [filteredRanking]);
+  }, [filteredRanking, isRolling90]);
 
   const topReturnStores = useMemo(() => {
     const q = retSearch.trim().toLowerCase();
     return data.store_ranking
-      .filter((r) => r.return_ytd > 0 && (!q || r.outlet.toLowerCase().includes(q) || r.cluster.toLowerCase().includes(q)))
+      .filter((r) => getRowReturn(r) > 0 && (!q || r.outlet.toLowerCase().includes(q) || r.cluster.toLowerCase().includes(q)))
       .slice()
-      .sort((a, b) => b.return_ytd - a.return_ytd);
-  }, [data.store_ranking, retSearch]);
+      .sort((a, b) => getRowReturn(b) - getRowReturn(a));
+  }, [data.store_ranking, retSearch, isRolling90]);
 
   const filteredReturnSkus = useMemo(() => {
     const q = retSkuSearch.trim();
@@ -201,11 +220,13 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>
               Cakupan Qty murni (Warehouse + Marketplace ↔ Store Fisik) · Acuan s/d{' '}
-              <b className="font-mono text-slate-800 dark:text-slate-100">{s.reference_date}</b> ({s.elapsed_weeks} minggu YTD)
-              {s.elapsed_weeks < 4 && (
-                <span className="ml-1.5 text-indigo-600 dark:text-indigo-400 font-semibold">
-                  · 30 hr terakhir: Supply {formatNum(s.supply_30d_qty)}, Retur {formatNum(s.return_30d_qty)}, Jual {formatNum(s.store_sales_30d_qty)} pcs
+              <b className="font-mono text-slate-800 dark:text-slate-100">{s.reference_date}</b>
+              {isRolling90 ? (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-bold text-[10px]">
+                  Mode Awal Tahun · Basis 90 Hr Terakhir (YTD {s.current_year}: Supply {formatNum(s.supply_ytd_qty)}, Retur {formatNum(s.return_ytd_qty)}, Jual {formatNum(s.store_sales_ytd_qty)} pcs)
                 </span>
+              ) : (
+                <span> ({s.elapsed_weeks} minggu YTD)</span>
               )}
             </span>
           </div>
@@ -229,38 +250,40 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
           <div className="p-3.5">
             <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between">
-              <span>Supply Gudang → Store (YTD)</span>
+              <span>Supply Gudang → Store ({periodShortLabel})</span>
               <span className={`font-mono font-bold ${s.supply_wow_pct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                 {s.supply_wow_pct >= 0 ? `+${s.supply_wow_pct}%` : `${s.supply_wow_pct}%`} WoW
               </span>
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-lg font-extrabold font-mono text-slate-900 dark:text-white">{formatNum(s.supply_ytd_qty)} pcs</span>
+              <span className="text-lg font-extrabold font-mono text-slate-900 dark:text-white">{formatNum(supplyDisplayTotal)} pcs</span>
               <span className="text-xs font-mono text-slate-500">· {formatNum(s.avg_weekly_supply_qty)}/mgg</span>
             </div>
             <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-              WH {formatNum(s.supply_wh_ytd_qty)} ({whSharePct}%) · MP {formatNum(s.supply_mp_ytd_qty)} ({mpSharePct}%)
+              WH {formatNum(supplyDisplayWh)} ({whSharePct}%) · MP {formatNum(supplyDisplayMp)} ({mpSharePct}%)
+              {isRolling90 ? ` · YTD ${s.current_year}: ${formatNum(s.supply_ytd_qty)}` : ''}
             </div>
           </div>
 
           <div className="p-3.5">
             <div className="text-[11px] font-semibold text-slate-500 flex items-center justify-between">
-              <span>Retur Store → Gudang (YTD)</span>
+              <span>Retur Store → Gudang ({periodShortLabel})</span>
               <span className="font-mono font-bold text-amber-600">{s.return_rate_pct}% dari supply</span>
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-lg font-extrabold font-mono text-slate-900 dark:text-white">{formatNum(s.return_ytd_qty)} pcs</span>
+              <span className="text-lg font-extrabold font-mono text-slate-900 dark:text-white">{formatNum(returnDisplayTotal)} pcs</span>
               <span className="text-xs font-mono text-slate-500">· {formatNum(s.avg_weekly_return_qty)}/mgg</span>
             </div>
             <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-              30 hr terakhir: {formatNum(s.return_30d_qty)} pcs · 7 hr: {formatNum(s.return_tw_qty)} pcs
+              30 hr: {formatNum(s.return_30d_qty)} pcs · 7 hr: {formatNum(s.return_tw_qty)} pcs
+              {isRolling90 ? ` · YTD: ${formatNum(s.return_ytd_qty)}` : ''}
             </div>
           </div>
 
           <div className="p-3.5">
-            <div className="text-[11px] font-semibold text-slate-500">Net Supply vs Penjualan Store</div>
+            <div className="text-[11px] font-semibold text-slate-500">Net Supply ({periodShortLabel}) vs Penjualan</div>
             <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-lg font-extrabold font-mono text-slate-900 dark:text-white">{formatNum(s.net_supply_ytd_qty)} pcs</span>
+              <span className="text-lg font-extrabold font-mono text-slate-900 dark:text-white">{formatNum(netDisplayTotal)} pcs</span>
               <span className="text-xs font-mono text-slate-500">net</span>
             </div>
             <div className="text-[11px] font-mono text-slate-500 mt-0.5">
@@ -344,7 +367,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
             <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  Sumber &amp; Jenis Pengiriman (YTD)
+                  Sumber &amp; Jenis Pengiriman ({periodShortLabel})
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Komposisi kirim dari Warehouse vs Marketplace serta jenis mutasi DealPOS (tidak termasuk paperbag/hanger).
@@ -354,8 +377,8 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                 {/* Split bar WH vs MP */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-bold">
-                    <span>WH 2 Buffer: <b className="font-mono text-indigo-600">{formatNum(s.supply_wh_ytd_qty)} pcs</b> ({whSharePct}%)</span>
-                    <span>WH 1 Online: <b className="font-mono text-sky-600">{formatNum(s.supply_mp_ytd_qty)} pcs</b> ({mpSharePct}%)</span>
+                    <span>WH 2 Buffer: <b className="font-mono text-indigo-600">{formatNum(supplyDisplayWh)} pcs</b> ({whSharePct}%)</span>
+                    <span>WH 1 Online: <b className="font-mono text-sky-600">{formatNum(supplyDisplayMp)} pcs</b> ({mpSharePct}%)</span>
                   </div>
                   <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
                     <div className="h-full bg-indigo-600" style={{ width: `${whSharePct}%` }} />
@@ -382,7 +405,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
             <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
                 <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  Distribusi &amp; Return Rate per Kategori (YTD)
+                  Distribusi &amp; Return Rate per Kategori ({periodShortLabel})
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   Menunjukkan kategori mana yang paling banyak disupply, mana yang paling sering diretur, serta serapannya di toko.
@@ -675,11 +698,11 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                     <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2 text-center font-mono text-[10.5px] tabular-nums">
                       <div>
                         <div className="text-[8.5px] font-sans font-bold text-slate-400">Supply</div>
-                        <div className="font-bold text-indigo-600 dark:text-indigo-400">{formatNum(r.supply_ytd)}</div>
+                        <div className="font-bold text-indigo-600 dark:text-indigo-400">{formatNum(getRowSupply(r))}</div>
                       </div>
                       <div>
                         <div className="text-[8.5px] font-sans font-bold text-slate-400">Jual</div>
-                        <div className="font-bold text-emerald-600 dark:text-emerald-400">{formatNum(r.sales_ytd)}</div>
+                        <div className="font-bold text-emerald-600 dark:text-emerald-400">{formatNum(getRowSales(r))}</div>
                       </div>
                       <div>
                         <div className="text-[8.5px] font-sans font-bold text-slate-400">Stok</div>
@@ -701,7 +724,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                         </b>
                       </span>
                       <span>
-                        Retur <b className="text-amber-600">{formatNum(r.return_ytd)}</b> ({r.return_rate_pct}%)
+                        Retur <b className="text-amber-600">{formatNum(getRowReturn(r))}</b> ({r.return_rate_pct}%)
                       </span>
                     </div>
                   </div>
@@ -728,14 +751,14 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                     </th>
                     <th className="p-2.5 text-right font-bold">
                       <button type="button" onClick={() => toggleRankSort('supply_ytd')} className="inline-flex items-center gap-1 ml-auto cursor-pointer">
-                        Supply YTD {renderSortIcon('supply_ytd')}
+                        Supply {isRolling90 ? '90 Hr' : 'YTD'} {renderSortIcon('supply_ytd')}
                       </button>
                     </th>
                     <th className="p-2.5 text-right font-bold">Avg/Mgg</th>
                     <th className="p-2.5 text-right font-bold">% Sup vs % Sls</th>
                     <th className="p-2.5 text-right font-bold">
                       <button type="button" onClick={() => toggleRankSort('sales_ytd')} className="inline-flex items-center gap-1 ml-auto cursor-pointer">
-                        Jual YTD {renderSortIcon('sales_ytd')}
+                        Jual {isRolling90 ? '90 Hr' : 'YTD'} {renderSortIcon('sales_ytd')}
                       </button>
                     </th>
                     <th className="p-2.5 text-right font-bold">
@@ -773,8 +796,8 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                         </div>
                       </td>
                       <td className="p-2.5 text-right font-mono">
-                        <div className="font-bold text-indigo-600 dark:text-indigo-400">{formatNum(r.supply_ytd)}</div>
-                        <div className="text-[10px] text-slate-400">WH {formatNum(r.supply_wh_ytd)} · MP {formatNum(r.supply_mp_ytd)}</div>
+                        <div className="font-bold text-indigo-600 dark:text-indigo-400">{formatNum(getRowSupply(r))}</div>
+                        <div className="text-[10px] text-slate-400">WH {formatNum(getRowSupplyWh(r))} · MP {formatNum(getRowSupplyMp(r))}</div>
                       </td>
                       <td className="p-2.5 text-right font-mono font-bold">{formatNum(r.avg_weekly_supply)}</td>
                       <td className="p-2.5 text-right font-mono">
@@ -788,7 +811,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                         </div>
                       </td>
                       <td className="p-2.5 text-right font-mono">
-                        <div className="font-bold text-emerald-600 dark:text-emerald-400">{formatNum(r.sales_ytd)}</div>
+                        <div className="font-bold text-emerald-600 dark:text-emerald-400">{formatNum(getRowSales(r))}</div>
                         <div className="text-[10px] text-slate-400">30 hr: {formatNum(r.sales_30d)}</div>
                       </td>
                       <td className="p-2.5 text-right font-mono">
@@ -806,7 +829,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                         <div className="text-[10px] text-slate-400">STR {r.sell_through_30d_pct}%</div>
                       </td>
                       <td className="p-2.5 text-right font-mono">
-                        <div className="font-bold text-amber-600">{formatNum(r.return_ytd)}</div>
+                        <div className="font-bold text-amber-600">{formatNum(getRowReturn(r))}</div>
                         <div className="text-[10px] text-slate-400">{r.return_rate_pct}%</div>
                       </td>
                       <td className="p-2.5 text-right font-mono">
@@ -861,19 +884,19 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                   </div>
                   <div className="grid grid-cols-3 gap-2 text-[11px] pt-2 border-t border-slate-100 dark:border-slate-800">
                     <div>
-                      <div className="text-slate-400">Supply YTD</div>
-                      <div className="font-mono font-bold text-indigo-600">{formatNum(r.supply_ytd)} pcs</div>
+                      <div className="text-slate-400">Supply {isRolling90 ? '90 Hr' : 'YTD'}</div>
+                      <div className="font-mono font-bold text-indigo-600">{formatNum(getRowSupply(r))} pcs</div>
                       <div className="text-[10px] font-mono text-slate-500">{formatNum(r.avg_weekly_supply)}/mgg ({r.supply_share_pct}%)</div>
                     </div>
                     <div>
-                      <div className="text-slate-400">Jual YTD</div>
-                      <div className="font-mono font-bold text-emerald-600">{formatNum(r.sales_ytd)} pcs</div>
+                      <div className="text-slate-400">Jual {isRolling90 ? '90 Hr' : 'YTD'}</div>
+                      <div className="font-mono font-bold text-emerald-600">{formatNum(getRowSales(r))} pcs</div>
                       <div className="text-[10px] font-mono text-slate-500">30 hr {formatNum(r.sales_30d)} ({r.sales_share_pct}%)</div>
                     </div>
                     <div>
                       <div className="text-slate-400">Stok &amp; Retur</div>
                       <div className="font-mono font-bold">{formatNum(r.current_stock)} pcs</div>
-                      <div className="text-[10px] font-mono text-amber-600">Retur {formatNum(r.return_ytd)} ({r.return_rate_pct}%)</div>
+                      <div className="text-[10px] font-mono text-amber-600">Retur {formatNum(getRowReturn(r))} ({r.return_rate_pct}%)</div>
                     </div>
                   </div>
                   <div className="px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-[11px]">
@@ -965,7 +988,8 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
             {/* MOBILE APP LIST (< md) */}
             <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
               {topReturnStores.map((r, idx) => {
-                const tot = Math.max(1, r.return_ytd);
+                const retQtyVal = getRowReturn(r);
+                const tot = Math.max(1, retQtyVal);
                 const slowPct = Math.round(((r.return_causes.winwin + r.return_causes.slow_only) / tot) * 100);
                 const onlinePct = Math.round(((r.return_causes.winwin + r.return_causes.online_only) / tot) * 100);
                 const rejPct = Math.round((r.return_causes.reject_defect / tot) * 100);
@@ -982,7 +1006,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                         </div>
                       </div>
                       <div className="text-right font-mono shrink-0">
-                        <div className="text-xs font-extrabold text-amber-600">{formatNum(r.return_ytd)} pcs</div>
+                        <div className="text-xs font-extrabold text-amber-600">{formatNum(retQtyVal)} pcs</div>
                         <div className="text-[10px] text-slate-400">Rate {r.return_rate_pct}%</div>
                       </div>
                     </div>
@@ -1027,7 +1051,8 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {topReturnStores.map((r, idx) => {
-                    const tot = Math.max(1, r.return_ytd);
+                    const retQtyVal = getRowReturn(r);
+                    const tot = Math.max(1, retQtyVal);
                     const slowPct = Math.round(((r.return_causes.winwin + r.return_causes.slow_only) / tot) * 100);
                     const onlinePct = Math.round(((r.return_causes.winwin + r.return_causes.online_only) / tot) * 100);
                     const rejPct = Math.round((r.return_causes.reject_defect / tot) * 100);
@@ -1040,7 +1065,7 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
                             {r.cluster} {r.status === 'CLOSED' ? '· TUTUP' : ''}
                           </div>
                         </td>
-                        <td className="p-2.5 text-right font-mono font-bold text-amber-600">{formatNum(r.return_ytd)} pcs</td>
+                        <td className="p-2.5 text-right font-mono font-bold text-amber-600">{formatNum(retQtyVal)} pcs</td>
                         <td className="p-2.5 text-right font-mono">{formatNum(r.avg_weekly_return)}</td>
                         <td className="p-2.5 text-right font-mono font-bold">{r.return_rate_pct}%</td>
                         <td className="p-2.5 text-right font-mono">{slowPct}%</td>

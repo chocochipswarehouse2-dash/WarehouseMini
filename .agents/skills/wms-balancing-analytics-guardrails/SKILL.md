@@ -103,8 +103,30 @@ Wajib dibaca setiap kali mengubah modul `Analisa & Balancing Stok` (`src/utils/b
 
 ---
 
+## 5B. Transfer Merge Lintas Bulan, Anti-Kolaps Awal Tahun, SPLY YoY & Kesehatan SKU (`v4.28.1`)
+1. **Cross-Month-Safe `mergeTransferPacks` (`orderDate` Index `9`)**:
+   - DealPOS memfilter ekspor `Transfer Order Report` berdasarkan **`Date` (Order Date)**, bukan `Received Date`.
+   - **DILARANG** menghapus baris transfer eksisting hanya karena `e[0]` (`recDate`) tumpang-tindih dengan `incomingDates` (insiden `v4.28.0`: `2.881` baris Okt→Nov termasuk `TO.IWH.26.10.00282` terhapus saat upload `01 Nov – 01 Jan`).
+   - `CompactTransferEventTuple` menyimpan `orderDate` di index `9` (`[recDate, src, dest, sku, qty, logType, status, effDate, trNum?, orderDate?]`) dan menyaring status `cancel|void|batal|draft|delete|hapus`. `mergeTransferPacks(existing, incoming, incomingOrderWindow)` hanya mengganti baris bila `trNum` cocok, `orderDate` berada di `incomingOrderWindow`, atau prefix bulan `trNum` tercakup penuh.
+   - **Pre-Aggregation Ghost-Dispatched Guard & Same-Day `WH ↔ MP` Reconcile**: Ghost-Dispatched wajib difilter **sebelum** mengisi `lastInbound`, `skuTransferEvents`, `allSupplyEvents`, dan `allReturnEvents`. `lastInbound` hanya diperbarui dari event `Received` yang **bukan** mutasi bolak-balik hari sama `Warehouse ↔ Marketplace` (mencegah rekonsiliasi 22 Des me-reset umur WH 1).
+2. **Batas Atas Umur Rak Berdasarkan `skuFirstSeenDate` (Anti-`>730 hr` Palsu)**:
+   - Saat riwayat masuk/jual di suatu toko kosong, umur rak estimasi wajib dibatasi oleh `max(historyStartDate, skuFirstSeenDate[sku])` dengan flag `age_capped_by_release: true` dan tampilan `≤ X hr` (`Belum ada data masuk toko · SKU rilis <tgl>`).
+3. **Anti-Kolaps Awal Tahun (`elapsedDays < 45`) & SPLY YoY**:
+   - `elapsedWeeks = Math.max(0.14, Math.round((elapsedDays / 7) * 100) / 100)` (dilarang `0.1`).
+   - Saat `elapsedDays < 45`, `DistributionAnalytics` (`ranking_basis = 'rolling_90d'`) dan `category_mapping`/`color_mapping`/`store_mappings` (`matrix_sales_window_label = '90 Hari Terakhir'`) wajib memakai jendela **Rolling 90 Hari** (agar `avg_weekly`, `% share`, `return_causes`, `Top Return SKU`, dan rasio stok/jual tidak kolaps ke 1 hari libur), sedangkan `active_catalog` menyertakan `totL60 > 0` dan default sort `tot_sales_l30`.
+   - `outlet_performance.growth_qty` & `growth_amt` **WAJIB** membandingkan **YTD vs SPLY** (`qty_prev_sply`, tanggal sama tahun lalu), bukan YTD vs 12 bulan penuh.
+4. **Kesehatan SKU, Clamp Stok Minus & Konsistensi Stok Lintas Tab**:
+   - `skuHealthStats.stockout` hanya dihitung jika `sales60 > 0 || (wh2Static + wh1Static > 0 && recentCompanySales60 >= 5)`. `fresh` murni dari `daysSinceInbound <= 21` (bukan `lastSale`).
+   - Seluruh stok di 4-Pass Balancing di-clamp `Math.max(0, stock)` agar stok minus tidak memicu kebutuhan kirim semu.
+   - `DistributionAnalytics` (`wh_stock_qty`, `mp_stock_qty`, `total_store_stock_qty`) & `GlobalStockOverview` (`groups[].qty`) sama-sama menjumlah `positiveStock`, sehingga selisih antar tab wajib **`0` pcs** (`total_static_positive_qty + total_negative_adjustment_qty === total_static_net_qty`).
+   - `age >= 0 && age < 30` / `< 60` seragam di seluruh engine (tanpa campur `<= 30` vs `< 30`).
+   - UI `BalancingAnalyticsView` menampilkan peringatan bila `inventory_updated_at` tertinggal > 8 jam atau tanggal WIB `< outbound_max_date`.
+
+---
+
 ## 6. Regression Checklist Sebelum Rilis
-- [ ] Jalankan `node tools/recompute_analytics_supabase_c.cjs --dry-run` -> cek `ReturnCauseSum === ReturnYTD`, `Anti-Roundtrip WH 1: supplyOverlap=0, pullOverlap=0`, `core_bytes < 180 KB`, dan angka `Dispatched Active (<=21d)` / `Pass 1..4` masuk akal.
+- [ ] Jalankan `node tools/recompute_analytics_supabase_c.cjs --dry-run` -> cek `ReturnCauseSum === ReturnCausesTotal`, `Anti-Roundtrip WH 1: supplyOverlap=0, pullOverlap=0`, `Pull Age Audit: ge700d=0`, `core_bytes < 180 KB`, dan angka `Dispatched Active (<=21d)` / `Pass 1..4` masuk akal.
+- [ ] Cek konsistensi stok lintas tab: `wh2Diff=0, wh1Diff=0, storeDiff=0, negBalanceCheck=0`.
 - [ ] Cek lintas pergantian tahun: `pull_285_count === 0`, `weekly_series.length === 52`, `daily_series.length === 90`, `rolling_monthly_series.length === 24`, dan `yearly_series.length >= 3`.
 - [ ] Pastikan nama `donor_outlet` / `receiver_outlet` di ekspor CSV tetap kanonik DealPOS (`Warehouse`, `Marketplace`, nama Store) sementara badge UI menampilkan `WH 2 · Buffer` / `WH 1 · Online`.
 - [ ] Pastikan saat `showValue = false` tidak ada simbol `Rp` bocor di ringkasan, tabel, sort dropdown, grafik, atau modal Basis SKU.

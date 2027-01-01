@@ -286,7 +286,8 @@ export const GlobalStockOverviewTab: React.FC<GlobalStockOverviewTabProps> = ({
           <div className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 rounded-lg px-3 py-2">
             <Info className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
             <span>
-              Terdapat penyesuaian stok minus sebesar <b className="font-mono text-amber-700 dark:text-amber-300">{formatNum(data.total_negative_adjustment_qty)} pcs</b> (mis. lokasi transit/QC belum rekonsiliasi). Total stok fisik <b>net</b> DealPOS = <b className="font-mono">{formatNum(data.total_static_net_qty)} pcs</b>.
+              Terdapat penyesuaian stok minus total <b className="font-mono text-amber-700 dark:text-amber-300">{formatNum(data.total_negative_adjustment_qty)} pcs</b>
+              {data.total_negative_sku_pairs ? ` di ${formatNum(data.total_negative_sku_pairs)} SKU-lokasi` : ''} (mis. Gudang QC, Gudang Awal, atau selisih opname belum rekonsiliasi). Stok fisik positif = <b className="font-mono">{formatNum(data.total_static_positive_qty)} pcs</b>, stok fisik <b>net</b> DealPOS = <b className="font-mono">{formatNum(data.total_static_net_qty)} pcs</b>.
             </span>
           </div>
         )}

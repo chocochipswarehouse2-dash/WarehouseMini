@@ -170,7 +170,9 @@ export const BalancingSkuBasisModal: React.FC<BalancingSkuBasisModalProps> = ({
                     <div>
                       Umur Rak:{' '}
                       <b>
-                        {basis.donor.age_estimated ? `> ${basis.donor.days_since_movement}` : basis.donor.days_since_movement} hari
+                        {basis.donor.age_estimated
+                          ? `${basis.donor.age_capped_by_release ? '≤' : '>'} ${basis.donor.days_since_movement}`
+                          : basis.donor.days_since_movement}{' '}hari
                       </b>
                     </div>
                   )}

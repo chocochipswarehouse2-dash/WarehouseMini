@@ -189,18 +189,27 @@ async function uploadGzipBlob(storagePath, gzBuffer) {
   }
 
   console.log('\n=== DISTRIBUTION ANALYTICS AUDIT ===');
-  console.log(`Reference Date   : ${ds.reference_date} (${ds.elapsed_weeks} weeks elapsed)`);
-  console.log(`Supply YTD       : ${ds.supply_ytd_qty} pcs (WH2: ${ds.supply_wh_ytd_qty}, WH1: ${ds.supply_mp_ytd_qty}) | Avg/mgg: ${ds.avg_weekly_supply_qty} pcs`);
-  console.log(`Return YTD       : ${ds.return_ytd_qty} pcs (${ds.return_rate_pct}%) | Avg/mgg: ${ds.avg_weekly_return_qty} pcs | Net Supply: ${ds.net_supply_ytd_qty} pcs`);
-  console.log(`Hub Ready Stock  : ${ds.total_hub_stock_qty} pcs (WH2: ${ds.wh_stock_qty}, WH1: ${ds.mp_stock_qty}) | Active In-Transit (<=${ds.in_transit_window_days || 21}d): ${ds.in_transit_active_qty} pcs`);
+  console.log(`Reference Date   : ${ds.reference_date} (${ds.elapsed_weeks} weeks elapsed) | RankingBasis=${ds.ranking_basis || 'ytd'} (${ds.ranking_basis_label || '-'})`);
+  console.log(`Supply YTD       : ${ds.supply_ytd_qty} pcs (WH2: ${ds.supply_wh_ytd_qty}, WH1: ${ds.supply_mp_ytd_qty}) | 90d: ${ds.supply_90d_qty || 0} pcs | Avg/mgg: ${ds.avg_weekly_supply_qty} pcs`);
+  console.log(`Return YTD       : ${ds.return_ytd_qty} pcs | 90d: ${ds.return_90d_qty || 0} pcs (${ds.return_rate_pct}%) | Avg/mgg: ${ds.avg_weekly_return_qty} pcs | Net YTD: ${ds.net_supply_ytd_qty} pcs`);
+  console.log(`Hub Ready Stock  : ${ds.total_hub_stock_qty} pcs (WH2: ${ds.wh_stock_qty}, WH1: ${ds.mp_stock_qty}) | Store Stock: ${ds.total_store_stock_qty} pcs | Active In-Transit (<=${ds.in_transit_window_days || 21}d): ${ds.in_transit_active_qty} pcs`);
   console.log(`Forecast Supply  : 7d = ${ds.forecast_supply_7d_total} pcs | 14d = ${ds.forecast_supply_14d_total} pcs | 30d = ${ds.forecast_supply_30d_total} pcs | SKU Deficit Now = ${ds.sku_deficit_total} pcs`);
   console.log('Return Causes    :', dist.return_causes.buckets.map((b) => `${b.key}=${b.qty} (${b.pct}%)`).join(', '));
   const causeSum = dist.return_causes.buckets.reduce((s, b) => s + b.qty, 0);
+  const shareDenom = ds.ranking_basis === 'rolling_90d' ? '90d' : 'ytd';
   const shareSum = Math.round(dist.store_ranking.reduce((s, r) => s + r.supply_share_pct, 0) * 10) / 10;
-  console.log(`Sanity Check     : ReturnCauseSum=${causeSum} vs ReturnYTD=${ds.return_ytd_qty} | StoreSupplyShareSum=${shareSum}%`);
+  const pullEst = (full.pull_recommendations || []).filter((r) => r.basis?.donor?.age_estimated);
+  const pullCapped = pullEst.filter((r) => r.basis?.donor?.age_capped_by_release);
+  const pullUncapped = pullEst.filter((r) => !r.basis?.donor?.age_capped_by_release);
+  const pull730 = (full.pull_recommendations || []).filter((r) => !r.basis?.donor?.age_capped_by_release && r.donor_days_on_shelf >= 700);
+  console.log(`Sanity Check     : ReturnCauseSum=${causeSum} vs ReturnCausesTotal=${dist.return_causes.total_return_qty} (${shareDenom}) | StoreSupplyShareSum=${shareSum}%`);
+  console.log(`Pull Age Audit   : total=${(full.pull_recommendations || []).length}, est=${pullEst.length} (cappedByRelease=${pullCapped.length}, fullSpan=${pullUncapped.length}), ge700d=${pull730.length}, wh1ToWh2=${bs.pull_to_wh2_from_wh1_qty || 0}`);
   console.log('Top 5 Supplied   :');
   for (const r of dist.store_ranking.slice(0, 5)) {
-    console.log(`  - ${r.outlet}: Supply ${r.supply_ytd} (${r.supply_share_pct}%, ${r.avg_weekly_supply}/mgg) | Sales ${r.sales_ytd} (${r.sales_share_pct}%) | Stock ${r.current_stock} (${r.stock_share_pct}%) | Retur ${r.return_ytd} (${r.return_rate_pct}%) | Gap ${r.share_gap_pct}% | ${r.allocation_status}`);
+    const supV = ds.ranking_basis === 'rolling_90d' ? r.supply_90d : r.supply_ytd;
+    const slsV = ds.ranking_basis === 'rolling_90d' ? r.sales_90d : r.sales_ytd;
+    const retV = ds.ranking_basis === 'rolling_90d' ? r.return_90d : r.return_ytd;
+    console.log(`  - ${r.outlet}: Supply(${shareDenom}) ${supV} (${r.supply_share_pct}%, ${r.avg_weekly_supply}/mgg) | Sales ${slsV} (${r.sales_share_pct}%) | Stock ${r.current_stock} (${r.stock_share_pct}%) | Retur ${retV} (${r.return_rate_pct}%) | Gap ${r.share_gap_pct}% | ${r.allocation_status}`);
   }
 
   const { core, heavy, history } = engine.splitBalancingSnapshot(full);

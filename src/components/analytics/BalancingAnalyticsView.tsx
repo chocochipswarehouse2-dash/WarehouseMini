@@ -275,7 +275,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
   const [catMacro, setCatMacro] = useState('ALL');
   const [catColor, setCatColor] = useState('ALL');
   const [catInStockOnly, setCatInStockOnly] = useState(false);
-  const [catSort, setCatSort] = useState<{ key: string; dir: SortDir }>({ key: 'tot_sales_ytd', dir: 'desc' });
+  const [catSort, setCatSort] = useState<{ key: string; dir: SortDir }>({ key: 'tot_sales_l30', dir: 'desc' });
   const [catPage, setCatPage] = useState(1);
 
   const [pbSearch, setPbSearch] = useState('');
@@ -416,6 +416,27 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       .filter((c) => c.isAutoDetected)
       .map((c) => c.name);
 
+    // Check if Inventory snapshot lags behind latest Outbound / Transfer date or timestamp (> 8h)
+    let invBehind = false;
+    if (invUpdated) {
+      const invMs = Date.parse(invUpdated);
+      const outMs = outUpdated ? Date.parse(outUpdated) : NaN;
+      const trMs = trUpdated ? Date.parse(trUpdated) : NaN;
+      const latestActivityMs = Math.max(
+        isNaN(outMs) ? 0 : outMs,
+        isNaN(trMs) ? 0 : trMs
+      );
+      if (!isNaN(invMs) && latestActivityMs > 0 && latestActivityMs - invMs > 8 * 3600 * 1000) {
+        invBehind = true;
+      }
+      const invWibDate = !isNaN(invMs)
+        ? new Date(invMs + 7 * 3600 * 1000).toISOString().slice(0, 10)
+        : '';
+      if (invWibDate && outMax && invWibDate < outMax.slice(0, 10)) {
+        invBehind = true;
+      }
+    }
+
     return {
       invUpdated,
       invSkus,
@@ -426,6 +447,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       trMax,
       trUpdated,
       autoOutlets,
+      invBehind,
     };
   }, [core, sourcePacks, effectiveStoreConfig]);
 
@@ -828,6 +850,12 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                         WH 1 Online: <b className="text-sky-700 dark:text-sky-300">{formatNum(core.distribution_analytics.summary.mp_stock_qty)}</b>
                       </span>
                     </>
+                  )}
+                  {freshnessInfo.invBehind && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-semibold text-[10px]">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      Stok tertinggal dari data jual/transfer terbaru — upload ulang Export Inventory agar sinkron
+                    </span>
                   )}
                 </div>
                 <div className="flex items-center gap-2">
@@ -1403,7 +1431,12 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             return (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <div className="font-extrabold">Rasio Porsi Stok vs Kontribusi Penjualan</div>
+                  <div>
+                    <div className="font-extrabold">Rasio Porsi Stok vs Kontribusi Penjualan</div>
+                    <div className="text-[11px] text-slate-500">
+                      Basis penjualan: <b>{core.metadata?.matrix_sales_window_label || `YTD ${core.metadata?.current_year || 2026}`}</b>
+                    </div>
+                  </div>
                   <select
                     value={matrixStore}
                     onChange={(e) => setMatrixStore(e.target.value)}
@@ -1797,7 +1830,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             });
             const perfSorted = sortByKey(perfFiltered, perfSort.key, perfSort.dir, (o: any, k) => {
               if (k === 'outlet') return o.outlet || '';
-              if (k === 'healthy') return (o.health?.healthy || 0) + (o.health?.fresh || 0);
+              if (k === 'healthy') return o.health?.healthy || 0;
               if (k === 'overstock_dead') return (o.health?.overstock || 0) + (o.health?.dead || 0);
               if (k === 'stockout') return o.health?.stockout || 0;
               return Number(o[k]) || 0;
@@ -1805,6 +1838,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             const perfClusters = Array.from(new Set((core.outlet_performance || []).map((o: any) => o.cluster).filter(Boolean))).sort();
             const curYr = core.metadata.current_year || Number((core.metadata.reference_date || '').slice(0, 4)) || 2026;
             const prvYr = core.metadata.prev_year || curYr - 1;
+            const useRolling90 = core.distribution_analytics?.summary?.ranking_basis === 'rolling_90d';
             return (
               <div className="space-y-4">
                 <MonthlyTrendChart
@@ -1820,6 +1854,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                   showValue={showValue}
                   prevYear={prvYr}
                   currentYear={curYr}
+                  useRolling90d={useRolling90}
                 />
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -1827,7 +1862,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     <div>
                       <div className="font-extrabold">Performa Penjualan Outlet &amp; Kesehatan SKU ({perfSorted.length})</div>
                       <div className="text-[11px] text-slate-500">
-                        Angka {prvYr} adalah setahun penuh (12 bulan), sedangkan {curYr} berjalan s/d {formatIsoDateShort(freshnessInfo.outMax)}. Growth dihitung dari kenaikan qty pcs terjual.
+                        {curYr} YTD berjalan s/d {formatIsoDateShort(freshnessInfo.outMax)}. Growth YoY membandingkan <b>periode sama tahun lalu (SPLY)</b> — bukan 12 bulan penuh {prvYr}.
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full lg:w-auto">
@@ -1876,14 +1911,18 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                               <div className="text-[10px] text-slate-400">Growth Qty</div>
                             </div>
                           </div>
-                          <div className="grid grid-cols-2 gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
-                            <div className="flex items-center justify-between">
-                              <span className="text-slate-400">{prvYr}</span>
-                              <span className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">{formatNum(o.qty_2025)}</span>
+                          <div className="grid grid-cols-3 gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 text-[11px]">
+                            <div className="text-center">
+                              <div className="text-[10px] text-slate-400">30 Hr / 90 Hr</div>
+                              <div className="font-mono tabular-nums font-bold text-indigo-600 dark:text-indigo-400">{formatNum(o.qty_30d)} / {formatNum(o.qty_90d)}</div>
                             </div>
-                            <div className="flex items-center justify-between">
-                              <span className="text-slate-400">{curYr} YTD</span>
-                              <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">{formatNum(o.qty_2026)}</span>
+                            <div className="text-center">
+                              <div className="text-[10px] text-slate-400">{prvYr} (12 Bln)</div>
+                              <div className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-200">{formatNum(o.qty_2025)}</div>
+                            </div>
+                            <div className="text-center">
+                              <div className="text-[10px] text-slate-400">{curYr} YTD</div>
+                              <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">{formatNum(o.qty_2026)}</div>
                             </div>
                           </div>
                           <div className="flex items-center justify-between text-[11px] font-mono tabular-nums pt-0.5">
@@ -1909,9 +1948,10 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
                           <SortableTh label="Outlet" colKey="outlet" sortState={perfSort} defaultDir="asc" onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label={`Jual ${prvYr} (12 Bln)`} colKey="qty_2025" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          <SortableTh label="30 Hr / 90 Hr" colKey="qty_90d" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label={`Jual ${curYr} (YTD)`} colKey="qty_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          <SortableTh label="Growth Qty" colKey="growth_qty" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          <SortableTh label="Healthy / Fresh" colKey="healthy" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          <SortableTh label="Growth YoY (SPLY)" colKey="growth_qty" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          <SortableTh label="Healthy (incl. Fresh)" colKey="healthy" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Overstock / Dead" colKey="overstock_dead" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Stockout" colKey="stockout" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                         </tr>
@@ -1931,9 +1971,17 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                                 <div className="text-[10px] text-slate-500">{o.cluster}</div>
                               </td>
                               <td className="p-2.5 text-right font-mono">{formatNum(o.qty_2025)}</td>
+                              <td className="p-2.5 text-right font-mono text-indigo-600 dark:text-indigo-400">
+                                {formatNum(o.qty_30d)} <span className="text-slate-400">/</span> {formatNum(o.qty_90d)}
+                              </td>
                               <td className="p-2.5 text-right font-mono font-bold">{formatNum(o.qty_2026)}</td>
-                              <td className={`p-2.5 text-right font-mono font-bold ${growthVal >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                {growthVal > 0 ? `+${growthVal}%` : `${growthVal}%`}
+                              <td className="p-2.5 text-right font-mono" title={o.qty_prev_sply != null ? `Periode sama ${prvYr}: ${formatNum(o.qty_prev_sply)} pcs` : undefined}>
+                                <div className={`font-bold ${growthVal >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                  {growthVal > 0 ? `+${growthVal}%` : `${growthVal}%`}
+                                </div>
+                                {o.qty_prev_sply != null && (
+                                  <div className="text-[10px] text-slate-400">SPLY: {formatNum(o.qty_prev_sply)}</div>
+                                )}
                               </td>
                             <td className="p-2.5 text-center font-mono text-emerald-700 dark:text-emerald-400">
                               {o.health?.healthy || 0} / {o.health?.fresh || 0}
@@ -2545,7 +2593,7 @@ const RecommendationSection: React.FC<{
                     <div className="min-w-0">
                       <div className="text-[10px] text-slate-400">Sumber (Donor)</div>
                       <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{formatOutletDisplay(r.donor_outlet).main}</div>
-                      <div className="text-[10px] text-slate-500 truncate">{formatOutletDisplay(r.donor_outlet).tag || r.donor_cluster} · {r.donor_age_estimated ? `> ${r.donor_days_on_shelf}` : r.donor_days_on_shelf} hr</div>
+                      <div className="text-[10px] text-slate-500 truncate">{formatOutletDisplay(r.donor_outlet).tag || r.donor_cluster} · {r.donor_age_estimated ? `${r.donor_age_capped_by_release ? '≤' : '>'} ${r.donor_days_on_shelf}` : r.donor_days_on_shelf} hr</div>
                     </div>
                     <div className="min-w-0 text-right">
                       <div className="text-[10px] text-slate-400">Tujuan (Receiver)</div>
@@ -2618,7 +2666,7 @@ const RecommendationSection: React.FC<{
                                 ) : (
                                   <span>{r.donor_cluster}</span>
                                 )}
-                                <span title={r.donor_age_basis || undefined}>· {r.donor_age_estimated ? `> ${r.donor_days_on_shelf}` : r.donor_days_on_shelf} hr</span>
+                                <span title={r.donor_age_basis || undefined}>· {r.donor_age_estimated ? `${r.donor_age_capped_by_release ? '≤' : '>'} ${r.donor_days_on_shelf}` : r.donor_days_on_shelf} hr</span>
                               </div>
                             </>
                           );
