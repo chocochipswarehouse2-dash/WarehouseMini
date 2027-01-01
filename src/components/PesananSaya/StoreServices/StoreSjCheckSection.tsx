@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   Camera,
   CheckCircle2,
   ClipboardCheck,
@@ -53,6 +54,7 @@ import { playErrorBeep, playSuccessBeep } from '../../../services/audio';
 import { getUserPersonName } from '../../../utils/userResolver';
 import { CameraScanner } from '../../CameraScanner';
 import { ResponsiveSelect, ResponsiveSelectOption } from '../../common/ResponsiveSelect';
+import { LastScanSpotlightCard, LastScanSpotlightData } from '../../common/LastScanSpotlightCard';
 import { PhotoLightboxModal } from '../PhotoLightboxModal';
 import {
   ImportProcessingOverlay,
@@ -61,16 +63,6 @@ import {
 } from '../../common/ImportProcessingOverlay';
 
 type ItemFilterMode = 'all' | 'terscan' | 'kurang' | 'sesuai' | 'lebih_ekstra';
-
-interface LastScanFeedback {
-  sku: string;
-  nama_produk: string;
-  size: string;
-  qty_sj: number;
-  qty_fisik: number;
-  status: 'match' | 'over' | 'extra';
-  timestamp: string;
-}
 
 function sanitizeStoreSjScanCode(raw: string): string {
   return String(raw || '')
@@ -242,6 +234,8 @@ StoreSjScanBar.displayName = 'StoreSjScanBar';
 interface StoreSjRowProps {
   item: StoreSjCheckItem;
   isHighlighted: boolean;
+  lastScanSeq?: number;
+  lastScanTime?: string;
   onUpdateQty: (sku: string, nextQty: number) => void;
   onRemoveExtra: (sku: string) => void;
 }
@@ -249,6 +243,8 @@ interface StoreSjRowProps {
 const StoreSjDesktopRow = memo<StoreSjRowProps>(({
   item,
   isHighlighted,
+  lastScanSeq = 0,
+  lastScanTime,
   onUpdateQty,
   onRemoveExtra,
 }) => {
@@ -263,21 +259,46 @@ const StoreSjDesktopRow = memo<StoreSjRowProps>(({
       ? 'text-rose-700 dark:text-rose-400 font-extrabold'
       : 'text-amber-700 dark:text-amber-400 font-extrabold';
 
+  const highlightTone = item.is_extra
+    ? 'border-l-4 border-l-rose-500 bg-rose-50/75 dark:bg-rose-950/35'
+    : diff > 0
+    ? 'border-l-4 border-l-amber-500 bg-amber-50/75 dark:bg-amber-950/35'
+    : diff === 0
+    ? 'border-l-4 border-l-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35'
+    : 'border-l-4 border-l-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40';
+
+  const badgeTone = item.is_extra
+    ? 'bg-rose-600 text-white'
+    : diff > 0
+    ? 'bg-amber-500 text-white'
+    : diff === 0
+    ? 'bg-emerald-600 text-white'
+    : 'bg-indigo-600 text-white';
+
   return (
     <tr
       className={
         isHighlighted
-          ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
+          ? highlightTone
           : item.is_extra
           ? 'bg-rose-50/35 dark:bg-rose-950/20 hover:bg-rose-50/60 dark:hover:bg-rose-950/35'
           : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
       }
     >
-      <td className="py-2 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+      <td className="py-2 pl-2 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
         <span>{item.sku}</span>
         {item.is_extra && (
           <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-sans font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
             Ekstra
+          </span>
+        )}
+        {isHighlighted && lastScanSeq > 0 && (
+          <span
+            key={lastScanSeq}
+            className={`wms-scan-flash ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-extrabold ${badgeTone}`}
+          >
+            <span>Baru Discan</span>
+            {lastScanTime ? <span className="font-mono font-semibold opacity-90">{lastScanTime}</span> : null}
           </span>
         )}
       </td>
@@ -317,7 +338,7 @@ const StoreSjDesktopRow = memo<StoreSjRowProps>(({
           </button>
         </div>
       </td>
-      <td className={`py-2 text-right font-mono tabular-nums whitespace-nowrap ${diffClass}`}>
+      <td className={`py-2 pr-2 text-right font-mono tabular-nums whitespace-nowrap ${diffClass}`}>
         <div className="inline-flex items-center justify-end gap-1.5">
           <span>{diff === 0 ? 'Sesuai' : diff > 0 ? `+${diff}` : String(diff)}</span>
           {item.is_extra && (
@@ -341,6 +362,8 @@ StoreSjDesktopRow.displayName = 'StoreSjDesktopRow';
 const StoreSjMobileCard = memo<StoreSjRowProps>(({
   item,
   isHighlighted,
+  lastScanSeq = 0,
+  lastScanTime,
   onUpdateQty,
   onRemoveExtra,
 }) => {
@@ -355,11 +378,27 @@ const StoreSjMobileCard = memo<StoreSjRowProps>(({
       ? 'text-rose-700 dark:text-rose-400 font-extrabold'
       : 'text-amber-700 dark:text-amber-400 font-extrabold';
 
+  const highlightTone = item.is_extra
+    ? 'border-l-4 border-l-rose-500 bg-rose-50/75 dark:bg-rose-950/35'
+    : diff > 0
+    ? 'border-l-4 border-l-amber-500 bg-amber-50/75 dark:bg-amber-950/35'
+    : diff === 0
+    ? 'border-l-4 border-l-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35'
+    : 'border-l-4 border-l-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40';
+
+  const badgeTone = item.is_extra
+    ? 'bg-rose-600 text-white'
+    : diff > 0
+    ? 'bg-amber-500 text-white'
+    : diff === 0
+    ? 'bg-emerald-600 text-white'
+    : 'bg-indigo-600 text-white';
+
   return (
     <div
       className={`p-3 space-y-2 ${
         isHighlighted
-          ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
+          ? highlightTone
           : item.is_extra
           ? 'bg-rose-50/35 dark:bg-rose-950/20'
           : 'bg-white dark:bg-slate-900'
@@ -375,10 +414,19 @@ const StoreSjMobileCard = memo<StoreSjRowProps>(({
               </span>
             ) : null}
           </div>
-          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <span>{item.sku}</span>
             {item.is_extra && (
               <span className="font-sans font-bold text-rose-700 dark:text-rose-400">· Ekstra (Di Luar SJ)</span>
+            )}
+            {isHighlighted && lastScanSeq > 0 && (
+              <span
+                key={lastScanSeq}
+                className={`wms-scan-flash inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-sans font-extrabold ${badgeTone}`}
+              >
+                <span>Baru Discan</span>
+                {lastScanTime ? <span className="font-mono font-semibold opacity-90">{lastScanTime}</span> : null}
+              </span>
             )}
           </div>
         </div>
@@ -474,7 +522,10 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   activeRecordRef.current = activeRecord;
 
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [lastScanFeedback, setLastScanFeedback] = useState<LastScanFeedback | null>(null);
+  const scanSeqCounterRef = useRef<number>(0);
+  const [scanOrderBySku, setScanOrderBySku] = useState<Record<string, number>>({});
+  const [sortByRecentScan, setSortByRecentScan] = useState<boolean>(true);
+  const [lastScanFeedback, setLastScanFeedback] = useState<LastScanSpotlightData | null>(null);
   const [itemFilterMode, setItemFilterMode] = useState<ItemFilterMode>('all');
   const [itemSearchQuery, setItemSearchQuery] = useState('');
   const deferredItemSearch = useDeferredValue(itemSearchQuery);
@@ -697,6 +748,8 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         setHasUnsavedChanges(false);
       }
 
+      scanSeqCounterRef.current = 0;
+      setScanOrderBySku({});
       setLastScanFeedback(null);
       setItemFilterMode('all');
       setItemSearchQuery('');
@@ -712,6 +765,8 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     }
     activeRecordRef.current = null;
     setActiveRecord(null);
+    scanSeqCounterRef.current = 0;
+    setScanOrderBySku({});
     setLastScanFeedback(null);
     setConfirmResetOpen(false);
   }, []);
@@ -804,6 +859,8 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         activeRecordRef.current = created[0];
         setActiveRecord(created[0]);
         setHasUnsavedChanges(false);
+        scanSeqCounterRef.current = 0;
+        setScanOrderBySku({});
         setLastScanFeedback(null);
         setItemFilterMode('all');
         setItemSearchQuery('');
@@ -841,8 +898,10 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         (it) => it.sku.trim().toUpperCase() === cleanSku
       );
       const nowTime = formatTimeShort();
+      scanSeqCounterRef.current += 1;
+      const nextSeq = scanSeqCounterRef.current;
       let nextItems: StoreSjCheckItem[];
-      let feedback: LastScanFeedback;
+      let feedback: LastScanSpotlightData;
 
       if (existingIdx >= 0) {
         const target = current.items[existingIdx];
@@ -861,11 +920,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             'warning'
           );
           feedback = {
+            seq: nextSeq,
             sku: target.sku,
             nama_produk: target.nama_produk,
             size: displaySize,
             qty_sj: 0,
-            qty_fisik: nextQty,
+            qty_scan: nextQty,
             status: 'extra',
             timestamp: nowTime,
           };
@@ -877,23 +937,25 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             'warning'
           );
           feedback = {
+            seq: nextSeq,
             sku: target.sku,
             nama_produk: target.nama_produk,
             size: displaySize,
             qty_sj: qtySj,
-            qty_fisik: nextQty,
+            qty_scan: nextQty,
             status: 'over',
             timestamp: nowTime,
           };
         } else {
           playSuccessBeep();
           feedback = {
+            seq: nextSeq,
             sku: target.sku,
             nama_produk: target.nama_produk,
             size: displaySize,
             qty_sj: qtySj,
-            qty_fisik: nextQty,
-            status: 'match',
+            qty_scan: nextQty,
+            status: nextQty === qtySj ? 'complete' : 'progress',
             timestamp: nowTime,
           };
         }
@@ -920,11 +982,12 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
           'warning'
         );
         feedback = {
+          seq: nextSeq,
           sku: cleanSku,
           nama_produk: resolvedName,
           size: displaySize,
           qty_sj: 0,
-          qty_fisik: 1,
+          qty_scan: 1,
           status: 'extra',
           timestamp: nowTime,
         };
@@ -936,6 +999,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         items: nextItems,
         ...totals,
       };
+      setScanOrderBySku((prev) => ({ ...prev, [cleanSku]: nextSeq }));
       commitActiveRecord(nextRecord, true);
       setLastScanFeedback(feedback);
     },
@@ -954,8 +1018,10 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       const qtySj = Number(target.qty_sj) || 0;
 
       let nextItems: StoreSjCheckItem[];
+      let removedExtra = false;
       if (target.is_extra && clean <= 0) {
         nextItems = current.items.filter((it) => it.sku !== sku);
+        removedExtra = true;
         onShowToast(`Item ekstra ${sku} dihapus dari daftar.`, 'info');
       } else {
         nextItems = current.items.map((it) =>
@@ -980,8 +1046,32 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
 
       const totals = computeStoreSjTotals(nextItems);
       commitActiveRecord({ ...current, items: nextItems, ...totals }, true);
+
+      // Keep spotlight synced WITHOUT changing scanOrderBySku so rows never jump on manual +/-
+      setLastScanFeedback((prev) => {
+        if (!prev || prev.sku !== sku) return prev;
+        if (removedExtra) return null;
+        return {
+          ...prev,
+          qty_scan: clean,
+          status: target.is_extra
+            ? 'extra'
+            : clean > qtySj
+            ? 'over'
+            : clean === qtySj
+            ? 'complete'
+            : 'progress',
+        };
+      });
     },
     [onShowToast, commitActiveRecord]
+  );
+
+  const handleUndoLastScan = useCallback(
+    (scan: LastScanSpotlightData) => {
+      handleUpdateQtyFisik(scan.sku, Math.max(0, scan.qty_scan - 1));
+    },
+    [handleUpdateQtyFisik]
   );
 
   const handleRemoveExtraItem = useCallback(
@@ -991,6 +1081,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       const nextItems = current.items.filter((it) => it.sku !== sku);
       const totals = computeStoreSjTotals(nextItems);
       commitActiveRecord({ ...current, items: nextItems, ...totals }, true);
+      setLastScanFeedback((prev) => (prev && prev.sku === sku ? null : prev));
       onShowToast(`Item ekstra ${sku} dihapus.`, 'info');
     },
     [onShowToast, commitActiveRecord]
@@ -1014,6 +1105,8 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       .map((it) => ({ ...it, qty_fisik: 0 }));
     const totals = computeStoreSjTotals(nextItems);
     commitActiveRecord({ ...current, items: nextItems, ...totals }, true);
+    scanSeqCounterRef.current = 0;
+    setScanOrderBySku({});
     setLastScanFeedback(null);
     setConfirmResetOpen(false);
     onShowToast(
@@ -1326,6 +1419,14 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       }
     }
 
+    const byRecent = (a: StoreSjCheckItem, b: StoreSjCheckItem) => {
+      const seqA = scanOrderBySku[a.sku.trim().toUpperCase()] || 0;
+      const seqB = scanOrderBySku[b.sku.trim().toUpperCase()] || 0;
+      return seqB - seqA;
+    };
+    extras.sort(byRecent);
+    overs.sort(byRecent);
+
     return {
       extraItems: extras,
       overScannedItems: overs,
@@ -1337,7 +1438,7 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
         lebih_ekstra: lebihEkstra,
       },
     };
-  }, [activeRecord?.items]);
+  }, [activeRecord?.items, scanOrderBySku]);
 
   const handleSelectMetricFilter = useCallback((mode: ItemFilterMode) => {
     setItemFilterMode((prev) => (mode === 'all' ? 'all' : prev === mode ? 'all' : mode));
@@ -1355,24 +1456,43 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
     const items = activeRecord?.items || [];
     const q = deferredItemSearch.trim().toLowerCase();
 
-    return items.filter((it) => {
-      const sj = Number(it.qty_sj) || 0;
-      const fisik = Number(it.qty_fisik) || 0;
-      if (itemFilterMode === 'terscan' && fisik <= 0) return false;
-      if (itemFilterMode === 'kurang' && (it.is_extra || fisik >= sj)) return false;
-      if (itemFilterMode === 'sesuai' && (it.is_extra || fisik !== sj)) return false;
-      if (itemFilterMode === 'lebih_ekstra' && !it.is_extra && fisik <= sj) return false;
+    const filtered = items
+      .map((it, origIdx) => ({ it, origIdx }))
+      .filter(({ it }) => {
+        const sj = Number(it.qty_sj) || 0;
+        const fisik = Number(it.qty_fisik) || 0;
+        if (itemFilterMode === 'terscan' && fisik <= 0) return false;
+        if (itemFilterMode === 'kurang' && (it.is_extra || fisik >= sj)) return false;
+        if (itemFilterMode === 'sesuai' && (it.is_extra || fisik !== sj)) return false;
+        if (itemFilterMode === 'lebih_ekstra' && !it.is_extra && fisik <= sj) return false;
 
-      if (q) {
-        const skuMatch = it.sku.toLowerCase().includes(q);
-        const nameMatch = it.nama_produk.toLowerCase().includes(q);
-        if (!skuMatch && !nameMatch) return false;
-      }
-      return true;
-    });
-  }, [activeRecord?.items, itemFilterMode, deferredItemSearch]);
+        if (q) {
+          const skuMatch = it.sku.toLowerCase().includes(q);
+          const nameMatch = it.nama_produk.toLowerCase().includes(q);
+          if (!skuMatch && !nameMatch) return false;
+        }
+        return true;
+      });
+
+    if (sortByRecentScan) {
+      filtered.sort((a, b) => {
+        const seqA = scanOrderBySku[a.it.sku.trim().toUpperCase()] || 0;
+        const seqB = scanOrderBySku[b.it.sku.trim().toUpperCase()] || 0;
+        if (seqA !== seqB) return seqB - seqA;
+        return a.origIdx - b.origIdx;
+      });
+    }
+
+    return filtered.map((entry) => entry.it);
+  }, [activeRecord?.items, itemFilterMode, deferredItemSearch, sortByRecentScan, scanOrderBySku]);
 
   const lastScannedSku = lastScanFeedback?.sku || '';
+  const lastScanHiddenLabel = useMemo(() => {
+    if (!lastScanFeedback) return null;
+    const isVisible = filteredActiveItems.some((it) => it.sku === lastScanFeedback.sku);
+    if (isVisible) return null;
+    return itemSearchQuery.trim() ? 'pencarian saat ini' : 'filter status aktif';
+  }, [lastScanFeedback, filteredActiveItems, itemSearchQuery]);
 
   return (
     <div className="space-y-3">
@@ -1688,62 +1808,17 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
             />
           </div>
 
-          {/* Last Scan Feedback Strip */}
-          {lastScanFeedback && (
-            <div
-              className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-2 text-xs ${
-                lastScanFeedback.status === 'match'
-                  ? 'bg-emerald-50/80 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                  : lastScanFeedback.status === 'over'
-                  ? 'bg-amber-50/80 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
-                  : 'bg-rose-50/80 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0 flex-1 flex-wrap">
-                {lastScanFeedback.status === 'match' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                ) : (
-                  <AlertTriangle
-                    className={`w-4 h-4 shrink-0 ${
-                      lastScanFeedback.status === 'over'
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }`}
-                  />
-                )}
-                <span className="font-bold whitespace-nowrap">
-                  {lastScanFeedback.status === 'match'
-                    ? 'Scan Terakhir:'
-                    : lastScanFeedback.status === 'over'
-                    ? 'Lebih dari SJ:'
-                    : 'Di Luar SJ (Ekstra):'}
-                </span>
-                <span className="font-mono font-bold">{lastScanFeedback.sku}</span>
-                <span className="truncate font-medium">
-                  {lastScanFeedback.nama_produk}
-                  {lastScanFeedback.size !== '-' ? ` [${lastScanFeedback.size}]` : ''}
-                </span>
-                <span className="font-mono text-[11px] font-bold tabular-nums whitespace-nowrap">
-                  {lastScanFeedback.status === 'extra'
-                    ? `(Fisik: ${lastScanFeedback.qty_fisik})`
-                    : `(SJ: ${lastScanFeedback.qty_sj} · Fisik: ${lastScanFeedback.qty_fisik})`}
-                </span>
-                {lastScanFeedback.timestamp && (
-                  <span className="text-[10px] opacity-75 font-mono whitespace-nowrap">
-                    {lastScanFeedback.timestamp}
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setLastScanFeedback(null)}
-                className="w-6 h-6 rounded hover:bg-black/5 dark:hover:bg-white/10 inline-flex items-center justify-center shrink-0 cursor-pointer"
-                aria-label="Tutup banner scan terakhir"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+          {/* Last Scan Spotlight Card */}
+          <LastScanSpotlightCard
+            scan={lastScanFeedback}
+            hiddenByFilterLabel={lastScanHiddenLabel}
+            onShowAllFilter={() => {
+              setItemFilterMode('all');
+              setItemSearchQuery('');
+            }}
+            onUndoLastScan={handleUndoLastScan}
+            onDismiss={() => setLastScanFeedback(null)}
+          />
 
           {/* Panel Anomali Atas: Di Luar SJ (Ekstra) & Lebih dari SJ (Over-Scan) */}
           {(extraItems.length > 0 || overScannedItems.length > 0) && (
@@ -1993,25 +2068,40 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
               })}
             </div>
 
-            <div className="relative w-full sm:w-64">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={itemSearchQuery}
-                onChange={(e) => setItemSearchQuery(e.target.value)}
-                placeholder="Cari SKU atau nama produk..."
-                className="w-full h-8 pl-8 pr-7 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-900 dark:text-white"
-              />
-              {itemSearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setItemSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                  aria-label="Hapus pencarian SKU"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+            <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={() => setSortByRecentScan((prev) => !prev)}
+                className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  sortByRecentScan
+                    ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                }`}
+                title="Klik untuk beralih urutan antara Scan Terbaru di Atas dan Urutan SJ asli"
+              >
+                <ArrowUpDown className="w-3 h-3 shrink-0" />
+                <span>{sortByRecentScan ? 'Scan Terbaru di Atas' : 'Urutan SJ'}</span>
+              </button>
+              <div className="relative flex-1 sm:flex-none sm:w-60 min-w-[160px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={itemSearchQuery}
+                  onChange={(e) => setItemSearchQuery(e.target.value)}
+                  placeholder="Cari SKU atau nama produk..."
+                  className="w-full h-8 pl-8 pr-7 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-900 dark:text-white"
+                />
+                {itemSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setItemSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    aria-label="Hapus pencarian SKU"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -2025,38 +2115,48 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-left text-[10px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                    <th className="py-2 pr-3">SKU</th>
+                    <th className="py-2 pl-2 pr-3">SKU</th>
                     <th className="py-2 pr-3">Nama Produk</th>
                     <th className="py-2 pr-3 text-center">Size</th>
                     <th className="py-2 pr-3 text-right">Qty SJ</th>
                     <th className="py-2 pr-3 text-center">Qty Fisik</th>
-                    <th className="py-2 text-right">Selisih</th>
+                    <th className="py-2 pr-2 text-right">Selisih</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {filteredActiveItems.map((it) => (
-                    <StoreSjDesktopRow
-                      key={it.sku}
-                      item={it}
-                      isHighlighted={lastScannedSku === it.sku}
-                      onUpdateQty={handleUpdateQtyFisik}
-                      onRemoveExtra={handleRemoveExtraItem}
-                    />
-                  ))}
+                  {filteredActiveItems.map((it) => {
+                    const isHl = lastScannedSku === it.sku;
+                    return (
+                      <StoreSjDesktopRow
+                        key={it.sku}
+                        item={it}
+                        isHighlighted={isHl}
+                        lastScanSeq={isHl ? lastScanFeedback?.seq : 0}
+                        lastScanTime={isHl ? lastScanFeedback?.timestamp : undefined}
+                        onUpdateQty={handleUpdateQtyFisik}
+                        onRemoveExtra={handleRemoveExtraItem}
+                      />
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-              {filteredActiveItems.map((it) => (
-                <StoreSjMobileCard
-                  key={it.sku}
-                  item={it}
-                  isHighlighted={lastScannedSku === it.sku}
-                  onUpdateQty={handleUpdateQtyFisik}
-                  onRemoveExtra={handleRemoveExtraItem}
-                />
-              ))}
+              {filteredActiveItems.map((it) => {
+                const isHl = lastScannedSku === it.sku;
+                return (
+                  <StoreSjMobileCard
+                    key={it.sku}
+                    item={it}
+                    isHighlighted={isHl}
+                    lastScanSeq={isHl ? lastScanFeedback?.seq : 0}
+                    lastScanTime={isHl ? lastScanFeedback?.timestamp : undefined}
+                    onUpdateQty={handleUpdateQtyFisik}
+                    onRemoveExtra={handleRemoveExtraItem}
+                  />
+                );
+              })}
             </div>
           )}
         </div>

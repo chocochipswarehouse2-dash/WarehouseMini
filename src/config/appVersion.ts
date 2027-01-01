@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.26.1",
-  "versionCode": 42601,
+  "version": "v4.27.0",
+  "versionCode": 42700,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42601-2059",
-  "releaseTitle": "WMS v4.26.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42700-2101",
+  "releaseTitle": "WMS v4.27.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah proteksi penuh offline outbox, auto-save draft per akun login, dan beforeunload guard pada Label Paket Store"
+    "Pengecekan SJ Store & Warehouse Loading Dock: produk yang baru discan otomatis naik ke paling atas daftar produk + kartu konfirmasi Baru Discan (qty/progress, efek flash scan ulang & tombol cepat -1)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.26.1",
+    "versionCode": 42601,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42601-2059",
+    "releaseTitle": "WMS v4.26.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tambah proteksi penuh offline outbox, auto-save draft per akun login, dan beforeunload guard pada Label Paket Store"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.26.0",
     "versionCode": 42600,
@@ -107,17 +118,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Perbaikan scanner Cek Surat Jalan Store agar anti-freeze pada SJ besar (590+ SKU), mendukung suffix Enter & Tab, kamera HP, auto-save draft lokal, dan banner scan terakhir",
       "Penambahan Panel Anomali Atas (Di Luar SJ / Ekstra & Lebih dari SJ) lengkap dengan bunyi peringatan buzzer, hapus item ekstra, dan reset cepat qty lebih",
       "Penambahan tombol Reset Scan dengan konfirmasi aman serta filter status item (Semua/Kurang/Sesuai/Lebih & Ekstra) dan pencarian SKU"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.23.0",
-    "versionCode": 42300,
-    "buildDate": "29 Desember 2026",
-    "buildHash": "wms-261229-v42300-0921",
-    "releaseTitle": "WMS v4.23.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Perbaikan kalkulasi periode berjalan HR (batasi evaluasi s/d hari ini, proteksi Sedang Bekerja tanpa false-bolos, mode Akrual Berjalan vs Proyeksi Akhir Periode pada gaji, serta perbaikan edge case KPI & guard Publish/BBK)."
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -1272,6 +1272,36 @@ html[data-reduced-motion="true"] .wms-seasonal-layer {
   display: none !important;
 }
 
+/* ---- Scan Flash Pulse (Pengecekan SJ Store & Warehouse Loading Dock) ---- */
+@keyframes wmsScanFlash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.48);
+    transform: scale(1.008);
+  }
+  45% {
+    box-shadow: 0 0 0 5px rgba(99, 102, 241, 0.16);
+    transform: scale(1);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0);
+    transform: scale(1);
+  }
+}
+
+.wms-scan-flash {
+  animation: wmsScanFlash 0.55s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wms-scan-flash {
+    animation: none !important;
+  }
+}
+
+html[data-reduced-motion="true"] .wms-scan-flash {
+  animation: none !important;
+}
+
 
 
 

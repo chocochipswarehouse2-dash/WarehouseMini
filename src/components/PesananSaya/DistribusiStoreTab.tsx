@@ -3,6 +3,7 @@ import { NumberInput } from '../common/NumberInput';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import { PageInfoButton } from '../common/PageInfoButton';
+import { LastScanSpotlightCard, LastScanSpotlightData } from '../common/LastScanSpotlightCard';
 import {
   Upload, RefreshCw, Send, ChevronDown, ChevronUp, CheckCircle2,
   AlertTriangle, Package, FileText, Trash2, ClipboardCheck, X,
@@ -401,7 +402,37 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
   const [submitStatus, setSubmitStatus] = useState<'pending' | 'selesai'>('pending');
   const [sendToDispatchedOnSubmit, setSendToDispatchedOnSubmit] = useState<boolean>(false);
   const [detailFilter, setDetailFilter] = useState<'ALL' | 'COCOK' | 'SELISIH'>('ALL');
+  const [sortByRecentScan, setSortByRecentScan] = useState<boolean>(true);
+  const scanSeqCounterRef = useRef<number>(0);
+  const [scanOrderByDraft, setScanOrderByDraft] = useState<Record<string, Record<string, number>>>({});
+  const [lastScanByDraft, setLastScanByDraft] = useState<Record<string, LastScanSpotlightData | null>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const clearDraftScanTracking = useCallback((draftIds: string[]) => {
+    if (draftIds.length === 0) return;
+    setScanOrderByDraft((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      draftIds.forEach((id) => {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+    setLastScanByDraft((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      draftIds.forEach((id) => {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, []);
 
   useEffect(() => {
     setSendToDispatchedOnSubmit(false);
@@ -620,12 +651,23 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
   }, [activeTab, loadShippingStates]);
 
   // ---- COMPUTED STATS ACTIVE DRAFT ----
+  const productCatalogMap = useMemo(() => buildProductLookupMap(productCatalog), [productCatalog]);
+
+  const activeScanOrder = useMemo<Record<string, number>>(
+    () => (activeDraftId ? scanOrderByDraft[activeDraftId] || {} : {}),
+    [activeDraftId, scanOrderByDraft]
+  );
+
+  const activeLastScan = useMemo<LastScanSpotlightData | null>(
+    () => (activeDraftId ? lastScanByDraft[activeDraftId] || null : null),
+    [activeDraftId, lastScanByDraft]
+  );
+
   const comparisonData = useMemo<TarikanMDScanResult[]>(() => {
     if (!activeDraft) return [];
-    const catalogMap = buildProductLookupMap(productCatalog);
     return activeDraft.items.map(item => {
       const cleanSku = (item.sku || '').trim().toUpperCase();
-      const prod = catalogMap.get(cleanSku);
+      const prod = productCatalogMap.get(cleanSku);
 
       const resolvedSize = resolveProductDisplaySize(
         cleanSku,
@@ -650,12 +692,65 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
         status: selisih === 0 ? 'COCOK' : selisih < 0 ? 'KURANG' : 'LEBIH',
       };
     });
-  }, [activeDraft, productCatalog]);
+  }, [activeDraft, productCatalogMap]);
 
   const overScannedItems = useMemo(
     () => comparisonData.filter((i) => i.qty_scan > i.qty_sj),
     [comparisonData]
   );
+
+  const displayedComparisonData = useMemo(() => {
+    const filtered = comparisonData
+      .map((item, origIdx) => ({ item, origIdx }))
+      .filter(({ item }) => {
+        if (detailFilter === 'ALL') return true;
+        if (detailFilter === 'COCOK') return item.status === 'COCOK';
+        if (detailFilter === 'SELISIH') return item.status === 'KURANG' || item.status === 'LEBIH';
+        return true;
+      });
+
+    if (sortByRecentScan) {
+      filtered.sort((a, b) => {
+        const seqA = activeScanOrder[(a.item.sku || '').trim().toUpperCase()] || 0;
+        const seqB = activeScanOrder[(b.item.sku || '').trim().toUpperCase()] || 0;
+        if (seqA !== seqB) return seqB - seqA;
+        return a.origIdx - b.origIdx;
+      });
+    }
+
+    return filtered.map((entry) => entry.item);
+  }, [comparisonData, detailFilter, sortByRecentScan, activeScanOrder]);
+
+  const sortedUnexpectedEntries = useMemo(() => {
+    const entries = Object.entries(activeDraft?.unexpected || {});
+    if (!sortByRecentScan || entries.length <= 1) return entries;
+    return entries.sort((a, b) => {
+      const seqA = activeScanOrder[a[0].trim().toUpperCase()] || 0;
+      const seqB = activeScanOrder[b[0].trim().toUpperCase()] || 0;
+      return seqB - seqA;
+    });
+  }, [activeDraft?.unexpected, sortByRecentScan, activeScanOrder]);
+
+  const sortedOverScannedItems = useMemo(() => {
+    if (!sortByRecentScan || overScannedItems.length <= 1) return overScannedItems;
+    return [...overScannedItems].sort((a, b) => {
+      const seqA = activeScanOrder[(a.sku || '').trim().toUpperCase()] || 0;
+      const seqB = activeScanOrder[(b.sku || '').trim().toUpperCase()] || 0;
+      return seqB - seqA;
+    });
+  }, [overScannedItems, sortByRecentScan, activeScanOrder]);
+
+  const activeLastScanHiddenLabel = useMemo(() => {
+    if (!activeLastScan) return null;
+    if (activeLastScan.status === 'extra') {
+      return detailFilter === 'COCOK' ? 'filter "Cocok" aktif' : null;
+    }
+    const visible = displayedComparisonData.some(
+      (it) => (it.sku || '').trim().toUpperCase() === activeLastScan.sku.trim().toUpperCase()
+    );
+    if (visible) return null;
+    return detailFilter === 'COCOK' ? 'filter "Cocok" aktif' : 'filter "Selisih" aktif';
+  }, [activeLastScan, detailFilter, displayedComparisonData]);
 
   const summary = useMemo(() => {
     if (!activeDraft) {
@@ -948,6 +1043,21 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
     }
 
     const cleanSku = sku.toUpperCase();
+    const draftId = activeDraft.id;
+    const nowTime = (() => {
+      try {
+        return new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+      } catch {
+        return '';
+      }
+    })();
+    scanSeqCounterRef.current += 1;
+    const nextSeq = scanSeqCounterRef.current;
+
     const foundInSj = activeDraft.items.find(
       item => item.sku.toUpperCase() === cleanSku
     );
@@ -956,9 +1066,17 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
       // Ada di Surat Jalan -> Tambah Qty Scan
       const currentQty = activeDraft.scanQty[foundInSj.sku] ?? 0;
       const nextQty = currentQty + 1;
+      const masterProduct = productCatalogMap.get(cleanSku);
+      const displayName = resolveProductName(cleanSku, foundInSj.nama_produk, masterProduct);
+      const resolvedSize = resolveProductDisplaySize(
+        cleanSku,
+        foundInSj.size,
+        masterProduct?.s ? String(masterProduct.s) : ((masterProduct as any)?.size ? String((masterProduct as any).size) : undefined)
+      );
+      const displaySize = (resolvedSize && resolvedSize !== '-') ? resolvedSize : '-';
 
       setDrafts(prev => prev.map(d => {
-        if (d.id === activeDraft.id) {
+        if (d.id === draftId) {
           const prevVal = d.scanQty[foundInSj.sku] ?? 0;
           return {
             ...d,
@@ -969,9 +1087,30 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
         return d;
       }));
 
+      setScanOrderByDraft(prev => ({
+        ...prev,
+        [draftId]: { ...(prev[draftId] || {}), [cleanSku]: nextSeq },
+      }));
+      setLastScanByDraft(prev => ({
+        ...prev,
+        [draftId]: {
+          seq: nextSeq,
+          sku: foundInSj.sku,
+          nama_produk: displayName,
+          size: displaySize,
+          qty_sj: foundInSj.qty_sj,
+          qty_scan: nextQty,
+          status:
+            nextQty > foundInSj.qty_sj
+              ? 'over'
+              : nextQty === foundInSj.qty_sj
+              ? 'complete'
+              : 'progress',
+          timestamp: nowTime,
+        },
+      }));
+
       if (nextQty > foundInSj.qty_sj) {
-        const masterProduct = buildProductLookupMap(productCatalog).get(cleanSku);
-        const displayName = resolveProductName(cleanSku, foundInSj.nama_produk, masterProduct);
         playErrorBeep();
         onShowToast(
           `⚠️ SKU "${foundInSj.sku}" (${displayName}) melebihi Qty SJ (SJ: ${foundInSj.qty_sj}, Scan: ${nextQty}, Lebih +${nextQty - foundInSj.qty_sj})`,
@@ -982,7 +1121,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
       }
     } else {
       // TIDAK ADA DI SURAT JALAN -> Cari nama produk di master catalog
-      const masterProduct = buildProductLookupMap(productCatalog).get(cleanSku);
+      const masterProduct = productCatalogMap.get(cleanSku);
 
       const baseName = resolveProductName(cleanSku, undefined, masterProduct);
 
@@ -998,9 +1137,10 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
         : formatProductNameWithSize(baseName, effectiveSize || undefined);
 
       const resolvedCategory = masterProduct?.category || masterProduct?.c || 'Lainnya';
+      const nextUnexpQty = (activeDraft.unexpected?.[sku]?.qty || 0) + 1;
 
       setDrafts(prev => prev.map(d => {
-        if (d.id === activeDraft.id) {
+        if (d.id === draftId) {
           const currentVal = d.unexpected[sku] || { qty: 0 };
           return {
             ...d,
@@ -1019,19 +1159,38 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
         return d;
       }));
 
+      setScanOrderByDraft(prev => ({
+        ...prev,
+        [draftId]: { ...(prev[draftId] || {}), [cleanSku]: nextSeq },
+      }));
+      setLastScanByDraft(prev => ({
+        ...prev,
+        [draftId]: {
+          seq: nextSeq,
+          sku,
+          nama_produk: resolvedName,
+          size: effectiveSize || '-',
+          qty_sj: 0,
+          qty_scan: nextUnexpQty,
+          status: 'extra',
+          timestamp: nowTime,
+        },
+      }));
+
       playErrorBeep();
       onShowToast(`⚠️ SKU "${sku}" (${resolvedName}) tidak ada di SJ (dicatat sebagai Lebih)`, 'warning');
     }
-  }, [activeDraft, productCatalog, onShowToast]);
+  }, [activeDraft, productCatalogMap, onShowToast]);
 
   const handleManualQty = (sku: string, value: number) => {
     if (!activeDraft) return;
+    const draftId = activeDraft.id;
     const nextVal = Math.max(0, value);
     const prevVal = activeDraft.scanQty[sku] ?? 0;
     const foundItem = activeDraft.items.find((i) => i.sku === sku);
 
     setDrafts(prev => prev.map(d => {
-      if (d.id === activeDraft.id) {
+      if (d.id === draftId) {
         return {
           ...d,
           scanQty: { ...d.scanQty, [sku]: nextVal },
@@ -1040,6 +1199,25 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
       }
       return d;
     }));
+
+    // Keep spotlight synced WITHOUT changing scanOrderByDraft so rows never jump on manual +/-
+    setLastScanByDraft(prev => {
+      const curr = prev[draftId];
+      if (!curr || curr.sku !== sku || !foundItem) return prev;
+      return {
+        ...prev,
+        [draftId]: {
+          ...curr,
+          qty_scan: nextVal,
+          status:
+            nextVal > foundItem.qty_sj
+              ? 'over'
+              : nextVal === foundItem.qty_sj
+              ? 'complete'
+              : 'progress',
+        },
+      };
+    });
 
     if (foundItem && nextVal > prevVal && nextVal > foundItem.qty_sj) {
       playErrorBeep();
@@ -1052,8 +1230,9 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
 
   const handleManualUnexpectedQty = (sku: string, value: number) => {
     if (!activeDraft) return;
+    const draftId = activeDraft.id;
     setDrafts(prev => prev.map(d => {
-      if (d.id === activeDraft.id) {
+      if (d.id === draftId) {
         if (value <= 0) {
           const unexp = { ...d.unexpected };
           delete unexp[sku];
@@ -1070,18 +1249,45 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
       }
       return d;
     }));
+
+    setLastScanByDraft(prev => {
+      const curr = prev[draftId];
+      if (!curr || curr.sku !== sku) return prev;
+      if (value <= 0) {
+        return { ...prev, [draftId]: null };
+      }
+      return {
+        ...prev,
+        [draftId]: { ...curr, qty_scan: value, status: 'extra' },
+      };
+    });
   };
 
   const handleRemoveUnexpected = (sku: string) => {
     if (!activeDraft) return;
+    const draftId = activeDraft.id;
     setDrafts(prev => prev.map(d => {
-      if (d.id === activeDraft.id) {
+      if (d.id === draftId) {
         const unexp = { ...d.unexpected };
         delete unexp[sku];
         return { ...d, unexpected: unexp, updated_at: new Date().toISOString() };
       }
       return d;
     }));
+
+    setLastScanByDraft(prev => {
+      const curr = prev[draftId];
+      if (!curr || curr.sku !== sku) return prev;
+      return { ...prev, [draftId]: null };
+    });
+  };
+
+  const handleUndoLastScan = (scan: LastScanSpotlightData) => {
+    if (scan.status === 'extra') {
+      handleManualUnexpectedQty(scan.sku, Math.max(0, scan.qty_scan - 1));
+    } else {
+      handleManualQty(scan.sku, Math.max(0, scan.qty_scan - 1));
+    }
   };
 
   // ==========================================
@@ -1222,6 +1428,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
         });
 
         // Hapus dari antrean draft karena scan fisik sudah selesai
+        clearDraftScanTracking([activeDraft.id]);
         deleteSJDraft(activeDraft.id);
         setDrafts(prev => prev.filter(d => d.id !== activeDraft.id));
         setSelectedDraftIds(prev => {
@@ -1372,6 +1579,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
           return [...succeededRecords, ...remaining];
         });
 
+        clearDraftScanTracking(Array.from(succeededDraftIds));
         succeededDraftIds.forEach(id => deleteSJDraft(id));
         setDrafts(prev => prev.filter(d => !succeededDraftIds.has(d.id)));
         setSelectedDraftIds(prev => {
@@ -2646,6 +2854,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                             confirmLabel: `Hapus ${targetCount} Draft`,
                             isDanger: true,
                             onConfirm: () => {
+                              clearDraftScanTracking(Array.from(selectedDraftIds));
                               selectedDraftIds.forEach(id => deleteSJDraft(id));
                               setDrafts(prev => prev.filter(d => !selectedDraftIds.has(d.id)));
                               if (activeDraftId && selectedDraftIds.has(activeDraftId)) {
@@ -2795,6 +3004,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                                   confirmLabel: 'Hapus Draft',
                                   isDanger: true,
                                   onConfirm: () => {
+                                    clearDraftScanTracking([draft.id]);
                                     deleteSJDraft(draft.id);
                                     setDrafts(prev => prev.filter(d => d.id !== draft.id));
                                     setSelectedDraftIds(prev => {
@@ -2877,6 +3087,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                             confirmLabel: 'Reset Scan',
                             isDanger: true,
                             onConfirm: () => {
+                              clearDraftScanTracking([activeDraft.id]);
                               setDrafts(prev => prev.map(d => d.id === activeDraft.id ? { ...d, scanQty: {}, unexpected: {} } : d));
                               onShowToast('Hasil scan direset.', 'info');
                             }
@@ -2897,6 +3108,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                             confirmLabel: 'Hapus Draft',
                             isDanger: true,
                             onConfirm: () => {
+                              clearDraftScanTracking([activeDraft.id]);
                               deleteSJDraft(activeDraft.id);
                               setDrafts(prev => prev.filter(d => d.id !== activeDraft.id));
                               setActiveDraftId(null);
@@ -2969,9 +3181,23 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                     products={[]}
                     placeholder="Scan barcode atau ketik SKU..."
                   />
-                  <p className="text-[11px] text-slate-400 leading-snug">
-                    Tiap scan otomatis +1 qty. Item di luar SJ atau melebihi Qty SJ memicu suara pengingat.
-                  </p>
+                  {activeLastScan ? (
+                    <LastScanSpotlightCard
+                      scan={activeLastScan}
+                      compact
+                      hiddenByFilterLabel={activeLastScanHiddenLabel}
+                      onShowAllFilter={() => setDetailFilter('ALL')}
+                      onUndoLastScan={handleUndoLastScan}
+                      onDismiss={() => {
+                        if (!activeDraftId) return;
+                        setLastScanByDraft(prev => ({ ...prev, [activeDraftId]: null }));
+                      }}
+                    />
+                  ) : (
+                    <p className="text-[11px] text-slate-400 leading-snug">
+                      Tiap scan otomatis +1 qty dan naik ke paling atas daftar produk. Item di luar SJ atau melebihi Qty SJ memicu suara pengingat.
+                    </p>
+                  )}
                 </div>
 
                 {/* SUMMARY STATS (1 BARIS: TOTAL SJ | TOTAL SCAN | TOTAL SELISIH UNTUK SELULER & DESKTOP) */}
@@ -3066,7 +3292,20 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                         Komparasi ({comparisonData.length} SKU)
                       </span>
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setSortByRecentScan(prev => !prev)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-extrabold border inline-flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap mr-1 ${
+                          sortByRecentScan
+                            ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                            : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                        }`}
+                        title="Klik untuk beralih urutan antara Scan Terbaru di Atas dan Urutan SJ asli"
+                      >
+                        <ArrowUpDown className="w-3 h-3 shrink-0" />
+                        <span>{sortByRecentScan ? 'Scan Terbaru di Atas' : 'Urutan SJ'}</span>
+                      </button>
                       {([
                         { id: 'ALL', label: 'Semua' },
                         { id: 'COCOK', label: `Cocok (${summary.cocok})` },
@@ -3109,7 +3348,11 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
 
                       <div className="space-y-2">
                         {/* 1. Item Di Luar Surat Jalan */}
-                        {Object.entries(activeDraft.unexpected || {}).map(([sku, val]) => (
+                        {sortedUnexpectedEntries.map(([sku, val]) => {
+                          const isLastUnexp =
+                            activeLastScan?.status === 'extra' &&
+                            activeLastScan.sku.trim().toUpperCase() === sku.trim().toUpperCase();
+                          return (
                           <div key={`unexp-${sku}`} className="flex flex-col sm:flex-row sm:items-center justify-between bg-white dark:bg-[#131d31] border border-amber-300 dark:border-amber-700/80 rounded-xl p-3 shadow-2xs gap-2.5">
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -3117,6 +3360,15 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                                 <span className="text-[10px] font-extrabold px-1.5 py-0.5 bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-400 rounded border border-amber-300 dark:border-amber-800">
                                   Di Luar SJ
                                 </span>
+                                {isLastUnexp && activeLastScan && (
+                                  <span
+                                    key={activeLastScan.seq}
+                                    className="wms-scan-flash inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-rose-600 text-white"
+                                  >
+                                    <span>Baru Discan</span>
+                                    {activeLastScan.timestamp ? <span className="font-mono font-semibold opacity-90">{activeLastScan.timestamp}</span> : null}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-xs text-slate-700 dark:text-slate-200 line-clamp-2 mt-0.5 font-semibold">
                                 {val.nama || 'Produk Master'}
@@ -3162,10 +3414,15 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                               </button>
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
 
                         {/* 2. Item Ada di SJ namun Qty Scan > Qty SJ */}
-                        {overScannedItems.map((item) => (
+                        {sortedOverScannedItems.map((item) => {
+                          const isLastOver =
+                            activeLastScan?.status === 'over' &&
+                            activeLastScan.sku.trim().toUpperCase() === item.sku.trim().toUpperCase();
+                          return (
                           <div key={`over-${item.sku}`} className="flex flex-col sm:flex-row sm:items-center justify-between bg-white dark:bg-[#131d31] border border-rose-300 dark:border-rose-800/80 rounded-xl p-3 shadow-2xs gap-2.5">
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -3180,6 +3437,15 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                                 <span className="text-[10px] font-extrabold px-1.5 py-0.5 bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 rounded border border-rose-300 dark:border-rose-800">
                                   Lebih (+{item.selisih})
                                 </span>
+                                {isLastOver && activeLastScan && (
+                                  <span
+                                    key={activeLastScan.seq}
+                                    className="wms-scan-flash inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-amber-500 text-white"
+                                  >
+                                    <span>Baru Discan</span>
+                                    {activeLastScan.timestamp ? <span className="font-mono font-semibold opacity-90">{activeLastScan.timestamp}</span> : null}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex flex-wrap items-center gap-2 mt-0.5">
                                 <span className="font-mono text-[11px] font-black text-rose-800 dark:text-rose-300">{item.sku}</span>
@@ -3228,29 +3494,43 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                               </button>
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
 
                   {/* TAMPILAN SELULER: KARTU ITEM TANPA GESER SAMPING */}
                   <div className="sm:hidden divide-y divide-slate-100 dark:divide-slate-800">
-                    {comparisonData.filter(item => {
-                      if (detailFilter === 'ALL') return true;
-                      if (detailFilter === 'COCOK') return item.status === 'COCOK';
-                      if (detailFilter === 'SELISIH') return item.status === 'KURANG' || item.status === 'LEBIH';
-                      return true;
-                    }).map(item => {
+                    {displayedComparisonData.map(item => {
                       const lk = lookupProductBySku(item.sku, productCatalog, item.nama_produk, item.size);
                       const displaySize = lk.found
                         ? (lk.size || '-')
                         : (isRealSize(item.size) && !isCorruptedColorCodeSize(item.sku, item.size) && item.size !== 'Default' ? item.size : '-');
+                      const isLastScanned = Boolean(
+                        activeLastScan &&
+                        activeLastScan.status !== 'extra' &&
+                        activeLastScan.sku.trim().toUpperCase() === item.sku.trim().toUpperCase()
+                      );
+                      const hlCardClass = item.status === 'LEBIH'
+                        ? 'border-l-4 border-l-amber-500 bg-amber-50/80 dark:bg-amber-950/35'
+                        : item.status === 'COCOK'
+                        ? 'border-l-4 border-l-emerald-500 bg-emerald-50/75 dark:bg-emerald-950/35'
+                        : 'border-l-4 border-l-indigo-500 bg-indigo-50/75 dark:bg-indigo-950/35';
+                      const hlBadgeClass = item.status === 'LEBIH'
+                        ? 'bg-amber-500 text-white'
+                        : item.status === 'COCOK'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-indigo-600 text-white';
                       return (
                         <div
                           key={`mob-${item.sku}`}
-                          className={`p-3.5 space-y-2.5 ${item.status === 'COCOK' ? 'bg-emerald-50/35 dark:bg-emerald-950/10' :
-                            item.status === 'KURANG' ? 'bg-rose-50/35 dark:bg-rose-950/10' :
-                              item.status === 'LEBIH' ? 'bg-amber-50/35 dark:bg-amber-950/10' : ''
+                          className={`p-3.5 space-y-2.5 ${
+                            isLastScanned
+                              ? hlCardClass
+                              : item.status === 'COCOK' ? 'bg-emerald-50/35 dark:bg-emerald-950/10' :
+                                item.status === 'KURANG' ? 'bg-rose-50/35 dark:bg-rose-950/10' :
+                                  item.status === 'LEBIH' ? 'bg-amber-50/35 dark:bg-amber-950/10' : ''
                           }`}
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -3265,10 +3545,19 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                                   </span>
                                 )}
                               </div>
-                              <div className="mt-1">
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                 <span className="font-mono text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
                                   {item.sku}
                                 </span>
+                                {isLastScanned && activeLastScan && (
+                                  <span
+                                    key={activeLastScan.seq}
+                                    className={`wms-scan-flash inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold ${hlBadgeClass}`}
+                                  >
+                                    <span>Baru Discan</span>
+                                    {activeLastScan.timestamp ? <span className="font-mono font-semibold opacity-90">{activeLastScan.timestamp}</span> : null}
+                                  </span>
+                                )}
                               </div>
                             </div>
                             <div className="shrink-0">
@@ -3337,23 +3626,37 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {comparisonData.filter(item => {
-                          if (detailFilter === 'ALL') return true;
-                          if (detailFilter === 'COCOK') return item.status === 'COCOK';
-                          if (detailFilter === 'SELISIH') return item.status === 'KURANG' || item.status === 'LEBIH';
-                          return true;
-                        }).map(item => {
+                        {displayedComparisonData.map(item => {
                           const lk = lookupProductBySku(item.sku, productCatalog, item.nama_produk, item.size);
                           const displaySize = lk.found
                             ? (lk.size || '-')
                             : (isRealSize(item.size) && !isCorruptedColorCodeSize(item.sku, item.size) && item.size !== 'Default' ? item.size : '-');
+                          const isLastScanned = Boolean(
+                            activeLastScan &&
+                            activeLastScan.status !== 'extra' &&
+                            activeLastScan.sku.trim().toUpperCase() === item.sku.trim().toUpperCase()
+                          );
+                          const hlRowClass = item.status === 'LEBIH'
+                            ? 'border-l-4 border-l-amber-500 bg-amber-50/80 dark:bg-amber-950/35'
+                            : item.status === 'COCOK'
+                            ? 'border-l-4 border-l-emerald-500 bg-emerald-50/75 dark:bg-emerald-950/35'
+                            : 'border-l-4 border-l-indigo-500 bg-indigo-50/75 dark:bg-indigo-950/35';
+                          const hlBadgeClass = item.status === 'LEBIH'
+                            ? 'bg-amber-500 text-white'
+                            : item.status === 'COCOK'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-indigo-600 text-white';
                           return (
                           <tr
                             key={item.sku}
-                            className={`transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40 ${item.status === 'COCOK' ? 'bg-emerald-50/40 dark:bg-emerald-950/10' :
-                                item.status === 'KURANG' ? 'bg-rose-50/40 dark:bg-rose-950/10' :
-                                  item.status === 'LEBIH' ? 'bg-amber-50/40 dark:bg-amber-950/10' : ''
-                              }`}
+                            className={`transition-colors ${
+                              isLastScanned
+                                ? hlRowClass
+                                : `hover:bg-slate-50/80 dark:hover:bg-slate-800/40 ${item.status === 'COCOK' ? 'bg-emerald-50/40 dark:bg-emerald-950/10' :
+                                    item.status === 'KURANG' ? 'bg-rose-50/40 dark:bg-rose-950/10' :
+                                      item.status === 'LEBIH' ? 'bg-amber-50/40 dark:bg-amber-950/10' : ''
+                                  }`
+                            }`}
                           >
                             {/* 1. Nama Produk + Size (1 Baris) */}
                             <td className="px-3.5 py-3 min-w-[220px] align-middle">
@@ -3364,6 +3667,15 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                                 {displaySize !== '-' && (
                                   <span className="inline-block px-1.5 py-0.5 rounded-md font-mono text-[11px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shrink-0">
                                     {displaySize}
+                                  </span>
+                                )}
+                                {isLastScanned && activeLastScan && (
+                                  <span
+                                    key={activeLastScan.seq}
+                                    className={`wms-scan-flash inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${hlBadgeClass}`}
+                                  >
+                                    <span>Baru Discan</span>
+                                    {activeLastScan.timestamp ? <span className="font-mono font-semibold opacity-90">{activeLastScan.timestamp}</span> : null}
                                   </span>
                                 )}
                               </div>

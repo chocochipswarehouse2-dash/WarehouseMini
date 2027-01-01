@@ -1,11 +1,11 @@
 {
-  "version": "v4.26.1",
-  "versionCode": 42601,
+  "version": "v4.27.0",
+  "versionCode": 42700,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42601-2059",
-  "releaseTitle": "WMS v4.26.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42700-2101",
+  "releaseTitle": "WMS v4.27.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah proteksi penuh offline outbox, auto-save draft per akun login, dan beforeunload guard pada Label Paket Store"
+    "Pengecekan SJ Store & Warehouse Loading Dock: produk yang baru discan otomatis naik ke paling atas daftar produk + kartu konfirmasi Baru Discan (qty/progress, efek flash scan ulang & tombol cepat -1)"
   ],
   "minSupportedVersion": "v2.0.0"
 }
