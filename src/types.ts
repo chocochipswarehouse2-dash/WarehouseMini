@@ -39,6 +39,7 @@ export type ActivePage =
   | 'balancing_analytics'
   | 'trello_up'
   | 'sop_workflow'
+  | 'log_aktivitas'
   | 'live_chat'
   | 'pengaturan_sistem';
 
@@ -173,7 +174,11 @@ export type UserPermissionKey =
   | 'action_edit_master'
   | 'action_delete_master'
   | 'action_manage_chat_groups'
-  | 'action_access_wms_ai';
+  | 'action_access_wms_ai'
+  // LOG AKTIVITAS & AUDIT (DEFAULT KETAT: WAREHOUSE & ADMIN WAREHOUSE)
+  | 'menu_ops_activity_log'
+  | 'action_view_module_activity_drawer'
+  | 'action_view_hr_activity_log';
 
 export type UserPermissions = {
   [K in UserPermissionKey]?: boolean;

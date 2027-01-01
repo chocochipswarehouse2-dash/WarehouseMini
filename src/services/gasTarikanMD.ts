@@ -4,6 +4,7 @@ import { fetchWithDeltaSync } from './gasSync';
 import { saveSJDraftsToDb, loadSJDraftsFromDb, deleteSJDraftFromDb, getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { resolveProductName, resolveProductDisplaySize, extractSizeFromSku, isRealSize, isCorruptedColorCodeSize } from '../utils/sortUtils';
 import { buildProductLookupMap, lookupProductBySku } from '../utils/productLookup';
+import { recordActivity } from './activityLogService';
 
 const CACHE_KEY_RECORDS = 'wms_cached_pengecekan_sj_records';
 const CACHE_KEY_LEGACY = 'wms_cached_tarikan_md';
@@ -270,6 +271,15 @@ export async function deletePengecekanSJFromSupabase(no_sj: string): Promise<boo
     if (!cleanNoSj) return false;
     const encodedNoSj = encodeURIComponent(cleanNoSj);
     await supabaseFetch('pengecekan_sj', 'DELETE', null, `no_sj=eq.${encodedNoSj}`);
+    recordActivity({
+      module: 'pengiriman',
+      subModule: 'pengecekan_sj',
+      action: 'delete',
+      severity: 'critical',
+      entityType: 'pengecekan_sj',
+      entityId: cleanNoSj,
+      summary: `Hapus riwayat pengecekan SJ ${cleanNoSj}`,
+    });
 
     // Hapus juga dari cache lokal (IndexedDB + localStorage)
     try {

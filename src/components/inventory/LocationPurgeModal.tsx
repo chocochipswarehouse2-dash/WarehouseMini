@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { UserSession, StockRealtimeItem } from '../../types';
 import { isSuperadmin } from '../../services/permissions';
+import { recordActivity } from '../../services/activityLogService';
 import {
   KNOWN_BLOCKS,
   LocationPurgeSelection,
@@ -337,6 +338,42 @@ export const LocationPurgeModal: React.FC<LocationPurgeModalProps> = ({
       const result = await purgeLogsByLocations(targetLocations, operator, deletePendingSo);
 
       if (result.success) {
+        try {
+          const snapshotItems = (previewData?.stockItems || []).map((item) => {
+            const pInfo = lookupProductBySku(item.sku, undefined, item.nama_produk);
+            return {
+              lokasi: item.lokasi || '-',
+              sku: item.sku || '-',
+              nama_produk: pInfo.nama_produk || item.nama_produk || '-',
+              size: pInfo.size && pInfo.size !== '-' ? pInfo.size : '-',
+              qty_before: Number(item.sisa_stok ?? 0),
+              qty_after: 0,
+            };
+          });
+          const totalPurgedQty = snapshotItems.reduce((acc, r) => acc + Math.max(0, Number(r.qty_before || 0)), 0);
+          recordActivity({
+            module: 'inventory',
+            subModule: 'purge_lokasi',
+            action: 'delete',
+            severity: 'critical',
+            entityType: 'location_purge',
+            entityId: targetLocations.slice(0, 3).join(', ') + (targetLocations.length > 3 ? ` (+${targetLocations.length - 3})` : ''),
+            entityLabel: `${targetLocations.length} lokasi`,
+            stageFrom: `${totalPurgedQty} pcs`,
+            stageTo: '0 pcs',
+            summary: `Purge ${targetLocations.length} lokasi (${snapshotItems.length} SKU · ${totalPurgedQty} pcs dihapus)`,
+            changes: {
+              'Lokasi': [targetLocations.join(', ').slice(0, 120), 'Dibersihkan (0 pcs)'],
+              'Total SKU': [String(snapshotItems.length), '0'],
+              'Total Qty': [`${totalPurgedQty} pcs`, '0 pcs'],
+              'Hapus Pending SO': [deletePendingSo ? 'Ya' : 'Tidak', deletePendingSo ? 'Dihapus' : 'Dipertahankan'],
+            },
+            itemsSnapshot: snapshotItems,
+            snapshotKind: 'purge_lokasi',
+            snapshotTitle: `Produk Dihapus — Purge ${targetLocations.length} Lokasi`,
+          });
+        } catch {}
+
         onNotify(
           `Berhasil! Seluruh log di ${targetLocations.length} lokasi telah dihapus. Stok fisik rak tersebut kini bersih 0 pcs.`,
           'success'

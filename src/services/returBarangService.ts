@@ -2,6 +2,7 @@ import { supabaseFetch, fetchSupabaseWatermark } from './supabase';
 import { getGdriveConfig } from './gdriveUpload';
 import { getFonnteConfig } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
+import { recordActivity } from './activityLogService';
 
 export interface ReturOriginalItem {
   id: string;
@@ -915,6 +916,16 @@ export async function submitReturOrder(
       const dedicatedPayload = serializeReturToDedicatedPayload(order, true);
       await supabaseFetch('retur_barang', 'POST', [dedicatedPayload]);
       invalidateReturOrdersCache();
+      recordActivity({
+        module: 'resolusi',
+        subModule: 'retur_barang',
+        action: 'create',
+        severity: 'info',
+        entityType: 'retur_barang',
+        entityId: order.no_retur,
+        stageTo: 'Diterima',
+        summary: `Buat data retur barang ${order.no_retur}`,
+      });
       return { success: true, message: 'Data Retur Barang berhasil disimpan ke tabel retur_barang' };
     }
 
@@ -940,6 +951,17 @@ export async function updateReturOrder(
         : `no_retur=eq.${encodeURIComponent(order.no_retur)}`;
       await supabaseFetch('retur_barang', 'PATCH', dedicatedPayload, filter);
       invalidateReturOrdersCache();
+      recordActivity({
+        module: 'resolusi',
+        subModule: 'retur_barang',
+        action: 'status',
+        severity: 'info',
+        entityType: 'retur_barang',
+        entityId: order.no_retur,
+        stageTo: order.status,
+        summary: `Perbarui retur barang ${order.no_retur} (${order.status})`,
+        after: { status: order.status, no_resi: order.no_resi, produk_pengganti: (order.produk_pengganti || []).map((p) => `${p.sku} x${p.qty}`).join(', ') },
+      });
       return { success: true, message: 'Data Retur Barang berhasil diperbarui' };
     }
 

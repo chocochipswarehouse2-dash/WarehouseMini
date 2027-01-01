@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.27.4",
-  "versionCode": 42704,
+  "version": "v4.28.0",
+  "versionCode": 42800,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42704-2150",
-  "releaseTitle": "WMS v4.27.4 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42800-2158",
+  "releaseTitle": "WMS v4.28.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Standardisasi UI form Alteration & Repair (tema standar Light/Dark, anti-slop, FormSegmentedControl, ResponsiveSelect) & kunci pilihan Store untuk akun Store"
+    "Sistem Log Aktivitas Terpadu lintas seluruh modul WMS (Drawer per halaman, Timeline Siklus Pesanan, Pusat Audit Global, Detail Snapshot Purge/Hapus/SO + Export CSV, default akses ketat Warehouse & Admin Warehouse, 0 egress idle di Supabase B + fallback)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.27.4",
+    "versionCode": 42704,
+    "buildDate": "1 Januari 2027",
+    "buildHash": "wms-270101-v42704-2150",
+    "releaseTitle": "WMS v4.27.4 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Standardisasi UI form Alteration & Repair (tema standar Light/Dark, anti-slop, FormSegmentedControl, ResponsiveSelect) & kunci pilihan Store untuk akun Store"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.27.3",
     "versionCode": 42703,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.25.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tambah badge Uji coba pada sub-tab Layanan Store selain Label Paket"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.25.0",
-    "versionCode": 42500,
-    "buildDate": "1 Januari 2027",
-    "buildHash": "wms-270101-v42500-2032",
-    "releaseTitle": "WMS v4.25.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Upgrade Label Paket Store: histori input per user login, field Nama PIC Store non-cetak, cetak ulang/edit/duplikat/export rekap, dan Auto-Fill terisolasi per akun login"
     ],
     "minSupportedVersion": "v2.0.0"
   }

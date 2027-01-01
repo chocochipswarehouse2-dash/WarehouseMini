@@ -38,6 +38,7 @@ import {
   DEFAULT_BLOK_F_PICKING_WA_GROUP,
 } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
+import { recordActivity } from './activityLogService';
 import { reconcilePendingPickingWithWaLogs } from './pickingSync';
 import {
   expandBatchIdsWithBlokF,
@@ -1264,6 +1265,17 @@ export async function submitManualShipment(payload: ManualShipmentOrder): Promis
     // Broadcast instan ke Laptop & HP Admin yang sedang aktif (< 100ms)
     globalRealtimeStore.broadcastEvent('new_manual_shipment', submitPayload).catch(() => {});
 
+    invalidateManualShipmentsCache();
+    recordActivity({
+      module: 'pesanan',
+      subModule: 'manual_shipment',
+      action: 'create',
+      severity: 'info',
+      entityType: 'manual_shipment',
+      entityId: payload.no_pesanan,
+      stageTo: 'Baru',
+      summary: `Buat pesanan manual ${payload.no_pesanan} (${(payload.items || []).length} SKU)`,
+    });
     return { success: true, message: 'Berhasil menyimpan data ke Supabase' };
   } catch (err: any) {
     return { success: false, message: err.message || 'Gagal menyimpan ke Supabase' };
@@ -1821,6 +1833,17 @@ export async function updateShipmentStatus(idOrNoPesanan: string, status: string
     } else if (dbStatus === 'batal') {
       autoClosePickingTasksForBatches([idOrNoPesanan], 'all_cancelled').catch(() => {});
     }
+    recordActivity({
+      module: 'pesanan',
+      subModule: 'manual_shipment',
+      action: 'status',
+      severity: dbStatus === 'batal' ? 'warning' : 'info',
+      entityType: 'manual_shipment',
+      entityId: idOrNoPesanan,
+      stageTo: dbStatus === 'dikirim' ? 'Selesai / Dikirim' : dbStatus === 'batal' ? 'Dibatalkan' : dbStatus,
+      summary: `Ubah status pesanan ${idOrNoPesanan} → ${dbStatus}`,
+      changes: { status: ['(sebelumnya)', dbStatus] },
+    });
     return true;
   } catch (err) {
     console.warn('Error updateShipmentStatus', err);
@@ -1862,6 +1885,19 @@ export async function updateShipmentResi(idOrNoPesanan: string, resi: string, ti
           autoClosePickingTasksForBatches([idOrNoPesanan], 'packed_or_shipped').catch(() => {});
         });
     }
+    recordActivity({
+      module: 'pesanan',
+      subModule: 'manual_shipment',
+      action: 'update',
+      severity: 'info',
+      entityType: 'manual_shipment',
+      entityId: idOrNoPesanan,
+      stageTo: cleanResi ? 'Selesai / Dikirim' : 'Diproses',
+      summary: cleanResi
+        ? `Input/ubah resi ${idOrNoPesanan}: ${cleanResi}`
+        : `Kosongkan resi ${idOrNoPesanan}`,
+      changes: { no_resi: ['(sebelumnya)', cleanResi || '(kosong)'] },
+    });
     return true;
   } catch (err) {
     console.warn('Error updateShipmentResi', err);
@@ -1953,6 +1989,16 @@ export async function deleteManualShipment(no_pesanan: string): Promise<boolean>
   try {
     await supabaseFetch('manual_shipment', 'DELETE', null, `no_pesanan=eq.${no_pesanan}`);
     invalidateManualShipmentsCache();
+    recordActivity({
+      module: 'pesanan',
+      subModule: 'manual_shipment',
+      action: 'delete',
+      severity: 'critical',
+      entityType: 'manual_shipment',
+      entityId: no_pesanan,
+      summary: `Hapus pesanan manual ${no_pesanan}`,
+      changes: { status: ['Aktif', 'Dihapus'] },
+    });
     return true;
   } catch (err) {
     console.warn('Error deleteManualShipment', err);
@@ -2123,6 +2169,22 @@ export async function editManualShipment(payload: ManualShipmentOrder): Promise<
 
     await supabaseFetch('manual_shipment', 'PATCH', patchPayload, filter);
     invalidateManualShipmentsCache();
+    recordActivity({
+      module: 'pesanan',
+      subModule: 'manual_shipment',
+      action: 'update',
+      severity: 'info',
+      entityType: 'manual_shipment',
+      entityId: payload.no_pesanan,
+      summary: `Edit pesanan manual ${payload.no_pesanan}`,
+      after: {
+        status: payload.status,
+        no_resi: payload.no_resi,
+        alamat_tujuan: payload.alamat_tujuan,
+        jasa_kirim: payload.jasa_kirim,
+        catatan: payload.notes_paket,
+      },
+    });
     return { success: true, message: 'Berhasil mengupdate data' };
   } catch (err: any) {
     return { success: false, message: err.message || 'Gagal mengupdate data' };
@@ -2212,6 +2274,18 @@ export async function markManualOrderPackedInDb(params: {
     if (closeTargets.length > 0) {
       autoClosePickingTasksForBatches(closeTargets, 'packed_or_shipped').catch(() => {});
     }
+    recordActivity({
+      module: 'pesanan',
+      subModule: 'manual_shipment',
+      action: 'status',
+      severity: 'info',
+      entityType: 'manual_shipment',
+      entityId: order.no_pesanan || params.idOrNoPesanan,
+      stageFrom: 'Diproses',
+      stageTo: 'Menunggu Pickup',
+      summary: `Packing selesai untuk pesanan ${order.no_pesanan || params.idOrNoPesanan}`,
+      actorOverride: params.packedBy ? { username: params.packedBy, name: params.packedBy } : undefined,
+    });
     return true;
   } catch (err) {
     console.warn('[gasManualShipment] markManualOrderPackedInDb error:', err);
@@ -2469,6 +2543,17 @@ export async function updateItemSjDealpos(orderId: string, itemId: string, noSj:
 
     await supabaseFetch('manual_shipment', 'PATCH', { items: updatedItems, updated_at: nowIso }, filter);
     invalidateManualShipmentsCache();
+    recordActivity({
+      module: 'pesanan',
+      subModule: 'manual_shipment',
+      action: 'update',
+      severity: 'info',
+      entityType: 'manual_shipment',
+      entityId: orderId,
+      summary: `Input No. SJ DealPOS ${noSj} pada pesanan ${orderId}`,
+      changes: { no_sj_dealpos: ['(sebelumnya)', noSj] },
+      actorOverride: updatedBy ? { username: updatedBy, name: updatedBy } : undefined,
+    });
     return { success: true, message: 'Berhasil mengupdate No SJ DealPOS' };
   } catch (err: any) {
     return { success: false, message: err.message || 'Gagal update No SJ DealPOS' };
@@ -2499,6 +2584,17 @@ export async function bulkUpdateOrderSjDealpos(orderId: string, noSj: string, up
 
     await supabaseFetch('manual_shipment', 'PATCH', { items: updatedItems, updated_at: nowIso }, filter);
     invalidateManualShipmentsCache();
+    recordActivity({
+      module: 'pesanan',
+      subModule: 'manual_shipment',
+      action: 'bulk',
+      severity: 'info',
+      entityType: 'manual_shipment',
+      entityId: orderId,
+      summary: `Bulk update No. SJ DealPOS ${noSj} pada seluruh item ${orderId}`,
+      changes: { no_sj_dealpos: ['(sebelumnya)', noSj] },
+      actorOverride: updatedBy ? { username: updatedBy, name: updatedBy } : undefined,
+    });
     return { success: true, message: 'Berhasil bulk update No SJ DealPOS' };
   } catch (err: any) {
     return { success: false, message: err.message || 'Gagal bulk update No SJ DealPOS' };

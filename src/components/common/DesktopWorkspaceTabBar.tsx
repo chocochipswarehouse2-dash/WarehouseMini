@@ -30,6 +30,7 @@ import {
   Search,
   Scale,
   Workflow,
+  History,
   Sun,
   Moon,
   Palette,
@@ -83,6 +84,7 @@ export const WORKSPACE_PAGE_META: Record<string, WorkspacePageMeta> = {
   hr_rekap: { id: 'hr_rekap', label: 'Karyawan, Rekap & Gaji', shortLabel: 'Karyawan & Gaji', icon: BarChart3 },
   roadmap: { id: 'roadmap', label: 'Roadmap Sistem', shortLabel: 'Roadmap', icon: Map },
   sop_workflow: { id: 'sop_workflow', label: 'SOP & Alur Kerja', shortLabel: 'SOP', icon: Workflow },
+  log_aktivitas: { id: 'log_aktivitas', label: 'Log Aktivitas', shortLabel: 'Log Aktivitas', icon: History },
   supabase_migration: { id: 'supabase_migration', label: 'Migrasi Database', shortLabel: 'Migrasi DB', icon: Database, pickerHidden: true },
   packing: { id: 'packing', label: 'Packing & Scan Paket', shortLabel: 'Packing', icon: Package },
   pengaturan_sistem: { id: 'pengaturan_sistem', label: 'Pengaturan Sistem', shortLabel: 'Pengaturan', icon: Settings },
@@ -110,6 +112,8 @@ interface DesktopWorkspaceTabBarProps {
   onOpenMenuSearch?: () => void;
   onOpenAiModal?: () => void;
   onOpenNotificationHub?: () => void;
+  onOpenActivityDrawer?: () => void;
+  activityDrawerTitle?: string;
   darkMode?: boolean;
   onToggleDarkMode?: () => void;
   onOpenThemePicker?: () => void;
@@ -127,6 +131,8 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
   onOpenMenuSearch,
   onOpenAiModal,
   onOpenNotificationHub,
+  onOpenActivityDrawer,
+  activityDrawerTitle,
   darkMode = false,
   onToggleDarkMode,
   onOpenThemePicker,
@@ -374,6 +380,18 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
             aria-label="Pengaturan Tampilan dan Tema"
           >
             <Palette className="w-3.5 h-3.5 shrink-0" />
+          </button>
+        )}
+
+        {onOpenActivityDrawer && (
+          <button
+            type="button"
+            onClick={onOpenActivityDrawer}
+            className="flex items-center justify-center w-7 h-7 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            title={activityDrawerTitle || 'Riwayat Aktivitas Halaman Ini'}
+            aria-label="Buka Riwayat Aktivitas"
+          >
+            <History className="w-3.5 h-3.5 shrink-0" />
           </button>
         )}
 

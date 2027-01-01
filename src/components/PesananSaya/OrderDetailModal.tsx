@@ -26,7 +26,10 @@ import {
   BellRing,
   Wrench,
 } from 'lucide-react';
-import { ManualShipmentItem, ManualShipmentOrder, ProductItem } from '../../types';
+import { ManualShipmentItem, ManualShipmentOrder, ProductItem, UserSession } from '../../types';
+import { canAccessModuleActivityDrawer } from '../../services/permissions';
+import { getActiveActivitySession } from '../../services/activityLogService';
+import { EntityLifecycleTimeline } from '../activity/EntityLifecycleTimeline';
 import { OutletItem, getValidPersonPicName, isMarketplaceFulfillmentItem } from '../../services/gasManualShipment';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
@@ -79,6 +82,7 @@ export interface OrderDetailModalProps {
   onPrintSjStruk: (order: ManualShipmentOrder) => void;
   onToggleStoreItemReceived: (order: ManualShipmentOrder, item: ManualShipmentItem, idx: number, received: boolean) => void;
   onPreviewPhoto: (url: string, photos?: string[]) => void;
+  session?: UserSession | null;
 }
 
 export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
@@ -122,7 +126,11 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   onPrintSjStruk,
   onToggleStoreItemReceived,
   onPreviewPhoto,
+  session,
 }) => {
+  const [showActivityTimeline, setShowActivityTimeline] = React.useState(false);
+  const effectiveSession = session ?? getActiveActivitySession();
+  const canViewTimeline = canAccessModuleActivityDrawer(effectiveSession);
   useEffect(() => {
     if (!order) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -910,6 +918,32 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                   )}
                 </div>
               </section>
+
+              {/* Riwayat Siklus Pesanan (Khusus Warehouse / Admin Warehouse atau izin manual, lazy-load 0 egress saat tertutup) */}
+              {canViewTimeline && order?.no_pesanan && (
+                <section className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowActivityTimeline((prev) => !prev)}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <History className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                      <span>Riwayat Perubahan &amp; Siklus Pesanan</span>
+                    </span>
+                    <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-bold">
+                      {showActivityTimeline ? 'Sembunyikan' : 'Lihat'}
+                    </span>
+                  </button>
+                  {showActivityTimeline && (
+                    <EntityLifecycleTimeline
+                      entityId={order.no_pesanan}
+                      session={effectiveSession}
+                      title="Jejak Pesanan"
+                    />
+                  )}
+                </section>
+              )}
             </div>
           </div>
         </div>

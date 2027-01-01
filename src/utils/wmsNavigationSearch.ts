@@ -12,6 +12,7 @@ import {
   canPacking,
   canProduksi,
   canViewSopWorkflow,
+  canAccessActivityLog,
   hasPermission,
   isStoreAccountSession,
   isSuperadmin,
@@ -180,6 +181,7 @@ export function getAccessibleNavigationItems(session: UserSession | null): WmsSe
   const canCsvBarcode = canAccessPage(session, 'csv_barcode');
   const canCsvDistribusi = canAccessPage(session, 'csv_distribusi');
   const canSopWorkflow = canViewSopWorkflow(session);
+  const canActivityLog = canAccessActivityLog(session);
 
   const canKaryawan = !isStore && canAccessPage(session, 'karyawan');
   const canPresensi = !isStore && canAccessPage(session, 'presensi');
@@ -403,6 +405,17 @@ export function getAccessibleNavigationItems(session: UserSession | null): WmsSe
     keywords: 'sop alur kerja workflow flowchart panduan prosedur inbound distribusi retur perbaikan',
     action: { type: 'page', page: 'sop_workflow' },
     matchPage: 'sop_workflow',
+  });
+
+  pushIf(canActivityLog, {
+    id: 'page_log_aktivitas',
+    title: 'Log Aktivitas',
+    subtitle: 'Jejak perubahan, transisi status pesanan, purge lokasi & audit lintas modul',
+    group: 'halaman',
+    iconKey: 'logs',
+    keywords: 'log aktivitas riwayat audit jejak perubahan history purge hapus status',
+    action: { type: 'page', page: 'log_aktivitas' },
+    matchPage: 'log_aktivitas',
   });
 
   pushIf(userCanAccessSettings, {

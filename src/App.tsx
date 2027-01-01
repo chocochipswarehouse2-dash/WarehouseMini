@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, startTransition } from 'react';
 import confetti from 'canvas-confetti';
 import {
-  Menu, Scan, FileText, ShieldAlert, Package, X, Tag, BellRing, ShoppingBag, Sparkles, Search, Sun, Moon } from 'lucide-react';
+  Menu, Scan, FileText, ShieldAlert, Package, X, Tag, BellRing, ShoppingBag, Sparkles, Search, Sun, Moon, Clock } from 'lucide-react';
 
 import {
   CategoryType,
@@ -20,6 +20,10 @@ import {
 } from './types';
 import RoadmapView from "./components/RoadmapView";
 import { SopWorkflowView } from './components/sop/SopWorkflowView';
+import { ActivityLogView } from './components/activity/ActivityLogView';
+import { ActivityHistoryDrawer } from './components/activity/ActivityHistoryDrawer';
+import { setActivityLogActor, getActivityModuleForPage } from './services/activityLogService';
+import { canAccessActivityLog, canAccessModuleActivityDrawer } from './services/permissions';
 import { fetchSopAccessConfig } from './services/sopWorkflowService';
 import { Sidebar } from './components/Sidebar';
 import { UserAvatar } from './components/UserProfileModal';
@@ -275,6 +279,7 @@ const PAGE_TO_PATH: Record<ActivePage, string> = {
   hr_rekap: 'hr-rekap',
   roadmap: 'roadmap',
   sop_workflow: 'sop-workflow',
+  log_aktivitas: 'log-aktivitas',
     penerimaan_barang: 'penerimaan-barang',
   packing: 'packing',
   pengiriman: 'pengiriman',
@@ -356,6 +361,9 @@ const PATH_TO_PAGE: Record<string, ActivePage> = {
   'sop-workflow': 'sop_workflow',
   'sop': 'sop_workflow',
   'alur-kerja': 'sop_workflow',
+  'log-aktivitas': 'log_aktivitas',
+  'activity-log': 'log_aktivitas',
+  'audit-log': 'log_aktivitas',
     'packing': 'packing',
   'pengiriman': 'pengiriman',
   'penerimaan-barang': 'penerimaan_barang',
@@ -830,10 +838,17 @@ export default function App() {
     return () => window.removeEventListener('wms_settings_changed', handleSettingsChanged);
   }, []);
 
-  // Re-check SOP & Alur Kerja access if warehouse updates allowed users
+  // Re-check SOP & Alur Kerja and Log Aktivitas access if permissions change
+  useEffect(() => {
+    setActivityLogActor(session);
+  }, [session]);
+
   useEffect(() => {
     const handleSopAccessChanged = () => {
       if (activePage === 'sop_workflow' && session && !canAccessPage(session, 'sop_workflow')) {
+        setActivePage(getDefaultPageForSession(session));
+      }
+      if (activePage === 'log_aktivitas' && session && !canAccessActivityLog(session)) {
         setActivePage(getDefaultPageForSession(session));
       }
     };
@@ -1443,6 +1458,7 @@ export default function App() {
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
   const [isNotificationHubOpen, setIsNotificationHubOpen] = useState<boolean>(false);
+  const [isActivityDrawerOpen, setIsActivityDrawerOpen] = useState<boolean>(false);
   const [isMenuSearchOpen, setIsMenuSearchOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -5450,6 +5466,18 @@ export default function App() {
               </button>
             )}
 
+            {session && canAccessModuleActivityDrawer(session) && activePage !== 'log_aktivitas' && (
+              <button
+                type="button"
+                onClick={() => setIsActivityDrawerOpen(true)}
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70 active:scale-95 transition-all cursor-pointer shrink-0"
+                title="Riwayat Aktivitas Halaman Ini"
+                aria-label="Riwayat Aktivitas"
+              >
+                <Clock className="w-4 h-4" />
+              </button>
+            )}
+
             {session && (
               <NotificationHubButton
                 onClick={() => setIsNotificationHubOpen(true)}
@@ -5485,6 +5513,12 @@ export default function App() {
             onOpenMenuSearch={() => setIsMenuSearchOpen(true)}
             onOpenAiModal={userCanAccessAi ? () => setIsAiModalOpen(true) : undefined}
             onOpenNotificationHub={() => setIsNotificationHubOpen(true)}
+            onOpenActivityDrawer={
+              canAccessModuleActivityDrawer(session) && activePage !== 'log_aktivitas'
+                ? () => setIsActivityDrawerOpen(true)
+                : undefined
+            }
+            activityDrawerTitle={`Riwayat · ${getWorkspacePageMeta(activePage).label}`}
             darkMode={darkMode}
             onToggleDarkMode={toggleDarkMode}
             onOpenThemePicker={() => setIsThemePickerOpen(true)}
@@ -5836,6 +5870,9 @@ export default function App() {
                         {pageKey === 'sop_workflow' && (
                           <SopWorkflowView session={session} onShowToast={showToast} />
                         )}
+                        {pageKey === 'log_aktivitas' && (
+                          <ActivityLogView session={session} onShowToast={showToast} isActivePage={activePage === 'log_aktivitas'} />
+                        )}
                         {pageKey === 'live_chat' && session && (
                           <LiveChatWorkspace
                             session={session}
@@ -6091,6 +6128,7 @@ export default function App() {
                   {companionPage === 'katalog_produk' && <KatalogProdukView session={session} onNotify={showToast} />}
                   {companionPage === 'roadmap' && <RoadmapView session={session} onShowToast={showToast} />}
                   {companionPage === 'sop_workflow' && <SopWorkflowView session={session} onShowToast={showToast} />}
+                  {companionPage === 'log_aktivitas' && <ActivityLogView session={session} onShowToast={showToast} isActivePage />}
                   {companionPage === 'live_chat' && (
                     <LiveChatWorkspace
                       session={session}
@@ -6721,6 +6759,20 @@ export default function App() {
         session={session}
         activePage={activePage}
         onSelectItem={handleExecuteNavigationItem}
+      />
+
+      {/* Contextual Activity History Drawer (On-Demand, 0 Egress saat tertutup) */}
+      <ActivityHistoryDrawer
+        isOpen={isActivityDrawerOpen}
+        onClose={() => setIsActivityDrawerOpen(false)}
+        session={session}
+        module={getActivityModuleForPage(activePage)}
+        onOpenGlobalLog={
+          canAccessActivityLog(session)
+            ? () => handleSelectPage('log_aktivitas')
+            : undefined
+        }
+        onNotify={showToast}
       />
 
       {/* Custom Confirm Dialog (replaces window.confirm for PWA Builder / TWA compat) */}

@@ -408,6 +408,17 @@ export const PERMISSION_GROUPS = [
     ]
   },
   {
+    id: 'g_ops_audit',
+    title: 'Log Aktivitas & Audit',
+    badge: '🕒',
+    description: 'Kontrol akses lihat riwayat perubahan lintas modul (default khusus Warehouse & Admin Warehouse)',
+    permissions: [
+      { key: 'menu_ops_activity_log', label: 'Menu Pusat Log Aktivitas', description: 'Buka halaman audit global lintas seluruh modul WMS (default khusus Warehouse & Admin Warehouse)', isSuperadminOnly: true },
+      { key: 'action_view_module_activity_drawer', label: 'Tombol & Drawer Riwayat per Halaman', description: 'Buka tombol Riwayat dan timeline siklus dokumen di setiap halaman', isSuperadminOnly: true },
+      { key: 'action_view_hr_activity_log', label: 'Lihat Log Aktivitas HR & Gaji (Sensitif)', description: 'Tampilkan jejak perubahan karyawan, presensi, lembur/cuti, dan slip gaji', isSuperadminOnly: true },
+    ]
+  },
+  {
     id: 'g_action',
     title: 'Action & Ekstra',
     badge: '⚡',
@@ -424,9 +435,17 @@ export const PERMISSION_GROUPS = [
   }
 ];
 
+const OPT_IN_ONLY_PERMISSION_KEYS = new Set<string>([
+  'menu_ops_activity_log',
+  'action_view_module_activity_drawer',
+  'action_view_hr_activity_log',
+]);
+
 export const ALL_PERMISSIONS: Partial<UserPermissions> = PERMISSION_GROUPS.reduce((acc, group) => {
   group.permissions.forEach(p => {
-    acc[p.key as keyof UserPermissions] = true;
+    if (!OPT_IN_ONLY_PERMISSION_KEYS.has(p.key)) {
+      acc[p.key as keyof UserPermissions] = true;
+    }
   });
   return acc;
 }, {} as Partial<UserPermissions>);
@@ -1047,8 +1066,9 @@ export const canViewSopWorkflow = (
 
 export const canAccessPage = (session: UserSession | null, page: ActivePage): boolean => {
   if (!session) return false;
-  // CRITICAL GUARD: SOP & Alur Kerja tidak boleh di-bypass oleh superadmin non-warehouse
+  // CRITICAL GUARD: SOP & Alur Kerja dan Log Aktivitas tidak boleh di-bypass oleh superadmin non-warehouse
   if (page === 'sop_workflow') return canViewSopWorkflow(session);
+  if (page === 'log_aktivitas') return canAccessActivityLog(session);
   if (isSuperadmin(session)) return true;
 
   switch (page) {
@@ -1101,6 +1121,77 @@ export const canAccessPage = (session: UserSession | null, page: ActivePage): bo
     default:
       return false;
   }
+};
+
+export const isWarehouseOrAdminWarehouseDefault = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (isStoreAccountSession(session)) return false;
+  if (isWarehouseAccountOnly(session)) return true;
+
+  const user = String(session.username || '').trim().toLowerCase();
+  const roleNorm = String(session.role || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+  const roleRaw = String(session.role || '').trim().toLowerCase();
+  const divRaw = String(session.divisi || '').trim().toLowerCase();
+
+  if (
+    user === 'warehouse' ||
+    user === 'chocoadm' ||
+    user === 'admin' ||
+    user === 'admin2' ||
+    user === 'adminwarehouse' ||
+    user === 'admin_warehouse'
+  ) {
+    return true;
+  }
+
+  if (['adminwarehouse', 'warehouseadmin', 'headwarehouse', 'spvwarehouse'].includes(roleNorm)) {
+    return true;
+  }
+
+  if (roleRaw.includes('admin') && (roleRaw.includes('warehouse') || roleRaw.includes('gudang') || divRaw.includes('warehouse') || divRaw.includes('gudang'))) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Hak akses halaman pusat "Log Aktivitas".
+ * Default ketat: HANYA akun Warehouse & Admin Warehouse.
+ * Akun lain tertutup sampai diberi izin manual (`menu_ops_activity_log`) di Menu Pengaturan Pengguna.
+ */
+export const canAccessActivityLog = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  const rawPerm = (session.permissions as Record<string, unknown> | undefined)?.menu_ops_activity_log;
+  if (rawPerm === false && !isWarehouseAccountOnly(session)) return false;
+  if (rawPerm === true) return true;
+  return isWarehouseOrAdminWarehouseDefault(session);
+};
+
+/**
+ * Hak akses tombol & Drawer "Riwayat" per halaman serta Timeline Siklus Dokumen.
+ * Default ketat: HANYA akun Warehouse & Admin Warehouse, atau user yang diberi izin manual.
+ */
+export const canAccessModuleActivityDrawer = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  const perms = session.permissions as Record<string, unknown> | undefined;
+  const rawDrawer = perms?.action_view_module_activity_drawer;
+  const rawMenu = perms?.menu_ops_activity_log;
+  if (rawDrawer === false && !isWarehouseAccountOnly(session)) return false;
+  if (rawDrawer === true || rawMenu === true) return true;
+  return isWarehouseOrAdminWarehouseDefault(session);
+};
+
+/**
+ * Hak akses melihat log aktivitas sensitif HR & Payroll (`visibility_scope = 'hr_sensitive'`).
+ */
+export const canViewHrActivityLog = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (isWarehouseAccountOnly(session)) return true;
+  const rawHr = (session.permissions as Record<string, unknown> | undefined)?.action_view_hr_activity_log;
+  if (rawHr === false) return false;
+  if (rawHr === true) return true;
+  return isWarehouseOrAdminWarehouseDefault(session);
 };
 
 export const canAccessSettings = (session: UserSession | null): boolean => {

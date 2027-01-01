@@ -58,6 +58,7 @@ import { extractSizeFromSku, formatProductNameWithSize, cleanProductName, isReal
 import { setGlobalProductCatalog, lookupProductBySku } from '../utils/productLookup';
 import { registerUserNames, getUserPersonName } from '../utils/userResolver';
 import { ALL_PERMISSIONS, ROLE_DEFAULT_PERMISSIONS, isNonStoreChocoAccount, isSuperadmin } from './permissions';
+import { recordActivity } from './activityLogService';
 
 
 export const DEFAULT_SUPABASE_URL = 'https://ilhqerecxbywqrhfpbbc.supabase.co';
@@ -2203,6 +2204,16 @@ export async function updateLogProdukItem(
       payload,
       `id=eq.${encodeURIComponent(String(id))}`
     );
+    recordActivity({
+      module: 'inventory',
+      subModule: 'mutasi_log',
+      action: 'update',
+      severity: 'warning',
+      entityType: 'log_produk',
+      entityId: String(id),
+      summary: `Edit baris mutasi log ${updates.sku || id} (${updates.type || ''})`,
+      after: payload,
+    });
     return { success: true, data: Array.isArray(res) ? res[0] : (res as any) };
   } catch (err: any) {
     console.error('Error updating log_produk item:', err);
@@ -2246,6 +2257,25 @@ export async function updateLogProdukInvoiceBatch(
         `id=eq.${encodeURIComponent(String(item.id))}`
       );
     }
+    recordActivity({
+      module: 'inventory',
+      subModule: 'mutasi_log',
+      action: 'bulk',
+      severity: 'warning',
+      entityType: 'log_produk_batch',
+      entityId: `${items.length}-baris`,
+      summary: `Edit batch invoice mutasi log (${items.length} baris)`,
+      itemsSnapshot: items.slice(0, 100).map((it) => ({
+        lokasi: it.lokasi,
+        sku: it.sku,
+        nama_produk: it.nama_produk,
+        size: it.size || '-',
+        qty_before: it.qty,
+        keterangan: it.type,
+      })),
+      snapshotKind: 'batch_summary',
+      snapshotTitle: `Daftar Baris Mutasi yang Diedit`,
+    });
     return { success: true, count: items.length };
   } catch (err: any) {
     console.error('Error updating invoice items batch:', err);
@@ -2261,6 +2291,15 @@ export async function deleteLogProdukItem(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     await supabaseFetch<any[]>('log_produk', 'DELETE', null, `id=eq.${encodeURIComponent(String(id))}`, true);
+    recordActivity({
+      module: 'inventory',
+      subModule: 'mutasi_log',
+      action: 'delete',
+      severity: 'critical',
+      entityType: 'log_produk',
+      entityId: String(id),
+      summary: `Hapus 1 baris mutasi log (ID ${id})`,
+    });
     return { success: true };
   } catch (err: any) {
     console.error('Error deleting log_produk item:', err);
@@ -2277,6 +2316,15 @@ export async function deleteLogProdukInvoice(
   if (!invoice) return { success: false, error: 'Invoice tidak valid' };
   try {
     await supabaseFetch<any[]>('log_produk', 'DELETE', null, `invoice=eq.${encodeURIComponent(invoice)}`, true);
+    recordActivity({
+      module: 'inventory',
+      subModule: 'mutasi_log',
+      action: 'delete',
+      severity: 'critical',
+      entityType: 'log_produk_invoice',
+      entityId: invoice,
+      summary: `Hapus seluruh invoice mutasi log ${invoice}`,
+    });
     return { success: true };
   } catch (err: any) {
     console.error('Error deleting log_produk invoice:', err);
@@ -3212,6 +3260,30 @@ export async function approveStockOpnameQueueItems(
       fetchStockForSkus(changedSkus).catch(() => {});
     }
 
+    recordActivity({
+      module: 'inventory',
+      subModule: 'stock_opname',
+      action: 'approve',
+      severity: logsToInsert.length > 0 ? 'warning' : 'info',
+      entityType: 'stock_opname',
+      entityId: uniqueItems[0]?.sesi_id || `SO-APP-${uniqueItems.length}`,
+      stageFrom: 'Pending',
+      stageTo: 'Disetujui',
+      summary: `Approve Stock Opname (${uniqueItems.length} SKU, ${logsToInsert.length} penyesuaian ADJ)`,
+      itemsSnapshot: uniqueItems.map((it) => ({
+        lokasi: it.lokasi || '-',
+        sku: it.sku || '-',
+        nama_produk: it.nama_produk || '-',
+        size: it.size || '-',
+        qty_before: Number(it.qty_sistem ?? 0),
+        qty_after: Number(it.qty_fisik ?? 0),
+        selisih: Number(it.selisih ?? 0),
+      })),
+      snapshotKind: 'so_adjustment',
+      snapshotTitle: `Daftar SKU Hasil Approve Stock Opname`,
+      actorOverride: approvedBy ? { username: approvedBy, name: approvedBy } : undefined,
+    });
+
     return { success: true, count: uniqueItems.length };
   } catch (err: any) {
     console.error('Error approving SO Queue items:', err);
@@ -3316,6 +3388,28 @@ export async function undoStockOpnameQueueItems(
       fetchStockForSkus(changedSkus).catch(() => {});
     }
     bumpCloudCacheEpoch('STOCK_RESET').catch(() => {});
+    recordActivity({
+      module: 'inventory',
+      subModule: 'stock_opname',
+      action: 'approve',
+      severity: 'warning',
+      entityType: 'stock_opname',
+      entityId: `UNDO-SO-${items.length}`,
+      stageFrom: 'Disetujui',
+      stageTo: 'Pending',
+      summary: `Undo persetujuan Stock Opname (${items.length} item dikembalikan ke Pending)`,
+      itemsSnapshot: items.slice(0, 100).map((it) => ({
+        lokasi: it.lokasi || '-',
+        sku: it.sku || '-',
+        nama_produk: it.nama_produk || '-',
+        size: '-',
+        qty_before: Number(it.qty_sistem ?? 0),
+        qty_after: Number(it.qty_fisik ?? 0),
+        selisih: Number(it.selisih ?? 0),
+      })),
+      snapshotKind: 'so_adjustment',
+      snapshotTitle: `Item Stock Opname yang Di-Undo`,
+    });
 
     return { success: true, count: items.length };
   } catch (err: any) {
@@ -4615,6 +4709,16 @@ export async function saveWmsUserToSupabase(
         if (postRes && Array.isArray(postRes) && postRes.length > 0) {
           savedRecord = postRes[0];
         }
+        recordActivity({
+          module: 'sistem',
+          subModule: 'manajemen_user',
+          action: 'create',
+          severity: 'warning',
+          entityType: 'wms_user',
+          entityId: String(fullPayload.username || user.username),
+          summary: `Tambah/simpan akun pengguna "${fullPayload.username || user.username}" (${fullPayload.role || '-'})`,
+          after: { role: fullPayload.role, divisi: fullPayload.divisi, password: fullPayload.password ? '[DISEMBUNYIKAN]' : '' },
+        });
       } catch (errPost: any) {
         console.warn('Full POST wms_users failed, retrying with core fields + embedded permissions payload:', errPost?.message);
         try {
@@ -4713,6 +4817,15 @@ export async function deleteWmsUserFromSupabase(
     }
 
     // 2. Also delete by case-insensitive username (ilike) to catch any uppercase/lowercase records
+    recordActivity({
+      module: 'sistem',
+      subModule: 'manajemen_user',
+      action: 'delete',
+      severity: 'critical',
+      entityType: 'wms_user',
+      entityId: trimmed,
+      summary: `Hapus akun pengguna "${trimmed}"`,
+    });
     try {
       await supabaseFetch<any[]>(
         'wms_users',
@@ -5822,6 +5935,15 @@ export async function deletePeminjamanFromSupabase(noPeminjaman: string): Promis
   if (!noPeminjaman) return false;
   try {
     await supabaseFetch('peminjaman', 'DELETE', null, `no_peminjaman=eq.${encodeURIComponent(noPeminjaman)}`);
+    recordActivity({
+      module: 'peminjaman',
+      subModule: 'sps',
+      action: 'delete',
+      severity: 'critical',
+      entityType: 'peminjaman',
+      entityId: noPeminjaman,
+      summary: `Hapus data peminjaman ${noPeminjaman}`,
+    });
     // Also clean local cache
     try {
       const cached: PeminjamanRecord[] = JSON.parse(localStorage.getItem('wms_peminjaman_cache') || '[]');
@@ -9525,6 +9647,15 @@ export async function updatePickingSuratJalanDetailsSupabase(
 
 export async function deletePickingSuratJalanBatchSupabase(no_sjs: string[]): Promise<boolean> {
   if (!no_sjs || no_sjs.length === 0) return true;
+  recordActivity({
+    module: 'pesanan',
+    subModule: 'picking_tasks',
+    action: 'delete',
+    severity: 'critical',
+    entityType: 'picking_list',
+    entityId: no_sjs.slice(0, 2).join(',') + (no_sjs.length > 2 ? ` (+${no_sjs.length - 2})` : ''),
+    summary: `Hapus ${no_sjs.length} tugas picking (${no_sjs.slice(0, 4).join(', ')})`,
+  });
   try {
     const upperNoSjs = no_sjs.map((s) => s.trim().toUpperCase());
     const upperSet = new Set(upperNoSjs);
@@ -11779,6 +11910,19 @@ export async function updateLemburStatus(
   if (error) {
     throw new Error(error.message);
   }
+  recordActivity({
+    module: 'hr',
+    subModule: 'lembur',
+    action: 'approve',
+    severity: status === 'Disetujui' ? 'warning' : 'info',
+    visibilityScope: 'hr_sensitive',
+    entityType: 'lembur',
+    entityId: id,
+    stageTo: status,
+    summary: `Status lembur ${id} → ${status}`,
+    changes: { status: ['(sebelumnya)', status], catatan: ['', catatan || ''] },
+    actorOverride: approvedBy ? { username: approvedBy, name: approvedBy } : undefined,
+  });
 }
 
 /**
@@ -11829,6 +11973,16 @@ export async function deleteLemburRecord(id: string): Promise<void> {
   if (error) {
     throw new Error(error.message);
   }
+  recordActivity({
+    module: 'hr',
+    subModule: 'lembur',
+    action: 'delete',
+    severity: 'critical',
+    visibilityScope: 'hr_sensitive',
+    entityType: 'lembur',
+    entityId: id,
+    summary: `Hapus pengajuan lembur ${id}`,
+  });
 }
 
 /**
@@ -11949,6 +12103,19 @@ export async function updateCutiStatus(
   if (error) {
     throw new Error(error.message);
   }
+  recordActivity({
+    module: 'hr',
+    subModule: 'cuti',
+    action: 'approve',
+    severity: status === 'Disetujui' ? 'warning' : 'info',
+    visibilityScope: 'hr_sensitive',
+    entityType: 'perijinan_cuti',
+    entityId: id,
+    stageTo: status,
+    summary: `Status izin/cuti ${id} → ${status}`,
+    changes: { status: ['(sebelumnya)', status], catatan: ['', catatan || ''] },
+    actorOverride: approvedBy ? { username: approvedBy, name: approvedBy } : undefined,
+  });
 }
 
 /**
@@ -11975,6 +12142,16 @@ export async function updateCutiRecord(
 export async function deleteCutiRecord(id: string): Promise<void> {
   try {
     await supabaseFetch('perijinan_cuti', 'DELETE', undefined, `id=eq.${encodeURIComponent(id)}`);
+    recordActivity({
+      module: 'hr',
+      subModule: 'cuti',
+      action: 'delete',
+      severity: 'critical',
+      visibilityScope: 'hr_sensitive',
+      entityType: 'perijinan_cuti',
+      entityId: id,
+      summary: `Hapus pengajuan izin/cuti ${id}`,
+    });
     return;
   } catch (restErr) {
     console.warn('REST deleteCutiRecord fallback to SDK:', restErr);
@@ -12725,6 +12902,19 @@ export async function deactivateKaryawanRecord(
       throw new Error('Data karyawan tidak ditemukan atau akses ditolak (RLS).');
     }
     invalidateKaryawanDirectoryCache();
+    recordActivity({
+      module: 'hr',
+      subModule: 'karyawan',
+      action: 'status',
+      severity: 'warning',
+      visibilityScope: 'hr_sensitive',
+      entityType: 'karyawan',
+      entityId: rawNik,
+      stageFrom: 'Aktif',
+      stageTo: 'Nonaktif',
+      summary: `Nonaktifkan karyawan NIK ${rawNik}`,
+      changes: { is_active: ['Ya', 'Tidak'], tgl_keluar: ['', effectiveExitDate] },
+    });
     return { success: true };
   } catch (err: any) {
     const msg = String(err?.message || '');
@@ -12764,6 +12954,19 @@ export async function reactivateKaryawanRecord(
       throw new Error('Data karyawan tidak ditemukan atau akses ditolak (RLS).');
     }
     invalidateKaryawanDirectoryCache();
+    recordActivity({
+      module: 'hr',
+      subModule: 'karyawan',
+      action: 'status',
+      severity: 'info',
+      visibilityScope: 'hr_sensitive',
+      entityType: 'karyawan',
+      entityId: rawNik,
+      stageFrom: 'Nonaktif',
+      stageTo: 'Aktif',
+      summary: `Aktifkan kembali karyawan NIK ${rawNik}`,
+      changes: { is_active: ['Tidak', 'Ya'] },
+    });
     return { success: true };
   } catch (err: any) {
     console.error('reactivateKaryawanRecord error:', err);
@@ -12782,6 +12985,16 @@ export async function deleteKaryawanRecord(nik: string): Promise<{ success: bool
       throw new Error("Data karyawan tidak ditemukan atau akses ditolak (RLS).");
     }
     invalidateKaryawanDirectoryCache();
+    recordActivity({
+      module: 'hr',
+      subModule: 'karyawan',
+      action: 'delete',
+      severity: 'critical',
+      visibilityScope: 'hr_sensitive',
+      entityType: 'karyawan',
+      entityId: nik,
+      summary: `Hapus data karyawan NIK ${nik}`,
+    });
     return { success: true };
   } catch (err: any) {
     console.error('deleteKaryawanRecord error:', err);
@@ -12854,6 +13067,17 @@ export async function updatePresensiRecord(
     if (!data) {
       return { success: false, error: 'Data presensi tidak ditemukan atau tidak terubah di database.' };
     }
+    recordActivity({
+      module: 'hr',
+      subModule: 'presensi',
+      action: 'update',
+      severity: 'warning',
+      visibilityScope: 'hr_sensitive',
+      entityType: 'presensi',
+      entityId: String(id),
+      summary: `Koreksi presensi ${patch.nik || id} (${patch.tanggal || '-'})`,
+      after: patch,
+    });
     return { success: true, data: data as PresensiRecord };
   } catch (err: any) {
     console.error('updatePresensiRecord exception:', err);
@@ -12878,6 +13102,16 @@ export async function deletePresensiRecord(
       console.error('Error deleting presensi record:', error);
       return { success: false, error: error.message };
     }
+    recordActivity({
+      module: 'hr',
+      subModule: 'presensi',
+      action: 'delete',
+      severity: 'critical',
+      visibilityScope: 'hr_sensitive',
+      entityType: 'presensi',
+      entityId: String(id),
+      summary: `Hapus log presensi ID ${id}`,
+    });
     return { success: true };
   } catch (err: any) {
     console.error('deletePresensiRecord exception:', err);
@@ -13481,6 +13715,15 @@ export async function deletePerbaikanTicketFromSupabase(ticketNoOrId: string | n
 
   try {
     await supabaseFetch('perbaikan_tickets', 'DELETE', undefined, query);
+    recordActivity({
+      module: 'produksi',
+      subModule: 'perbaikan',
+      action: 'delete',
+      severity: 'critical',
+      entityType: 'perbaikan_ticket',
+      entityId: sTicketNo,
+      summary: `Hapus tiket perbaikan ${sTicketNo}`,
+    });
   } catch (err) {
     console.warn('Gagal menghapus tiket perbaikan dari Supabase:', err);
   }
@@ -13956,6 +14199,15 @@ export async function deleteQcReportFromSupabase(
   optionalTicketNo?: string
 ): Promise<boolean> {
   const sReportNo = String(reportNoOrId);
+  recordActivity({
+    module: 'produksi',
+    subModule: 'qc_report',
+    action: 'delete',
+    severity: 'critical',
+    entityType: 'qc_report',
+    entityId: sReportNo,
+    summary: `Hapus laporan QC ${sReportNo}${optionalTicketNo ? ` (terkait tiket ${optionalTicketNo})` : ''}`,
+  });
   const targetId =
     optionalId !== undefined
       ? optionalId
@@ -16067,6 +16319,15 @@ export async function deleteAgendaEvent(id: string): Promise<void> {
   if (isValidUUID(targetId)) {
     try {
       await supabaseFetch('wms_agenda', 'DELETE', null, `id=eq.${encodeURIComponent(targetId)}`);
+      recordActivity({
+        module: 'sistem',
+        subModule: 'agenda',
+        action: 'delete',
+        severity: 'warning',
+        entityType: 'agenda_event',
+        entityId: id,
+        summary: `Hapus agenda ${id}`,
+      });
     } catch (err) {
       console.warn('Gagal hapus agenda di Supabase:', err);
     }

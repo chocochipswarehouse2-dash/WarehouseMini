@@ -12,6 +12,7 @@ import {
   normalizeNominal,
 } from './jneRekapParser';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
+import { recordActivity } from './activityLogService';
 
 export const JNE_SPREADSHEET_ID = '1AvDc-u_mcxn3WwW6CV4WYfq05sWl4opdLJ2oC7SUP1k';
 export const JNE_SHEET_NAME = 'JNEmember';
@@ -760,6 +761,16 @@ export async function updateSingleJneRecordToGas(
     if (snap) {
       await saveJneSnapshotToIndexedDb(sheetTab, { ...snap, signature: '' });
     }
+    recordActivity({
+      module: 'sistem',
+      subModule: 'rekap_tagihan_jne',
+      action: 'update',
+      severity: 'info',
+      entityType: 'jne_record',
+      entityId: record.no_resi || originalNoResi,
+      summary: `Edit data tagihan ${cfg.label} resi ${record.no_resi || originalNoResi}`,
+      actorOverride: operator ? { username: operator, name: operator } : undefined,
+    });
 
     return { success: true, message: data.message };
   } catch (err: any) {
@@ -804,6 +815,19 @@ export async function deleteJneRecordsFromGas(
     if (!data.success) throw new Error(data.error || 'Gagal menghapus data di Google Sheets.');
 
     const delSet = new Set(cleaned);
+    recordActivity({
+      module: 'sistem',
+      subModule: 'rekap_tagihan_jne',
+      action: 'delete',
+      severity: 'critical',
+      entityType: 'jne_record',
+      entityId: cleaned.slice(0, 2).join(',') + (cleaned.length > 2 ? ` (+${cleaned.length - 2})` : ''),
+      summary: `Hapus ${cleaned.length} baris tagihan ${cfg.label}`,
+      itemsSnapshot: cleaned.slice(0, 100).map((r) => ({ sku: r, nama_produk: cfg.label, qty_before: 1 })),
+      snapshotKind: 'delete_items',
+      snapshotTitle: `Daftar Resi ${cfg.label} yang Dihapus`,
+      actorOverride: operator ? { username: operator, name: operator } : undefined,
+    });
     const snap = await loadJneSnapshotFromIndexedDb(sheetTab);
     if (snap) {
       const nextRecords = snap.records.filter((r) => !delSet.has(cleanResi(r.no_resi)));

@@ -22,6 +22,7 @@ import {
   type SkuVelocityInfo,
 } from './skuVelocityService';
 import type { ProductItem, StockRealtimeItem } from '../types';
+import { recordActivity } from './activityLogService';
 
 export type { SlowMovingWindowDays, SkuVelocityInfo };
 export type StorageCategoryGroup =
@@ -1821,6 +1822,16 @@ export async function persistRackCapacityConfig(
     content: JSON.stringify(normalized),
     updated_by: updatedBy,
     updated_at: nowIso,
+  });
+  recordActivity({
+    module: 'inventory',
+    subModule: 'setup_area_lokasi',
+    action: 'update',
+    severity: 'warning',
+    entityType: 'rack_capacity_config',
+    entityId: RACK_CAPACITY_DOC_ID,
+    summary: `Perbarui pengaturan Area, Prefix, Lokasi & Prioritas Picking (v${normalized.version || '-'})`,
+    actorOverride: updatedBy ? { username: updatedBy, name: updatedBy } : undefined,
   });
   // Refresh exact server updated_at watermark (~150B) so next check hits watermark gate cleanly
   try {

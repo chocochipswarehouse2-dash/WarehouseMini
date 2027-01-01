@@ -7,6 +7,7 @@ import {
 import { supabaseFetch } from './supabase';
 import { fetchOutlets, saveOutlet, deleteOutlet, DEFAULT_OUTLETS, getFullStoreName, STORE_CODE_TO_FULL_NAME } from './gasManualShipment';
 import { uploadMultipleImagesToGdrive, uploadImageToGdrive } from './gdriveUpload';
+import { recordActivity } from './activityLogService';
 
 // Default List Ekspedisi
 export const DEFAULT_EKSPEDISI: string[] = [
@@ -311,6 +312,15 @@ export async function saveMutasiStoreBulk(
 }
 
 export async function deleteMutasiStore(id: string): Promise<{ success: boolean; message: string }> {
+  recordActivity({
+    module: 'pengiriman',
+    subModule: 'mutasi_store',
+    action: 'delete',
+    severity: 'critical',
+    entityType: 'penerimaan_mutasi_store',
+    entityId: id,
+    summary: `Hapus catatan penerimaan mutasi store ${id}`,
+  });
   try {
     await supabaseFetch('penerimaan_mutasi_store', 'DELETE', null, `id=eq.${id}`);
   } catch (err) {
@@ -448,6 +458,15 @@ export async function savePenerimaanPaket(
 }
 
 export async function deletePenerimaanPaket(id: string): Promise<{ success: boolean; message: string }> {
+  recordActivity({
+    module: 'pengiriman',
+    subModule: 'penerimaan_paket',
+    action: 'delete',
+    severity: 'critical',
+    entityType: 'penerimaan_paket',
+    entityId: id,
+    summary: `Hapus catatan penerimaan paket ${id}`,
+  });
   try {
     await supabaseFetch('penerimaan_paket', 'DELETE', null, `id=eq.${id}`);
   } catch (err) {

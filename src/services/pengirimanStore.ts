@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { supabaseFetch } from './supabase';
 import { getFullStoreName } from './gasManualShipment';
+import { recordActivity } from './activityLogService';
 
 const LOCAL_STORAGE_REPORTS = 'wms_pengiriman_store_reports_cache';
 const LOCAL_STORAGE_TRIPS = 'wms_pengiriman_store_trips_cache';
@@ -918,6 +919,17 @@ export async function editPengirimanStoreReportFull(
       audit_logs: [auditEntry, ...(target.audit_logs || [])],
       updated_at: nowIso,
     };
+    recordActivity({
+      module: 'pengiriman',
+      subModule: 'pengiriman_store',
+      action: 'update',
+      severity: 'info',
+      entityType: 'pengiriman_store',
+      entityId: target.id || String(reportId),
+      summary: `Edit pengiriman store ${target.store_tujuan || ''}`,
+      after: updateData as Record<string, unknown>,
+      actorOverride: user ? { username: user.name, name: user.name } : undefined,
+    });
 
     const updatedReports = cached.map((r) => (r.id === reportId ? updatedReport : r));
     saveReportsToCache(updatedReports);

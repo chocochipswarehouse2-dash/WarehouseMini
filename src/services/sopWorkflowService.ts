@@ -28,6 +28,7 @@ import {
   canEditSopWorkflow,
   canViewSopWorkflow,
 } from './permissions';
+import { recordActivity } from './activityLogService';
 import {
   SopAccessConfig,
   SopReadAckRecord,
@@ -387,6 +388,16 @@ export async function saveSopAccessConfig(
   }
   const nowIso = new Date().toISOString();
   const updatedBy = session?.name || session?.username || 'warehouse';
+  recordActivity({
+    module: 'sistem',
+    subModule: 'sop_workflow',
+    action: 'update',
+    severity: 'warning',
+    entityType: 'sop_settings',
+    entityId: 'sop_access_v1',
+    summary: 'Perbarui pengaturan akses SOP & Alur Kerja',
+    actorOverride: session ? { username: session.username, name: session.name, role: session.role } : undefined,
+  });
   const normalized = normalizeAccessConfig({
     ...config,
     id: SETTINGS_ROW_ID,
@@ -735,6 +746,16 @@ export async function saveSopWorkflowModules(
 
   const nowIso = new Date().toISOString();
   const updatedBy = session?.name || session?.username || 'warehouse';
+  recordActivity({
+    module: 'sistem',
+    subModule: 'sop_workflow',
+    action: 'bulk',
+    severity: 'warning',
+    entityType: 'sop_workflow',
+    entityId: changedIds.slice(0, 2).join(',') || 'SOP',
+    summary: `Simpan perubahan SOP (${changedIds.length} modul diubah, ${archivedIds.length} diarsipkan)${revisionNote ? ` · ${revisionNote}` : ''}`,
+    actorOverride: session ? { username: session.username, name: session.name, role: session.role } : undefined,
+  });
   const changedSet = new Set(changedIds);
   const archivedSet = new Set(archivedIds);
 

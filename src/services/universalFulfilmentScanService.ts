@@ -43,6 +43,7 @@ import {
   patchInternalRequestTrackingNoDirect,
 } from './internalRequestService';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
+import { recordActivity } from './activityLogService';
 
 export type UniversalOrderSource =
   | 'shopee'
@@ -2427,6 +2428,30 @@ export async function commitUniversalHandoverSession(params: {
       .catch(() => {});
   }
 
+  recordActivity({
+    module: 'pesanan',
+    subModule: 'handover',
+    action: 'bulk',
+    severity: 'info',
+    entityType: 'handover_session',
+    entityId: newSession.id,
+    stageFrom: 'Menunggu Pickup',
+    stageTo: 'Selesai',
+    summary: `Serah terima kurir ${newSession.courier_name || '-'} selesai (${(newSession.items || []).length} paket)`,
+    itemsSnapshot: (newSession.items || []).slice(0, 100).map((it) => ({
+      sku: it.tracking_no || it.order_no || '-',
+      nama_produk: it.order_no || '-',
+      size: it.source_label || '-',
+      qty_before: 1,
+      keterangan: it.next_status || 'Diserahkan',
+    })),
+    snapshotKind: 'batch_summary',
+    snapshotTitle: `Daftar Paket Serah Kurir · ${newSession.courier_name || ''}`,
+    actorOverride: newSession.operator_username
+      ? { username: newSession.operator_username, name: newSession.operator_name || newSession.operator_username }
+      : undefined,
+  });
+
   return { session: newSession, syncWarnings };
 }
 
@@ -2434,6 +2459,17 @@ export async function deleteUniversalHandoverSession(id: string, actor: string):
   const existing = await fetchUniversalHandoverSessions(false).catch(() => [] as UniversalHandoverSession[]);
   const updatedList = existing.filter((s) => s.id !== id);
   const nowIso = new Date().toISOString();
+
+  recordActivity({
+    module: 'pesanan',
+    subModule: 'handover',
+    action: 'delete',
+    severity: 'critical',
+    entityType: 'handover_session',
+    entityId: id,
+    summary: `Hapus sesi serah terima kurir ${id}`,
+    actorOverride: actor ? { username: actor, name: actor } : undefined,
+  });
 
   if (handoverStorageMode !== 'system_docs') {
     try {
@@ -3531,6 +3567,21 @@ export async function saveUniversalPackingRecord(params: {
     );
   }
 
+  recordActivity({
+    module: 'pesanan',
+    subModule: 'packing',
+    action: 'status',
+    severity: newRecord.status === 'kendala' ? 'warning' : 'info',
+    entityType: 'packing_record',
+    entityId: newRecord.order_no || newRecord.tracking_no || newRecord.id,
+    stageFrom: 'Diproses',
+    stageTo: newRecord.status === 'sesuai' ? 'Menunggu Pickup' : 'Packing (Perlu Cek)',
+    summary: `Scan packing ${newRecord.order_no || newRecord.tracking_no || newRecord.id} (${newRecord.status || 'selesai'})`,
+    actorOverride: newRecord.operator_username
+      ? { username: newRecord.operator_username, name: newRecord.operator_name || newRecord.operator_username }
+      : undefined,
+  });
+
   return newRecord;
 }
 
@@ -3539,6 +3590,17 @@ export async function deleteUniversalPackingRecord(id: string, actor: string): P
   const deletedRec = existing.find((r) => r.id === id);
   const updatedList = existing.filter((r) => r.id !== id);
   const nowIso = new Date().toISOString();
+
+  recordActivity({
+    module: 'pesanan',
+    subModule: 'packing',
+    action: 'delete',
+    severity: 'critical',
+    entityType: 'packing_record',
+    entityId: deletedRec?.order_no || deletedRec?.tracking_no || id,
+    summary: `Hapus rekaman scan packing ${deletedRec?.order_no || id}`,
+    actorOverride: actor ? { username: actor, name: actor } : undefined,
+  });
 
   const syncManualIdxAndNotify = () => {
     manualAlterPackingIdxCache = {

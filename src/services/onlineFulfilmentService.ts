@@ -55,6 +55,24 @@ import {
   type PromoGiftPreviewEntry,
 } from '../utils/promoFreegiftUtils';
 import { sortLocationsByChannelStrategy } from '../utils/pickingAllocationEngine';
+import { recordActivity } from './activityLogService';
+
+function getOnlineStageLabelForLog(st?: string | null): string {
+  switch (String(st || '').toLowerCase()) {
+    case 'new': return 'Baru';
+    case 'preorder': return 'Pre-order';
+    case 'processing': return 'Diproses';
+    case 'packed': return 'Packing';
+    case 'ready_pickup': return 'Menunggu Pickup';
+    case 'handed_over': return 'Selesai';
+    case 'cancelled': return 'Dibatalkan';
+    case 'returned': return 'Pengembalian';
+    case 'hold': return 'Ditahan';
+    case 'pending': return 'Pending';
+    case 'check': return 'Perlu Cek';
+    default: return String(st || '-');
+  }
+}
 
 export type OnlineMarketplace =
   | 'shopee'
@@ -747,7 +765,8 @@ export function isFulfilmentMissingTableError(err: unknown): boolean {
         msg.includes('store_sj_checks') ||
         msg.includes('store_buying_staff_requests') ||
         msg.includes('store_product_requests') ||
-        msg.includes('store_services_settings')))
+        msg.includes('store_services_settings') ||
+        msg.includes('wms_activity_logs')))
   );
 }
 
@@ -4912,9 +4931,37 @@ export async function patchOnlineOrderFields(
 ): Promise<OnlineOrder[]> {
   const nowIso = new Date().toISOString();
   const nextPatch = { ...patch, updated_at: nowIso };
+  const prevOrd = allOrders.find((o) => o.id === orderId);
   const nextAll = allOrders.map((o) => (o.id === orderId ? { ...o, ...nextPatch } : o));
   const targetOrd = nextAll.find((o) => o.id === orderId);
   const mp: OnlineMarketplace = targetOrd?.marketplace || nextAll[0]?.marketplace || 'shopee';
+
+  const emitPatchLog = () => {
+    if (!targetOrd) return;
+    const statusChanged = prevOrd && prevOrd.wms_status !== targetOrd.wms_status;
+    const resiChanged = prevOrd && (prevOrd.tracking_no || '') !== (targetOrd.tracking_no || '');
+    const stageFrom = statusChanged ? getOnlineStageLabelForLog(prevOrd?.wms_status) : undefined;
+    const stageTo = statusChanged ? getOnlineStageLabelForLog(targetOrd.wms_status) : undefined;
+    const summary = statusChanged
+      ? `Status ${getMarketplaceLabel(mp)}: ${stageFrom} → ${stageTo}`
+      : resiChanged
+      ? `Input/ubah resi ${targetOrd.order_no}: ${targetOrd.tracking_no || '(kosong)'}`
+      : `Edit pesanan ${getMarketplaceLabel(mp)} ${targetOrd.order_no}`;
+    recordActivity({
+      module: 'pesanan',
+      subModule: mp,
+      action: statusChanged ? 'status' : 'update',
+      severity: targetOrd.wms_status === 'cancelled' ? 'warning' : 'info',
+      entityType: 'online_order',
+      entityId: targetOrd.order_no || orderId,
+      stageFrom,
+      stageTo,
+      summary,
+      before: prevOrd ? { wms_status: prevOrd.wms_status, tracking_no: prevOrd.tracking_no, batch_id: prevOrd.batch_id, buyer_note: prevOrd.buyer_note } : undefined,
+      after: { wms_status: targetOrd.wms_status, tracking_no: targetOrd.tracking_no, batch_id: targetOrd.batch_id, buyer_note: targetOrd.buyer_note },
+      actorOverride: actor ? { username: actor, name: actor } : undefined,
+    });
+  };
 
   if (tableModeKnown !== 'system_docs') {
     try {
@@ -4936,6 +4983,7 @@ export async function patchOnlineOrderFields(
       if (targetOrd) {
         scheduleBatchPickingAutoCloseForOnlineOrders([targetOrd], nextAll);
       }
+      emitPatchLog();
       return nextAll;
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
@@ -4970,6 +5018,44 @@ export async function updateOnlineOrdersBatchFields(
   if (changedOrders.length === 0) return allOrders;
   await persistOrdersBatch(changedOrders, nextAll, actor);
   scheduleBatchPickingAutoCloseForOnlineOrders(changedOrders, nextAll);
+  try {
+    const mp = changedOrders[0]?.marketplace || 'shopee';
+    const sampleOrd = changedOrders[0];
+    const prevSample = allOrders.find((o) => o.id === sampleOrd.id);
+    const stageFrom = prevSample && prevSample.wms_status !== sampleOrd.wms_status ? getOnlineStageLabelForLog(prevSample.wms_status) : undefined;
+    const stageTo = prevSample && prevSample.wms_status !== sampleOrd.wms_status ? getOnlineStageLabelForLog(sampleOrd.wms_status) : undefined;
+    if (changedOrders.length === 1) {
+      recordActivity({
+        module: 'pesanan',
+        subModule: mp,
+        action: stageTo ? 'status' : 'update',
+        severity: sampleOrd.wms_status === 'cancelled' ? 'warning' : 'info',
+        entityType: 'online_order',
+        entityId: sampleOrd.order_no || sampleOrd.id,
+        stageFrom,
+        stageTo,
+        summary: stageTo
+          ? `Status ${getMarketplaceLabel(mp)}: ${stageFrom} → ${stageTo}`
+          : `Perbarui pesanan ${sampleOrd.order_no}`,
+        actorOverride: actor ? { username: actor, name: actor } : undefined,
+      });
+    } else {
+      recordActivity({
+        module: 'pesanan',
+        subModule: mp,
+        action: 'bulk',
+        severity: 'info',
+        entityType: 'online_order_batch',
+        entityId: sampleOrd.batch_id || `${mp.toUpperCase()}-${changedOrders.length}`,
+        stageFrom,
+        stageTo,
+        summary: stageTo
+          ? `Ubah status massal ${changedOrders.length} pesanan ${getMarketplaceLabel(mp)}: ${stageFrom} → ${stageTo}`
+          : `Perbarui massal ${changedOrders.length} pesanan ${getMarketplaceLabel(mp)}`,
+        actorOverride: actor ? { username: actor, name: actor } : undefined,
+      });
+    }
+  } catch {}
   return nextAll;
 }
 
@@ -5496,6 +5582,28 @@ export async function deleteUnprocessedOnlineOrders(params: {
     const deletedSet = new Set(deletedIds);
     const updatedOrders = allOrders.filter((o) => !deletedSet.has(o.id));
     if (deletedIds.length > 0) {
+      try {
+        const deletedOrds = candidateOrders.filter((o) => deletedSet.has(o.id));
+        recordActivity({
+          module: 'pesanan',
+          subModule: mp,
+          action: 'delete',
+          severity: 'critical',
+          entityType: 'online_order',
+          entityId: deletedOrds.length === 1 ? deletedOrds[0].order_no : `${mp.toUpperCase()}-DEL-${deletedOrds.length}`,
+          summary: `Hapus ${deletedOrds.length} pesanan ${getMarketplaceLabel(mp)} belum diproses`,
+          itemsSnapshot: deletedOrds.map((o) => ({
+            sku: o.order_no,
+            nama_produk: `${o.recipient_name || '-'} (${(o.items || []).length} item)`,
+            size: getOnlineStageLabelForLog(o.wms_status),
+            qty_before: (o.items || []).reduce((acc, it) => acc + Number(it.qty || 0), 0),
+            keterangan: o.tracking_no || 'Tanpa resi',
+          })),
+          snapshotKind: 'delete_items',
+          snapshotTitle: `Pesanan ${getMarketplaceLabel(mp)} yang Dihapus`,
+          actorOverride: actor ? { username: actor, name: actor } : undefined,
+        });
+      } catch {}
       const mpFilter = `marketplace=eq.${encodeURIComponent(mp)}`;
       const freshWm = await fetchFulfilmentWatermark('online_orders', 'updated_at', mpFilter);
       const prevCache = ordersMemoryCacheMap.get(mp);
@@ -7944,6 +8052,17 @@ export async function patchOnlineOrderTrackingNoDirect(
           })
         );
       }
+      recordActivity({
+        module: 'pesanan',
+        subModule: mp,
+        action: 'update',
+        severity: 'info',
+        entityType: 'online_order',
+        entityId: cleanId,
+        summary: `Tautkan No. Resi ${cleanResi} (${getMarketplaceLabel(mp)})`,
+        changes: { tracking_no: ['(kosong)', cleanResi] },
+        actorOverride: actor ? { username: actor, name: actor } : undefined,
+      });
       return;
     } catch (err) {
       if (!isMissingTableError(err)) throw err;

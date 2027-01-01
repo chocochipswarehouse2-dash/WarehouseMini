@@ -1,4 +1,5 @@
 import { getSystemDocs, saveSystemDoc } from './supabase';
+import { recordActivity } from './activityLogService';
 import type { EmployeeMonthlyPayrollRow, HrPayrollPeriod } from '../utils/hrPayrollUtils';
 
 export const PAYSLIP_INDEX_DOC_ID = 'hr_published_payslips_index';
@@ -256,6 +257,24 @@ export async function publishPayslipsForPeriod({
     content: JSON.stringify(nextIndex),
     updated_by: publishedBy,
     updated_at: nowIso,
+  });
+
+  recordActivity({
+    module: 'hr',
+    subModule: 'payroll',
+    action: 'approve',
+    severity: 'critical',
+    visibilityScope: 'hr_sensitive',
+    entityType: 'payslip_period',
+    entityId: period.monthKey,
+    stageFrom: 'Draf',
+    stageTo: 'Published (Terkunci)',
+    summary: `Publish slip gaji periode ${period.label} (${Object.keys(slipsByNik).length} karyawan)`,
+    changes: {
+      periode: ['', period.rangeLabel],
+      jumlah_karyawan: ['0', String(Object.keys(slipsByNik).length)],
+    },
+    actorOverride: publishedBy ? { username: publishedBy, name: publishedBy } : undefined,
   });
 
   return periodDoc;

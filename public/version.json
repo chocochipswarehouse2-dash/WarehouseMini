@@ -1,11 +1,11 @@
 {
-  "version": "v4.27.4",
-  "versionCode": 42704,
+  "version": "v4.28.0",
+  "versionCode": 42800,
   "buildDate": "1 Januari 2027",
-  "buildHash": "wms-270101-v42704-2150",
-  "releaseTitle": "WMS v4.27.4 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-270101-v42800-2158",
+  "releaseTitle": "WMS v4.28.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Standardisasi UI form Alteration & Repair (tema standar Light/Dark, anti-slop, FormSegmentedControl, ResponsiveSelect) & kunci pilihan Store untuk akun Store"
+    "Sistem Log Aktivitas Terpadu lintas seluruh modul WMS (Drawer per halaman, Timeline Siklus Pesanan, Pusat Audit Global, Detail Snapshot Purge/Hapus/SO + Export CSV, default akses ketat Warehouse & Admin Warehouse, 0 egress idle di Supabase B + fallback)"
   ],
   "minSupportedVersion": "v2.0.0"
 }
